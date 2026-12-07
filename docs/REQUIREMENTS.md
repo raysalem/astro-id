@@ -11,7 +11,7 @@ The minimums live in one place in the code: `astro_id/requirements.py`. This pag
 | ASTAP star database D50 | optional | Narrow field (under 20 degrees); D20, D05, V50, H18 or G05 also work. Detected the same way (`d50_0101.*`) |
 | Writable temp folder | yes | solves write a small FITS and result file per attempt |
 | Internet | first run only | reference catalogs are downloaded once; `--offline` skips this check |
-| Facet add-on API (`facet_api` in the add-on manifest) | **1** | Facet reports it in its `status` answer to an add-on token. Older Facets report nothing |
+| Facet add-on API (`facet_api` in the add-on manifest) | **1** | Facet validates it in the manifest before it starts the add-on. A `status` answer without it is read as unknown, not too old |
 
 ## What Facet features do
 
@@ -35,7 +35,7 @@ unknown. Exit code 0 when every required check passes, 1 otherwise. `--json` pri
 `{"ok": bool, "checks": [{"key", "state": ok|fail|warn, "text", "fix"}], "minimums": {...}}`.
 
 `--facet URL` also checks that Facet: reachable, its version, `facet_api` against the minimum, and which mode astro-id
-will use (object tags, plain tags, no sky labels). Set `FACET_TOKEN` to an add-on token so Facet reports `facet_api`.
+will use (object tags, plain tags, no sky labels). A Facet that does not report `facet_api` gives a `!` row, not a failure.
 Under the add-on environment (`FACET_ADDON_ID` and `FACET_URL` set) it checks that Facet without the flag.
 
 ## What happens below a minimum

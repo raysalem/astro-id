@@ -110,12 +110,13 @@ def facet_assessment(status: dict | None, features: dict | None, mcp: bool = Tru
 
     - annotations + plugin tags + batch (model D) -> names become searchable object tags, sky labels on;
     - tags only -> plain per-object tags (sky labels only if annotations can be written);
-    - ``facet_api`` is reported only to an add-on token (``mcp``): missing there means a Facet too old for the
-      add-on contract; without a token it is simply unknown (``facet_api_ok`` None)."""
+    - ``facet_api`` is optional in the ``status`` answer (no Facet branch sends it; Facet validates it in the
+      add-on manifest before it starts the add-on): missing is unknown (``facet_api_ok`` None), never "too old".
+      Only a reported number below ``MIN_FACET_API`` is too old. ``mcp`` is kept for callers."""
     status, features = status or {}, features or {}
     api = status.get("facet_api")
     known = isinstance(api, int)
-    api_ok = (api >= MIN_FACET_API) if known else (False if mcp else None)
+    api_ok = (api >= MIN_FACET_API) if known else None
     labels = bool(features.get("annotations_put"))
     object_tags = bool(features.get("model_d") and features.get("plugin_tags") and labels)
     if object_tags:
@@ -133,9 +134,8 @@ def facet_problems(status: dict | None, features: dict | None, mcp: bool = True)
     """Calm one-line problems for the panel: a Facet that is too old or cannot write."""
     a = facet_assessment(status, features, mcp)
     if a["facet_api_ok"] is False:
-        have = f", this Facet has {a['facet_api']}" if a["facet_api"] is not None else ""
-        return [f"This Facet is older than Astro needs (add-on API {MIN_FACET_API} or newer{have}): update Facet "
-                "for sky labels and object tags."]
+        return [f"This Facet is older than Astro needs (add-on API {MIN_FACET_API} or newer, this Facet has "
+                f"{a['facet_api']}): update Facet for sky labels and object tags."]
     if a["tags"] == "none":
         return ["This Facet connection cannot write tags: check the add-on's permissions."]
     return []
@@ -236,9 +236,9 @@ def _facet_rows(url: str, probe) -> list[dict]:
         rows.append(_row("facet_api", OK, f"Facet add-on API {a['facet_api']} (minimum {MIN_FACET_API})"))
     elif a["facet_api_ok"] is None:
         rows.append(_row("facet_api", WARN, f"Facet add-on API not reported (minimum {MIN_FACET_API})",
-                         "set FACET_TOKEN to an add-on token so Facet reports it"))
+                         "not an error: Facet checks it in the add-on manifest"))
     else:
-        rows.append(_row("facet_api", FAIL, f"Facet add-on API not reported (minimum {MIN_FACET_API}): this "
+        rows.append(_row("facet_api", FAIL, f"Facet add-on API {a['facet_api']} is below the minimum {MIN_FACET_API}: this "
                          "Facet is too old for the add-on", "update Facet"))
     full = a["model_d"] and a["sky_labels"] and a["tags"] == "object tags"
     rows.append(_row("facet_mode", OK if full else WARN, f"astro-id will use: {a['tags']}; {a['what']}",

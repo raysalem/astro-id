@@ -183,6 +183,8 @@ class FakeFacet:
                         rows = [r for r in rows if q["tag"] in r["manual_tags"]]
                     if q.get("category"):
                         rows = [r for r in rows if r.get("category") == q["category"]]
+                    if q.get("album_id"):
+                        rows = [r for r in rows if int(q["album_id"]) in r.get("albums", ())]
                     if q.get("date_from"):
                         rows = [r for r in rows if (r.get("date_taken") or "").replace(":", "-", 2) >= q["date_from"]]
                     per, page = int(q.get("per_page", 64)), int(q.get("page", 1))

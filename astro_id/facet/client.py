@@ -48,6 +48,9 @@ class FacetError(RuntimeError):
 
 
 class FacetClient:
+    kind = "facet"           # photo-source protocol (astro_id/sources/base.py)
+    name = "Facet"
+
     def __init__(self, url: str | None = None, *, token: str | None = None, edition_password: str | None = None,
                  username: str | None = None, password: str | None = None, timeout: float = 60.0,
                  session: requests.Session | None = None):
@@ -68,6 +71,19 @@ class FacetClient:
         e = os.environ
         return cls(url, token=e.get("FACET_TOKEN") or None, edition_password=e.get("FACET_EDITION_PASSWORD") or None,
                    username=e.get("FACET_USERNAME") or None, password=e.get("FACET_PASSWORD") or None, **kw)
+
+    # ------------------------------------------------------- photo source ---
+    @property
+    def key(self) -> str:
+        """The ledger's library id for this Facet (its base URL, see :func:`ledger.library_key`)."""
+        from .ledger import library_key
+
+        return library_key(self.url)
+
+    @property
+    def can_write(self) -> bool:
+        """Writes need an edition login: anonymous Facet is read-only."""
+        return self.can_login
 
     # ---------------------------------------------------------------- auth ---
     @property
@@ -158,6 +174,7 @@ class FacetClient:
         # Model D (plugin summary tags, indexed detections, batch overlays) is an add-on token's MCP contract;
         # this password path keeps per-object tags.
         f["model_d"] = False
+        f["albums"] = True               # GET /api/albums is in every Facet this client talks to (not probed)
         self._features = f
         return f
 

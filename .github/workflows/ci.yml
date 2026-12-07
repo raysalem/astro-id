@@ -38,6 +38,7 @@ jobs:
           node-version: "22"
       - run: node --test tests/js/bridge.test.js
       - run: node --test tests/js/panel.test.js
+      - run: node --test tests/js/panel-local.test.js
 
   examples:
     name: examples (ASTAP solve)

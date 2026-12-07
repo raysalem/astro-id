@@ -1,8 +1,16 @@
-"""Per-folder astro-id.json lookup and flag merging."""
+"""Per-folder astro-id.json lookup and flag merging.
+
+**Data home** (Facet add-on mode only, ``set_data_home``): the add-on keeps each photo folder's setup and report in
+its own data folder, ``<home>/folders/<folder name>-<hash>/``, never beside the photos. ``find_config`` reads that
+entry first and, when there is none, still reads an ``astro-id.json`` beside the photos (read only). Without a home
+(CLI, ``astro-id serve --source local``, ``facet serve``) everything is beside the photos, as before."""
 from __future__ import annotations
 
 import json
 import logging
+import os
+import re
+from hashlib import sha256
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -64,17 +72,83 @@ def parse_solve_source(v) -> str:
     return v
 
 
+_DATA_HOME: Path | None = None
+HOME_NOTE = "folder.txt"      # in each home entry: the photo folder it belongs to, for people
+
+
+def set_data_home(path: str | Path | None) -> None:
+    """Turn the data home on (add-on mode: ``facet serve --addon`` sets it once at start) or off (None). Process
+    wide: one process is one mode."""
+    global _DATA_HOME
+    _DATA_HOME = Path(path) if path else None
+
+
+def data_home() -> Path | None:
+    return _DATA_HOME
+
+
+def _norm_folder(folder: Path) -> Path:
+    folder = Path(folder)
+    if str(folder).startswith(("\\\\", "//")):
+        return folder
+    try:
+        return folder.resolve()
+    except OSError:
+        return folder
+
+
+def home_dir(folder: Path) -> Path | None:
+    """The data-home entry of a photo folder (not created), or None without a data home."""
+    if _DATA_HOME is None:
+        return None
+    f = _norm_folder(folder)
+    key = sha256(os.path.normcase(str(f)).replace("\\", "/").rstrip("/").encode("utf-8")).hexdigest()[:12]
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", f.name)[:40].strip("._") or "folder"
+    return _DATA_HOME / "folders" / f"{name}-{key}"
+
+
+def _home_entry(folder: Path) -> Path:
+    """The home entry of ``folder``, created, with its ``folder.txt``."""
+    h = home_dir(folder)
+    if h is None:
+        raise RuntimeError("no data home set")
+    h.mkdir(parents=True, exist_ok=True)
+    note = h / HOME_NOTE
+    if not note.is_file():
+        note.write_text(str(_norm_folder(folder)).replace("\\", "/") + "\n", encoding="utf-8")
+    return h
+
+
+def config_target(folder: Path) -> Path:
+    """Where a folder's setup is written: its data-home entry (created) in add-on mode, else beside the photos."""
+    if _DATA_HOME is None:
+        return Path(folder) / CONFIG_NAME
+    return _home_entry(folder) / CONFIG_NAME
+
+
+def report_dir(folder: Path) -> Path | None:
+    """Where the report of a folder's photos goes in add-on mode (its home entry, created); None otherwise (the
+    caller uses its overlay folder)."""
+    return _home_entry(folder) if _DATA_HOME is not None else None
+
+
 def find_config(folder: Path) -> Path | None:
-    """Nearest astro-id.json walking up from `folder` (inclusive)."""
-    folder = folder.resolve() if not str(folder).startswith("\\\\") else folder
-    for p in [folder, *folder.parents]:
-        c = p / CONFIG_NAME
+    """The folder's astro-id.json, or None: with a data home, its home entry first; then the file in `folder`
+    itself (read only in add-on mode). Parent folders are never searched: a folder's settings (site, clock
+    offset, ...) live with that folder, so a file higher up never applies to it by surprise."""
+    h = home_dir(folder)
+    if h is not None:
         try:
-            if c.is_file():
-                return c
+            if (h / CONFIG_NAME).is_file():
+                return h / CONFIG_NAME
         except OSError:
-            continue
-    return None
+            pass
+    folder = folder.resolve() if not str(folder).startswith("\\\\") else folder
+    c = folder / CONFIG_NAME
+    try:
+        return c if c.is_file() else None
+    except OSError:
+        return None
 
 
 def load_config(path: Path | None) -> dict:
@@ -153,7 +227,7 @@ def parse_time_flag(text: str, tz_name: str | None) -> datetime:
 def resolve(folder: Path, offset_flag: str | None, tol_flag: str | None, site_flag: str | None,
             time_flag: str | None = None, tz_flag: str | None = None, policy_flags: dict | None = None,
             solve_source_flag: str | None = None) -> FrameConfig:
-    """Flags override the nearest astro-id.json."""
+    """Flags override the folder's own astro-id.json."""
     cpath = find_config(folder)
     cfg = load_config(cpath)
     policy = make_policy(cfg.get("tag_policy"), **(policy_flags or {}))

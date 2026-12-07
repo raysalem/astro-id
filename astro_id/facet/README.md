@@ -11,5 +11,5 @@ Everything that talks to the Facet photo library. Facet starts the add-on proces
 
 ## Tests
 - Covered by: `tests/test_facet_*.py`, `tests/test_self_update.py`, `tests/test_safe_update.py`, `tests/js/`.
-- Run just these: `uv run pytest -q tests -k "facet or update"`, then `node --test tests/js/bridge.test.js` and `node --test tests/js/panel.test.js`.
+- Run just these: `uv run pytest -q tests -k "facet or update"`, then `node --test tests/js/bridge.test.js` `node --test tests/js/panel.test.js` and `node --test tests/js/panel-local.test.js`.
 - Gaps: in CI the panel runs only against a stub; checks inside a real Facet are listed in [TESTING](../../docs/TESTING.md) and `tests/live/`.

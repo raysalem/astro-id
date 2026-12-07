@@ -408,6 +408,13 @@ def test_location_scope_is_a_folder_or_an_album_never_photos(fake, addon):
     assert mcp_calls(fake, "set_gps")[-1]["album_id"] == 1 and d["changed"] == 0   # P1 (the album) has camera GPS
 
 
+def _home_cfg(folder: Path) -> Path:
+    """The add-on's own copy of a folder's astro-id.json (its data-home entry)."""
+    from astro_id import config as cfgmod
+
+    return cfgmod.home_dir(folder) / "astro-id.json"
+
+
 def test_location_saves_the_folder_site_for_solving(tmp_path):
     folder = tmp_path / "night"
     folder.mkdir()
@@ -423,8 +430,12 @@ def test_location_saves_the_folder_site_for_solving(tmp_path):
             app.elevation = lambda lat, lon: None
             app.scope({}, {"kind": "import", "run_id": "3"})
             r = app.location({}, {"scope": {"folder": root}, "text": "32.6, -116.3", "confirm": True, "name": "TDS"})
-            assert r["saved"] == [f"{root}/astro-id.json"] and r["elev"] is None
-            saved = json.loads((folder / "astro-id.json").read_text(encoding="utf-8"))
+            # add-on mode: the site goes to the folder's entry in the data home, seeded from the file beside the
+            # photos, which stays as it was
+            home = _home_cfg(folder)
+            assert r["saved"] == [str(home).replace("\\", "/")] and r["elev"] is None
+            assert json.loads((folder / "astro-id.json").read_text(encoding="utf-8")) == {"clock_offset": "+1h"}
+            saved = json.loads(home.read_text(encoding="utf-8"))
             assert saved["clock_offset"] == "+1h" and saved["site"]["name"] == "TDS"
             assert (saved["site"]["lat"], saved["site"]["lon"]) == (32.6, -116.3)
             app.ledger.close()
@@ -456,8 +467,10 @@ def test_album_setup_is_saved_per_album_and_prefills_the_album(tmp_path):
                     "source": "raw", "labeled_copies": {"on": False, "lines": True, "scores": False},
                     "sky_labels": view, "album_id": 1}
             r = app.save_config({}, body)
-            assert r["written"] == [f"{root}/astro-id.json"] and r["album"] == {"album_id": 1, "changed": True}
-            saved = json.loads((folder / "astro-id.json").read_text(encoding="utf-8"))
+            home = _home_cfg(folder)
+            assert r["written"] == [str(home).replace("\\", "/")] and r["album"] == {"album_id": 1, "changed": True}
+            assert "overlay" in json.loads((folder / "astro-id.json").read_text(encoding="utf-8"))   # left as it was
+            saved = json.loads(home.read_text(encoding="utf-8"))
             assert "overlay" not in saved and saved["labeled_copies"] == {"on": False, "lines": True, "scores": False}
             want_view = {"groups": {"star": True, "planet": False}, "score": 80, "metrics": {"mag": 4.5},
                          "show_scores": True}
@@ -635,7 +648,8 @@ def test_page_has_no_storage_cookies_popups_downloads_or_forms():
             assert banned not in text, banned
         assert not re.search(r"download\s*=|\.download\b", text)          # no download links
     # every fetch goes through the bridge wrapper (relative URLs + X-Addon-Nonce)
-    assert html.count("fetch(") == 1 and "B.makeApi((u, o) => fetch(u, o), NONCE)" in html
+    # (the standalone page also names its tab: TAB is "" in the add-on, where the nonce is the key; R2-02)
+    assert html.count("fetch(") == 1 and "B.makeApi((u, o) => fetch(u, o), NONCE, TAB)" in html
     assert not re.search(r"""api\(\s*["'`]/""", html)                      # no absolute API paths
     assert "<!--ASTRO_BRIDGE-->" in html and "</script" not in js.lower()
 
@@ -672,7 +686,7 @@ def test_page_priority_layout_terms_and_script_parses(tmp_path):
     for want in ('id="loadFacet"', 'id="albumSel"', "Import a new folder", "1. Location", "2. Time", "Auto",
                  "3. Plate solve", "4. Results", "Save to Facet", "5. Sky labels", "Sky labels on this photo:",
                  "6. Export labeled copies", "Draw constellation stick figures", "Show confidence numbers",
-                 "Culling (low priority)", "Save object tags", 'id="saveScore"', "<dt>Object tags</dt>",
+                 "Culling", "Save object tags", 'id="saveScore"', "<dt>Object tags</dt>",
                  "<dt>Album tags</dt>", "<dt>People tags</dt>", "Objects at or above the slider become <b>object tags</b>",
                  "Only names at confidence", 'id="help"', 'id="helpBtn"', "The two confidence sliders", 'id="resAll"',
                  'id="prog"', 'id="autoApply"'):
@@ -694,7 +708,9 @@ def test_page_priority_layout_terms_and_script_parses(tmp_path):
                  "Overlay", "overlay images", 'id="minconf"', 'id="write"', 'id="scopeChanged"'):
         assert gone not in panel, gone
     solve_step = panel[panel.index('id="s3"'):panel.index('id="s4"')]
-    assert solve_step.count("<button") == 1 and "<input" not in solve_step       # one button, no options
+    # one button and no options; Stop (finding S03) is standalone only: CSS hides it in Facet mode
+    assert solve_step.count("<button") - solve_step.count('id="stopBtn"') == 1 and "<input" not in solve_step
+    assert "body:not(.local) #stopBtn" in html
     script = re.findall(r"<script>(.*?)</script>", html.replace("<!--ASTRO_BRIDGE-->", ""), flags=re.S)[-1]
     for want in ("bridge.annotationView(", '"api/save"', "api/annotations?path=", '"api/save-config"',
                  '"api/export"', '"api/count"', "B.facetTarget(", "time_fit", "Solving "):
@@ -745,3 +761,184 @@ def test_album_picker_lists_only_fixed_albums():
     app = App.__new__(App)
     app.client = C()
     assert App.albums(app, {}, {}) == {"albums": [{"id": 6, "name": "Astro test", "count": 18}], "smart_skipped": 1}
+
+
+# ------------------------------------------------------ client hang-ups (B-P14) ---
+
+@pytest.mark.parametrize("exc", [ConnectionAbortedError, ConnectionResetError, BrokenPipeError])
+def test_a_client_that_hangs_up_leaves_no_traceback(exc, capsys):
+    """Facet closes /health as soon as it has the answer: the stock server prints a traceback each time."""
+    import socketserver
+    from http.server import BaseHTTPRequestHandler
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            raise exc("hung up")
+
+    srv = SV._QuietThreadingServer(("127.0.0.1", 0), H)
+    srv.daemon_threads = True
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        try:
+            c.request("GET", "/health?c=1")
+            c.getresponse()
+        except OSError:
+            pass
+        time.sleep(0.3)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert capsys.readouterr().err == ""
+    # any other error still reports
+    class Boom(socketserver.BaseRequestHandler):
+        def handle(self):
+            raise ValueError("real bug")
+    s2 = SV._QuietThreadingServer(("127.0.0.1", 0), Boom)
+    try:
+        try:
+            raise ValueError("real bug")
+        except ValueError:
+            s2.handle_error(None, ("127.0.0.1", 1))
+    finally:
+        s2.server_close()
+    assert "real bug" in capsys.readouterr().err
+
+
+def test_connection_refused_is_not_a_hang_up(capsys):
+    from http.server import BaseHTTPRequestHandler
+    srv = SV._QuietThreadingServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    try:
+        try:
+            raise ConnectionRefusedError("refused")
+        except ConnectionRefusedError:
+            srv.handle_error(None, ("127.0.0.1", 1))
+    finally:
+        srv.server_close()
+    assert "ConnectionRefusedError" in capsys.readouterr().err
+
+
+# ------------------------------------------------------- data home (defect 7) ---
+
+def _snapshot(d: Path) -> dict:
+    """Every file and folder under ``d``: relative name -> bytes (None for a folder)."""
+    return {str(p.relative_to(d)).replace("\\", "/"): (p.read_bytes() if p.is_file() else None)
+            for p in sorted(d.rglob("*"))}
+
+
+def _stub_engine(monkeypatch, seen: dict):
+    """``pipeline.process`` without ASTAP: reads the folder setup the way the engine does (config.resolve) and
+    returns one solved frame with one report row, so ``cli.solve_files`` writes a real report."""
+    from astro_id import config as cfgmod
+    from astro_id import pipeline
+
+    def process(path, offset_flag, tol_flag, site_flag, *a, **k):
+        fc = cfgmod.resolve(path.parent, offset_flag, tol_flag, None)   # the folder's own site; no lookups
+        seen[path.name] = {"offset": fc.offset, "site": fc.site, "config": fc.config_path}
+        fr = {"file": pipeline.posix(path), "solved": True, "solver": "astap", "objects": [], "quality": None}
+        return fr, [{"file": pipeline.posix(path), "solved": True, "solver": "astap", "object": "orion"}]
+    monkeypatch.setattr(pipeline, "process", process)
+
+
+def test_addon_mode_leaves_the_photo_folder_unchanged(tmp_path, monkeypatch):
+    """Owner decision 2026-12-05 (Facet gate 3 defect 7): in add-on mode Save setup, a confirmed location, the
+    time preview and a plate solve write nothing beside the photos (no astro-id.json, no "<folder>-annotated"
+    report). Both go to the folder's entry in the add-on's data home; an astro-id.json already beside the photos
+    is still read, never written."""
+    from astro_id import config as cfgmod
+
+    lib = tmp_path / "lib"
+    folder = lib / "night"
+    folder.mkdir(parents=True)
+    (folder / "B1.JPG").write_bytes(b"not really a jpeg")
+    (folder / "astro-id.json").write_text(json.dumps({"clock_offset": "+1h"}), encoding="utf-8")
+    root = str(folder).replace("\\", "/")
+    photo = f"{root}/B1.JPG"
+    seen: dict = {}
+    _stub_engine(monkeypatch, seen)
+    before = _snapshot(lib)
+    data = tmp_path / "data"
+    with FakeFacet([{"path": photo, "filename": "B1.JPG", "scan_run": 3}], addon_token=TOKEN) as fake:
+        args = type("A", (), {"ledger": str(data / "l.sqlite"), "legacy_db": None, "no_annotations": False,
+                              "path_map": None})()
+        server, box, aenv = SV.build_addon(args, addon_env(fake))
+        try:
+            app = SV.finish_addon(args, box, aenv)
+            assert cfgmod.data_home() == data
+            app.elevation = lambda lat, lon: 1000.0
+            d = app.scope({}, {"kind": "import", "run_id": "3"})
+            # before any save: the old file beside the photos is read (read only)
+            assert d["folders"][root]["file"] == f"{root}/astro-id.json"
+            assert d["folders"][root]["clock_offset"] == "+1h"
+            app.location({}, {"scope": {"folder": root}, "text": "32.6, -116.3", "confirm": True, "name": "Site"})
+            body = {"paths": [photo], "offset": "+2h", "tolerance_min": "10", "tz": "America/Los_Angeles"}
+            app.save_config({}, body)
+            app.preview({}, body)
+            assert app.solve({}, {"paths": [photo], "min_confidence": 65}) == {"started": 1, "write": False}
+            end = time.time() + 120                 # the first solve imports the engine
+            while app.job.running and time.time() < end:
+                time.sleep(0.05)
+            assert app.job.error is None and (app.job.results.get(photo) or {}).get("solved"), (
+                app.job.results, app.job.done, seen)
+            home = cfgmod.home_dir(folder)
+            assert app.folder_config(photo)["file"] == str(home / "astro-id.json").replace("\\", "/")
+            app.ledger.close()
+        finally:
+            server.server_close()
+    # the photo folder and its parent: byte for byte what they were, nothing added
+    assert _snapshot(lib) == before
+    # the add-on's own copy: setup (seeded from the old file, then the site and Save setup), report, a note
+    assert home.parent == data / "folders" and home.name.startswith("night-")
+    saved = json.loads((home / "astro-id.json").read_text(encoding="utf-8"))
+    assert saved["clock_offset"] == "+2h00m" and saved["site"]["name"] == "Site"
+    assert "B1.JPG" in (home / "astro-id-report.csv").read_text(encoding="utf-8")
+    assert (home / "folder.txt").read_text(encoding="utf-8").strip() == str(folder.resolve()).replace("\\", "/")
+    assert not (home / "astro-id-results.json").exists()
+    # the engine read the add-on's copy, not the file beside the photos
+    site = seen["B1.JPG"]["site"]
+    assert seen["B1.JPG"]["config"] == home / "astro-id.json" and (site.lat, site.lon) == (32.6, -116.3)
+
+
+def test_without_a_data_home_setup_and_report_stay_beside_the_photos(tmp_path, monkeypatch):
+    """Standalone (``astro-id serve --source local``, ``facet serve``) and the CLI never set a data home: Save
+    setup writes the folder's astro-id.json and a solve writes "<folder>-annotated/astro-id-report.csv", as
+    before."""
+    from astro_id import cli
+    from astro_id import config as cfgmod
+    from astro_id.session import SessionOptions, save_folder_config
+
+    folder = tmp_path / "night"
+    folder.mkdir()
+    (folder / "B1.JPG").write_bytes(b"x")
+    _stub_engine(monkeypatch, {})
+    assert cfgmod.data_home() is None
+    written = save_folder_config([str(folder)], SessionOptions(offset="+1h"))
+    assert written == [str(folder / "astro-id.json").replace("\\", "/")]
+    args = cli.build_parser().parse_args(["solve", str(folder), "--no-overlay"])
+    res = cli.solve_files([folder / "B1.JPG"], args, cfgmod.stack_config(folder))
+    cli.write_results_files(res, None)
+    out = tmp_path / "night-annotated"
+    assert "B1.JPG" in (out / "astro-id-report.csv").read_text(encoding="utf-8")
+    assert (out / "astro-id-results.json").is_file()
+    assert not (tmp_path / "folders").exists()
+
+
+def test_data_home_entries_are_per_folder(tmp_path):
+    from astro_id import config as cfgmod
+
+    a, b = tmp_path / "x" / "night", tmp_path / "y" / "night"
+    a.mkdir(parents=True)
+    b.mkdir(parents=True)
+    assert cfgmod.home_dir(a) is None and cfgmod.config_target(a) == a / "astro-id.json"
+    assert cfgmod.report_dir(a) is None
+    cfgmod.set_data_home(tmp_path / "data")
+    ha, hb = cfgmod.home_dir(a), cfgmod.home_dir(b)
+    assert ha != hb and ha.name.startswith("night-") and hb.name.startswith("night-")
+    assert cfgmod.home_dir(Path(str(a) + "/")) == ha                    # same folder, same entry
+    assert cfgmod.config_target(a) == ha / "astro-id.json" and ha.is_dir()
+    assert cfgmod.find_config(a) is None                                 # nothing saved yet, nothing beside
+    (b / "astro-id.json").write_text("{}", encoding="utf-8")
+    assert cfgmod.find_config(b) == b.resolve() / "astro-id.json"        # read only fallback
+    (cfgmod.config_target(b)).write_text("{}", encoding="utf-8")
+    assert cfgmod.find_config(b) == hb / "astro-id.json"                 # the home entry wins

@@ -7,11 +7,17 @@
 <style>
   :root { --bg:#fff; --fg:#1b1d21; --muted:#5d6470; --line:#d9dce1; --card:#f6f7f9; --accent:#2b59c3;
           --on-accent:#fff; --keep:#1f7a3a; --review:#a66300; --reject:#b3261e; }
+  /* Dark: Facet's theme when it names one (data-theme on the root, set from the bridge context), else the system's. */
   @media (prefers-color-scheme: dark) {
     /* white on the pale dark-mode blue read as "disabled": dark text on it instead */
-    :root { --bg:#14161a; --fg:#e6e8eb; --muted:#9aa1ab; --line:#2c3038; --card:#1c1f25; --accent:#7aa2ff;
+    :root:not([data-theme="light"]) { --bg:#14161a; --fg:#e6e8eb; --muted:#9aa1ab; --line:#2c3038; --card:#1c1f25; --accent:#7aa2ff;
             --on-accent:#0b1020; --keep:#5cc27a; --review:#f0a43a; --reject:#ff6b61; }
   }
+  :root[data-theme="dark"] { --bg:#14161a; --fg:#e6e8eb; --muted:#9aa1ab; --line:#2c3038; --card:#1c1f25; --accent:#7aa2ff;
+            --on-accent:#0b1020; --keep:#5cc27a; --review:#f0a43a; --reject:#ff6b61; }
+  :root[data-theme="light"] { --bg:#fff; --fg:#1b1d21; --muted:#5d6470; --line:#d9dce1; --card:#f6f7f9; --accent:#2b59c3;
+          --on-accent:#fff; --keep:#1f7a3a; --review:#a66300; --reject:#b3261e; }
+  :root[data-theme="dark"] { color-scheme: dark; } :root[data-theme="light"] { color-scheme: light; }
   * { box-sizing: border-box; }
   [hidden] { display:none !important; }
   html, body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui, sans-serif; overflow-x:hidden; }
@@ -79,6 +85,22 @@
   fieldset { border:1px solid var(--line); border-radius:5px; margin:6px 0; padding:4px 8px; min-width:0; }
   legend { color:var(--muted); font-size:12px; padding:0 4px; }
   @media (max-width: 560px) { .wide { display:none; } }
+  /* Never sideways: long names and the Objects button wrap inside the frame. */
+  html, body { max-width:100%; }
+  main { min-width:0; max-width:min(1100px, 100%); }   /* keeps the 1100 px content column (D8) */
+  details.step { min-width:0; max-width:100%; }
+  th, td { overflow-wrap:normal; word-break:normal; hyphens:none; }   /* headers and short values stay whole: wrap only at spaces */
+  td.fname, td.fname * { overflow-wrap:anywhere; }                     /* file names have no spaces: only they may break anywhere */
+  td.small > button.link { white-space:normal; text-align:left; max-width:100%; }
+  td.fname { max-width:min(9em, 30vw); }
+  /* Phone frames (340 px or narrower; Facet's desktop side panel is 379 and keeps one-line names): the file name is
+     the column that gives, so it wraps instead of holding the table at its one-line width (B-P14), and each Culling
+     threshold puts its label above its number box (the Rule table was 285 px wide). */
+  @media (max-width: 340px) {
+    td.fname { white-space:normal; overflow-wrap:anywhere; text-overflow:clip; }
+    #rule td:last-child label { display:block; margin:0 0 4px; overflow-wrap:anywhere; }
+    #rule td:last-child label input { display:block; margin-top:2px; }
+  }
   body.names-search .w-tags, body:not(.names-search) .w-search { display:none; }
   section.help { max-width:760px; margin:0 auto; padding:4px 12px 32px; }
   section.help h2 { font-size:14px; margin:16px 0 4px; }
@@ -86,11 +108,70 @@
   section.help dt { font-weight:600; margin-top:6px; }
   section.help dd { margin-left:14px; }
   section.help ol, section.help ul { padding-left:20px; }
+  /* standalone (local folders): the controls that only make sense next to a Facet are hidden */
+  body.local .facet-only { display:none !important; }
+  .lbl { font-weight:600; margin:8px 0 2px; }
+  /* Albums is a peer of "Previous runs" in the load box: same bold label, not a small fold link */
+  #localBox details#albBox > summary { color:inherit; font-size:inherit; font-weight:600; margin:10px 0 2px; }
+  .li { display:flex; gap:6px; align-items:baseline; flex-wrap:wrap; padding:3px 0; border-bottom:1px solid var(--line); }
+  .li .nm { flex:1 1 12em; word-break:break-all; }
+  .local-only { display:none; }
+  body.local .local-only { display:block; }
+  /* standalone only (Facet's layout stays as it was) */
+  body.local header { padding-left:max(10px, calc((100% - 1100px) / 2 + 8px)); padding-right:max(10px, calc((100% - 1100px) / 2 + 8px)); }
+  body.local .err, body.local #localMsg, body.local #typedMsg { overflow-wrap:anywhere; }
+  body.local #loadedName { display:none; }                    /* the "Loaded:" line above already says it */
+  body.local #loaded > .row:has(> #autosaved:empty) { display:none; }
+  body.local .loadbar:has(#localBox[hidden]) .loadedline { border-bottom-color:transparent; }   /* no empty divider under a folded load bar; same height, so nothing moves */
+  body.local.native #recentList button, body.local.native #albList button[data-alb="load"] { pointer-events:none; opacity:.5; }
+  body.local.loading details.step, body.local.loading #loaded { opacity:.45; pointer-events:none; }
+  tr.skel > td { padding:3px 4px; } .skelrow { height:44px; border-radius:4px; background:var(--line); opacity:.4; }
+  /* standalone round 2 (2026-12-05): one folder, one workspace (3. Plate solve holds the results), a photo viewer.
+     Facet mode never shows these: #s4 and the Facet result table stay as they were there. */
+  body.local #s4, body.local #photosBox, body.local #undoScopeRow, body.local #locOverwriteRow { display:none !important; }
+  body:not(.local) #sv, body:not(.local) #rowsBox, body:not(.local) #stopBtn, body:not(.local) .local-inline { display:none !important; }
+  #rows td { vertical-align:middle; }
+  #rows th[data-sort] { cursor:pointer; user-select:none; white-space:nowrap; }
+  #rows th[data-sort]:hover { color:var(--accent); }
+  #rows th[data-dir="up"]::after { content:" B2"; font-size:.75em; }
+  #rows th[data-dir="down"]::after { content:" BC"; font-size:.75em; }
+  #rows tr.click td { cursor:pointer; }
+  #rows tr.click:hover td, #rows tr.cur td { background:color-mix(in srgb, var(--accent) 10%, transparent); }
+  #rows tr.wait td { color:var(--muted); }
+  #rows td.objs button.link { white-space:normal; text-align:left; }
+  .spin { display:inline-block; width:10px; height:10px; border:2px solid var(--line); border-top-color:var(--accent);
+          border-radius:50%; animation:spin 1s linear infinite; vertical-align:-1px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation:none; } }
+  .li.pick { background:color-mix(in srgb, var(--accent) 10%, transparent); margin:0 -4px; padding:3px 4px; }
+  .vhead { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; margin:0 0 6px; }
+  .vhead .vnav { margin-left:auto; display:flex; gap:4px; align-items:center; flex-wrap:wrap; }
+  .viewer { display:grid; grid-template-columns:minmax(0, 1fr) 250px; gap:10px; align-items:start; }
+  .ph { position:relative; background:#111; border-radius:4px; overflow:hidden; min-height:120px; }
+  .ph img { width:100%; display:block; }
+  .ph svg { position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; }
+  .ph svg text { paint-order:stroke; stroke:rgba(0,0,0,.85); stroke-width:3px; stroke-linejoin:round;
+                 font-family:Arial, system-ui, sans-serif; }
+  .ph button.nav { position:absolute; top:50%; transform:translateY(-50%); background:rgba(0,0,0,.5); color:#fff;
+                   border-radius:50%; width:34px; height:34px; padding:0; font-size:18px; line-height:34px; }
+  .ph button.nav.l { left:8px; } .ph button.nav.r { right:8px; }
+  .strip { display:flex; gap:6px; margin:8px 0 0; overflow-x:auto; padding-bottom:2px; }
+  .strip button { padding:0; border:2px solid transparent; background:none; border-radius:4px; flex:none; }
+  .strip button.on { border-color:var(--accent); }
+  .strip img { width:60px; height:40px; object-fit:cover; display:block; border-radius:2px; background:var(--line); }
+  .side fieldset label { display:flex; margin:3px 0; }
+  .side input[type=range] { width:110px; }
+  .key { display:inline-block; border:1px solid var(--line); border-bottom-width:2px; border-radius:3px; padding:0 5px;
+         font-size:11px; background:var(--bg); }
+  .lg div { margin:1px 0; } .lg i { display:inline-block; width:9px; height:9px; border-radius:50%; border:2px solid;
+         margin-right:4px; vertical-align:-1px; }
+  @media (max-width: 760px) { .viewer { grid-template-columns:minmax(0, 1fr); } .vkeys { display:none; } }
 </style>
 </head>
 <body>
 <header>
-  <div class="row" style="margin:0"><h1 style="flex:1">Astro</h1>
+  <div class="row" style="margin:0"><h1 style="flex:1">Astro <span id="modeLabel" class="muted small" hidden></span>
+  <span id="appVersion" class="muted small" style="font-weight:normal"></span></h1>
     <button id="helpBtn" class="secondary" aria-expanded="false">Help</button></div>
   <div id="facet" class="err small"></div>
   <div id="update" class="muted small" role="status" hidden></div>
@@ -101,6 +182,7 @@
 <section id="help" class="help" hidden>
   <div class="row"><button id="helpBack">&larr; Back to the panel</button></div>
 
+  <div id="helpFacet" class="facet-only">
   <h2 id="h-what">What Astro does</h2>
   <p>Astro <b>plate-solves</b> your night-sky photos: it matches the stars in each frame against a star catalog to
     work out exactly where the camera was pointing. From that it names the objects in the frame (constellations, planets,
@@ -197,8 +279,10 @@
       pin the time yet, so on a night without the Moon in a solved frame there is no Auto suggestion. Applying it
       changes the setup; solve again to use it.</dd>
     <dt>JPG or RAW</dt><dd>Which file to solve from (under <b>Photos</b>). JPG is faster and usually enough.</dd>
-    <dt>Where setup is kept</dt><dd>In each folder's <code>astro-id.json</code> and, when you loaded an album, with
-      that album too.</dd>
+    <dt>Where setup is kept</dt><dd>Inside Facet, in Astro's own data folder (one entry per photo folder), and, when
+      you loaded an album, with that album too. Nothing is written beside your photos: an <code>astro-id.json</code>
+      already in a photo folder is still read, never changed. The solve report is kept there as well. Started on its
+      own (<code>astro-id facet serve</code>), Astro keeps the setup in each folder's <code>astro-id.json</code>.</dd>
   </dl>
 
   <h2 id="h-export">Export</h2>
@@ -223,31 +307,143 @@
     stay, and so do old tags written outside the add-on (only you can remove those in
     Facet). The results stay in the panel, so <b>Save to Facet</b> can write them again. Undo twice is harmless: the
     second finds nothing.</p>
+  </div>
+  <div id="helpLocal" class="local-only">
+  <h2 id="hl-what">What Astro does</h2>
+  <p>Astro <b>plate-solves</b> your night-sky photos: it matches the stars in each frame against a star catalog to
+    work out exactly where the camera was pointing. From that it names the objects in the frame (constellations, planets,
+    the Moon, bright stars, Messier / NGC objects) and gives every object a <b>confidence</b> from 0 to 100. Here it
+    works on one folder of photos on this computer at a time; nothing leaves the machine. It is not a photo organizer:
+    it keeps no albums and never moves your photos.</p>
+
+  <h2 id="hl-flow">The flow</h2>
+  <ol>
+    <li><b>Choose a folder</b> (top of the panel). <b>Browse with File Explorer</b> opens the Windows folder window;
+      pick a folder and it loads. <b>Previous runs</b> lists the folders you opened before, each with what it holds
+      (photos, how many are solved, whether its location and time are saved) and one <b>Open</b>. After a load the box
+      folds to <i>Loaded: ... &middot; N photos</i>; <b>Change</b> opens it again. <i>Type a folder path instead</i>
+      (bottom of the box) is the fallback.</li>
+    <li><b>Location</b> (1), once per folder. Photos with their own GPS (a phone) offer it in one click.</li>
+    <li><b>Time</b> (2): how far the camera clock was off. It starts at 0 (the camera clock was right); change it only
+      when you know it was off. If the sky comes out below the horizon at the camera's time, step 2 says so.</li>
+    <li><b>Plate solve</b> (3): one button. Each photo is saved beside it as soon as it is solved, and its row shows
+      what was found; <b>Stop</b> ends the run after the photo in hand. Click a row to see the photo with its labels.</li>
+    <li><b>Export labeled copies</b> (4), optional: JPG copies with the sky labels drawn in.</li>
+  </ol>
+  <p>There is no "save" or "save setup" button: the setup is saved with the folder whenever you change it, and every
+    solved photo is saved as it finishes.</p>
+
+  <h2 id="hl-folders">Folders: one folder at a time</h2>
+  <ul>
+    <li><b>One folder per load.</b> Astro reads the photos directly in the folder you choose. <b>Subfolders are not
+      loaded</b>. When a folder has subfolders with photos or their own setup, the panel names them, each one click
+      away (for example <i>The solved night is in the subfolder astro. Open it</i>).</li>
+    <li><b>Each folder's setup is its own.</b> <code>astro-id.json</code> in the folder holds its location, time
+      offset and choices. Nothing is carried over from the folder you had open before.</li>
+    <li><b>Per photo:</b> <code>&lt;photo&gt;.astro-id.json</code> beside each photo holds its tags and sky labels.
+      Copy, move or rename the folder and its labels go with it.</li>
+    <li><b>Labeled copies</b> go to <code>&lt;folder&gt;-annotated</code> beside the folder. That is an Export
+      folder, not a night: the panel says so if you open it.</li>
+    <li><b>Coming back:</b> <b>Open</b> on a previous run shows the folder in the <b>viewer</b> from what is saved
+      beside its photos: no new solve. <b>Back to the list</b> (or Esc) returns to the steps. A folder that moved says
+      <i>folder not found</i>; <b>Remove</b> takes it off the list (nothing on disk changes).</li>
+    <li><b>Refresh</b> (F5) keeps the folder and the photo you were looking at, also after astro-id was restarted.</li>
+    <li><b>Starting over on a folder:</b> <b>Undo what Astro saved&hellip;</b> (step 3) removes Astro's tags and
+      labels for the whole folder; deleting <code>astro-id.json</code> clears its setup. Your photo files are never
+      changed.</li>
+  </ul>
+
+  <h2 id="hl-terms">Words used here</h2>
+  <dl>
+    <dt>Tags and sky labels</dt><dd>Saved in a small <code>&lt;photo&gt;.astro-id.json</code> file beside each photo
+      (so they travel with the photos). <i>Object tags</i> name what was found; one <i>status tag</i> says the photo
+      was plate-solved. Your photo files are never changed.</dd>
+    <dt>Labeled copies</dt><dd>Separate JPG files with the sky labels drawn into the image, made by <b>Export</b>
+      and written to a "&lt;folder&gt;-annotated" folder beside the originals.</dd>
+    <dt>Confidence</dt><dd>0 to 100: how sure Astro is that an object is right <i>and</i> visible in that frame.
+      Rough guide: <b>80+</b> high, <b>65 to 79</b> likely, <b>below 65</b> a candidate.</dd>
+    <dt>Grade</dt><dd>How well a whole frame solved (A best, C weakest).</dd>
+  </dl>
+
+  <h2 id="hl-sliders">The confidence slider</h2>
+  <p>In the viewer, <b>Only names at confidence &ge;</b> decides which names are drawn; it changes nothing saved.
+    Export draws what the viewer shows.</p>
+
+  <h2 id="hl-setup">Setup details</h2>
+  <dl>
+    <dt>Location</dt><dd>Needed to place the planets and the Moon and to know where the horizon was. Find the spot in
+      Google Earth or Maps, copy its coordinates (latitude first) or the page URL, paste them, then <b>Preview</b>
+      (Enter) and <b>Save location</b> (Enter). The location is written to the folder's <code>astro-id.json</code> and
+      kept as a saved location you can pick in one click next time.</dd>
+    <dt id="hl-auto">Auto (time)</dt><dd>Plate solving itself does not need the time. The time only matters for the
+      Sun, Moon and planets. After a solve, a frame where the Moon was found tells how far its position is from where
+      your clock says it should be; Astro then offers the corrected offset. Applying it changes the setup; solve again
+      to use it.</dd>
+    <dt>Time offset</dt><dd>How far the camera clock was off, e.g. <code>+2559d11h08m</code>, <code>-1h30m</code> or
+      <code>0</code>. A value Astro cannot read is marked beside the box and never saved. The &plusmn; minutes allow
+      for not knowing it exactly. <b>Compute</b> works it out from the date and time the camera shows now.</dd>
+    <dt>JPG or RAW</dt><dd>Which file to solve from (in step 2). JPG is faster and usually enough.</dd>
+    <dt>Damaged sidecar</dt><dd>If a photo's <code>.astro-id.json</code> file cannot be read, the photo is marked and
+      nothing is written to it until you fix or delete that file. Astro never overwrites it.</dd>
+  </dl>
+
+  <h2 id="hl-export">Export</h2>
+  <p>Draws the sky labels saved beside the photos on a copy of each one, as the viewer shows them (no new solve).
+    Exporting again replaces the older copies and says how many.</p>
+
+  <h2 id="hl-cull">Culling (optional)</h2>
+  <p>Flags frames that look soft, trailed or have too few stars as <i>review</i> or <i>reject</i>. It never deletes
+    anything. <b>Apply tag</b> adds an <i>astro-review</i> tag to those frames; a frame that did not solve has nothing
+    saved, so it is left alone.</p>
+
+  <h2 id="hl-safe">Is it safe to repeat?</h2>
+  <p>Yes. Solving writes only Astro's own files beside the photos; exporting writes only the labeled copies. Solving
+    again replaces Astro's own tags and labels, never your own.</p>
+  <p id="hl-undo"><b>Undo what Astro saved&hellip;</b> (step 3) removes the object tags, the status tags and the sky
+    labels Astro saved for the folder, and nothing else. It says what it will remove first; nothing changes until you
+    click <b>Confirm</b>. Plate solve again to label the photos again.</p>
+  </div>
+  <p class="muted small" id="aboutBuild"></p>
   <div class="row"><button id="helpBack2">&larr; Back to the panel</button></div>
 </section>
 <main>
 
 <div class="loadbar" id="loadbar">
   <div id="stLoaded" class="loadedline"><b id="stLoadedText">Checking what is loaded…</b>
-    <button id="reload" class="link small" hidden>Reload</button></div>
-  <div id="stShowing" class="showing" hidden>Facet is showing: <b id="stShowingText"></b></div>
-  <button id="loadFacet" class="big" hidden></button>
-  <div id="facetHint" class="muted small">waiting for Facet...</div>
-  <div class="row">
+    <button id="reload" class="link small" hidden>Reload</button>
+    <button id="changeLoad" class="link small" hidden aria-expanded="false">Change</button></div>
+  <div id="stShowing" class="showing facet-only" hidden>Facet is showing: <b id="stShowingText"></b></div>
+  <button id="loadFacet" class="big facet-only" hidden></button>
+  <div id="facetHint" class="muted small facet-only">waiting for Facet...</div>
+  <div id="localBox" hidden>
+    <div class="row"><button id="pickNative" class="big">Browse with File Explorer...</button></div>
+    <div id="localMsg" class="small" role="status"></div>
+    <div id="recentBox" hidden>
+      <div class="lbl">Previous runs</div>
+      <div id="recentList" class="small"></div>
+    </div>
+    <details class="sub" id="typedBox"><summary>Type a folder path instead</summary>
+      <div class="row"><input type="text" id="typedPath" class="grow" aria-label="Folder path"
+          placeholder="e.g. D:\photos\night one">
+        <button id="typedGo" class="secondary">Use</button></div>
+      <div id="typedMsg" class="small" role="status"></div>
+    </details>
+  </div>
+  <div class="row facet-only" id="albumRow">
     <select id="albumSel" class="grow" aria-label="Album"><option value="">Album...</option></select>
     <button id="importBtn" class="secondary" aria-expanded="false">Import a new folder...</button>
   </div>
-  <div class="row" id="pickFolder" hidden><input type="text" id="prefix" class="grow"
+  <div class="row facet-only" id="pickFolder" hidden><input type="text" id="prefix" class="grow"
       placeholder="paste the folder path, e.g. \\nas\photos\2026\trip\astro">
     <button id="loadFolder">Load</button></div>
-  <div class="row"><span id="albumNote" class="muted small"></span></div>
+  <div class="row facet-only"><span id="albumNote" class="muted small facet-only"></span></div>
 </div>
 
 <div class="loaded" id="loaded" hidden>
   <div class="row"><b id="loadedName" class="small"></b> <span id="autosaved" class="muted small"></span></div>
   <div id="folderinfo" class="small"></div>
   <details class="sub" id="photosBox"><summary id="photosSum">Photos</summary>
-    <div class="row"><span>Solve from:</span>
+    <div class="row" id="srcRow"><span>Solve from:</span>
       <label><input type="radio" name="src" value="jpg" checked> JPG</label>
       <label><input type="radio" name="src" value="raw"> RAW</label>
       <span id="rawinfo" class="muted small"></span>
@@ -258,23 +454,56 @@
 </div>
 <div class="row"><span id="loadinfo" class="muted"></span></div>
 
+<details class="step" id="sv" open hidden>
+  <summary>Viewer <span class="st" id="svSt"></span></summary>
+  <div class="body">
+    <div class="vhead"><b id="vName" class="name"></b> <span id="vMeta" class="muted small"></span>
+      <span class="vnav"><button class="secondary" id="vPrev">&larr; Previous</button> <b id="vPos"></b>
+        <button class="secondary" id="vNext">Next &rarr;</button> <button class="link" id="vBack">Back to the list</button></span></div>
+    <div class="viewer">
+      <div>
+        <div class="ph" id="vPh"><img id="vImg" alt=""><svg id="vSvg" aria-hidden="true"></svg>
+          <button class="nav l" id="vL" aria-label="Previous photo">&lsaquo;</button>
+          <button class="nav r" id="vR" aria-label="Next photo">&rsaquo;</button></div>
+        <div id="vNote" class="small muted" role="status"></div>
+        <div class="strip" id="vStrip"></div>
+      </div>
+      <div class="side">
+        <fieldset><legend>Groups</legend><div id="vGroups"></div></fieldset>
+        <div class="row"><label>Only names at confidence&nbsp;&ge; <input type="range" id="vScore" min="0" max="100" step="1"
+          value="65"> <b id="vScoreV" class="n">65</b></label></div>
+        <div class="row"><label><input type="checkbox" id="vScores"> show scores</label></div>
+        <div class="lg small"><div><i style="border-color:#3cdc5a"></i>high 80+</div><div><i style="border-color:#ffb428"></i>likely
+          65 to 79</div><div><i style="border-color:#a0a0a0"></i>candidate below 65</div></div>
+        <p class="muted small" style="margin:6px 0 2px">Display only: nothing saved changes. Export draws what is shown here.</p>
+        <p class="muted small vkeys" style="margin:2px 0"><span class="key">&larr;</span> <span class="key">&rarr;</span> next photo
+          &nbsp;<span class="key">Esc</span> back to the list</p>
+      </div>
+    </div>
+  </div>
+</details>
+
 <details class="step" id="s1">
   <summary>1. Location <span class="st" id="st1"></span></summary>
   <div class="body">
     <div class="row"><span>For <b id="locScopeText"></b></span><select id="locScope" hidden></select></div>
     <div class="row">
       <button class="secondary" id="lastSite" hidden></button>
+      <button class="secondary" id="photoGps" hidden title="Where the photos themselves say they were taken (a phone records it)"></button>
       <button class="secondary" id="openEarth" title="Pin the spot, then paste the page URL or the coordinates">Google Earth</button>
       <button class="secondary" id="openMaps" title="Right-click the spot, copy the coordinates (or the page URL)">Google Maps</button>
     </div>
+    <div class="row small" id="siteList" hidden></div>
     <div class="row"><input type="text" class="grow" id="locText"
-      placeholder="paste lat, lon[, elev] · DMS · a Google Earth or Maps URL"><button id="locCheck">Check</button></div>
+      placeholder="a place name (Grand Palisades) · lat, lon[, elev] · a Google Maps URL"><button id="locCheck"
+      title="Shows the place and how many photos it applies to; nothing is saved yet">Preview</button></div>
+    <div class="row small" id="placeList" hidden></div>
     <div id="locConfirm" hidden>
       <p id="locSummary"></p>
       <div class="row"><label>Site name <input type="text" id="locName" size="18"></label>
-        <button id="locApply">Confirm</button> <button class="secondary" id="locCancel">Cancel</button></div>
+        <button id="locApply">Save location</button> <button class="secondary" id="locCancel">Cancel</button></div>
     </div>
-    <div class="row"><label class="small"><input type="checkbox" id="locOverwrite"> also replace GPS the camera recorded</label></div>
+    <div class="row" id="locOverwriteRow"><label class="small"><input type="checkbox" id="locOverwrite"> also replace GPS the camera recorded</label></div>
     <div><span id="locMsg" class="small"></span></div>
   </div>
 </details>
@@ -283,11 +512,16 @@
   <summary>2. Time <span class="st" id="st2"></span></summary>
   <div class="body">
     <div class="row">
-      <label>Offset <input type="text" id="offset" size="13" placeholder="+2559d11h08m"></label>
+      <label>Offset <input type="text" id="offset" size="13" placeholder="0"></label>
       <label>&plusmn; <input type="number" id="tol" min="0" step="1"> min</label>
+      <span id="offsetMsg" class="err small" role="status"></span>
     </div>
-    <p class="muted small" style="margin:2px 0">How far the camera clock was off. Empty = the clock was right.
+    <p class="muted small" style="margin:2px 0">How far the camera clock was off. Empty or 0 = the clock was right.
       Example: the camera said 2019-11-06 21:03 when it was really 2026-11-09 08:11 &rarr; <code>+2559d11h08m</code>.</p>
+    <div class="row small"><label>Camera clock now <input type="datetime-local" id="camNow" step="60"></label>
+      <button class="secondary" id="camCompute">Compute offset</button><span id="camMsg" class="muted"></span></div>
+    <p class="muted small" style="margin:2px 0">Type the date and time the camera shows right now (its clock has not
+      been changed since the photos), then Compute: the offset is this computer's time minus the camera's.</p>
     <fieldset><legend>Auto</legend>
       <div id="autoInfo" class="small muted">Auto is offered after a plate solve, from frames that pin the time
         (today: the Moon). <button class="link" data-help="h-auto">How</button></div>
@@ -306,8 +540,19 @@
 <details class="step" id="s3">
   <summary>3. Plate solve <span class="st" id="st3"></span></summary>
   <div class="body">
-    <div class="row"><button id="solve">Plate solve</button> <span id="solveinfo" class="muted small"></span></div>
+    <div class="row"><button id="solve">Plate solve</button> <button id="stopBtn" class="secondary" hidden>Stop</button>
+      <span id="solveinfo" class="muted small"></span></div>
+    <p class="small" id="skipinfo" style="margin:2px 0" hidden></p>
     <div id="progBox" hidden><div id="solveNow" class="small name"></div><progress id="prog" value="0" max="1"></progress></div>
+    <div id="rowsBox" hidden>
+      <p class="muted small" style="margin:4px 0" id="rowsHint">Click a photo to see its sky labels.</p>
+      <table id="rows"><thead><tr><th></th><th data-sort="photo">Photo</th><th class="wide" data-sort="time">Time</th>
+        <th class="wide" data-sort="exp" title="exposure time: star fields take seconds, daytime shots a fraction">Exposure</th>
+        <th class="wide" data-sort="iso">ISO</th><th class="wide" data-sort="lens" title="focal length and aperture">Lens</th>
+        <th data-sort="solved">Solved</th><th class="wide" data-sort="grade">Grade</th>
+        <th data-sort="objects">Objects</th><th>Saved</th></tr></thead><tbody></tbody></table>
+    </div>
+    <div id="s3undo"></div>
     <details class="sub"><summary>Log</summary><div id="log"></div></details>
   </div>
 </details>
@@ -315,6 +560,7 @@
 <details class="step" id="s4">
   <summary>4. Results <span class="st" id="st4"></span></summary>
   <div class="body">
+    <div id="belowHint" class="note small"></div>
     <div class="row"><span id="resinfo" class="muted">Plate solve first (step 3).</span></div>
     <table id="results"><thead><tr><th><input type="checkbox" id="resAll" checked title="tick all to save"></th>
       <th></th><th>Photo</th><th>Solved</th><th class="wide">Grade</th>
@@ -327,16 +573,16 @@
       <button id="saveFacet" disabled>Save to Facet</button>
       <button id="showSolved" class="secondary" hidden>Show solved photos in Facet</button>
     </div>
-    <p class="muted small" style="margin:2px 0">Objects at or above the slider become <b>object tags</b>
+    <p class="muted small" style="margin:2px 0" id="saveNote">Objects at or above the slider become <b>object tags</b>
       (Facet's search and filters find them); each photo also gets a <i>plate-solved</i> status tag; every object found is stored as a <b>sky label</b>.
       Safe to repeat.
       <button class="link" data-help="h-sliders">More</button></p>
-    <div class="row"><span id="saveinfo" class="small"></span></div>
+    <div class="row" id="saveinfoRow"><span id="saveinfo" class="small"></span></div>
     <div class="row" id="undoRow" style="margin-top:10px" hidden>
       <button id="undoBtn" class="link small" disabled>Undo what Astro saved&hellip;</button>
       <span id="undoWhy" class="muted small"></span></div>
     <div id="undoBox" class="note small" hidden>
-      <div class="row"><span>For</span>
+      <div class="row" id="undoScopeRow"><span>For</span>
         <label><input type="radio" name="undoScope" id="undoScopeTicked" value="ticked" checked> the ticked photos</label>
         <label><input type="radio" name="undoScope" id="undoScopeAll" value="all"> everything loaded</label></div>
       <div class="row"><span id="undoQ"></span></div>
@@ -346,7 +592,7 @@
   </div>
 </details>
 
-<details class="step" id="s5">
+<details class="step facet-only" id="s5">
   <summary>5. Sky labels on the photo <span class="st" id="st5"></span></summary>
   <div class="body">
     <div class="row"><span id="skyinfo" class="muted small">Open a photo in Facet to set how its sky labels are drawn.</span></div>
@@ -376,16 +622,16 @@
     <div class="row"><button id="exportBtn" disabled>Export</button> <span id="exportinfo" class="small"></span></div>
     <div id="exProgBox" hidden><div id="exNow" class="small name"></div><progress id="exProg" value="0" max="1"></progress></div>
     <p class="muted small" style="margin:2px 0">Separate JPG files in "&lt;folder&gt;-annotated" beside the originals.
-      No new solve; nothing in Facet changes. <button class="link" data-help="h-export">More</button></p>
+      <span id="exNote">No new solve; nothing in Facet changes.</span> <button class="link" data-help="h-export">More</button></p>
     <details class="sub" id="exErrBox" hidden><summary id="exErrSum">Not exported</summary><div id="exErr" class="small"></div></details>
   </div>
 </details>
 
 <details class="step low" id="s7">
-  <summary>Culling (low priority) <span class="st" id="st7"></span></summary>
+  <summary>Culling <span class="st" id="st7"></span></summary>
   <div class="body">
     <div class="row"><label><input type="checkbox" id="ruleEnabled" checked> cull after solving</label></div>
-    <p class="muted small">Advisory only: nothing is rejected in Facet. Out-of-focus frames are at most "review"
+    <p class="muted small" id="cullNote">Advisory only: nothing is rejected in Facet. Out-of-focus frames are at most "review"
       (kept for stacking).</p>
     <details class="sub"><summary>Rule</summary>
       <table id="rule"><thead><tr><th></th><th>Check</th><th>On</th><th>Thresholds</th></tr></thead><tbody></tbody></table>
@@ -419,28 +665,54 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + "s")}`;
 
 // Nonce: from the document URL once, then memory only (no storage exists in an opaque origin).
 const NONCE = B.readNonce(location.search);
-const API = B.makeApi((u, o) => fetch(u, o), NONCE);
+// Standalone: this tab's name for the server (one tab holds astro-id, R2-02); window.name survives F5 in the same
+// tab and is no storage API.
+const TAB = NONCE ? "" : (/^astro-id-tab-/.test(window.name) ? window.name : (window.name = "astro-id-tab-" + Math.random().toString(36).slice(2)));
+const API = B.makeApi((u, o) => fetch(u, o), NONCE, TAB);
 // Must equal serve.py PAGE_VERSION. Facet reads this page from disk on every load but keeps the add-on process
 // running, so after an update the page can be newer than its server: the add-on then restarts itself (B.updatePlan).
-const PAGE_VERSION = "2026-11-15.5";
+const PAGE_VERSION = "2026-12-05.4";
 let serverStale = false;
 let updating = null;   // a Promise while Astro restarts itself on new code: every api() call waits for it
 async function api(path, body) {
   if (updating) await updating;
-  try { return await API.call(path, body); }
+  let d;
+  try { d = await API.call(path, body); }
   catch (e) {
     // an api route the running server does not know = an older server than this page: update it
     if (/^(HTTP 404|not found)$/i.test(e.message)) { checkVersion(); throw new Error(B.UPDATE_NOTE); }
+    // standalone: failed fetches mean astro-id is stopped or restarting, not a dead page (B-P18): say so and keep
+    // every poll, so the restarted server is noticed without F5 (a lost solve is then said in words, n-lifecycle n3)
+    if (e.stale && LOCAL) markDown();
     // the add-on restarted (two failed fetches in a row, or a stale nonce): the panel is dead
-    if (e.stale) markStale(e.message, "");
+    else if (e.stale) markStale(e.message, "");
+    if (e.tab && LOCAL) $("loadinfo").innerHTML = `<span class="warn">${esc(e.message)}</span>`;   // R2-02
     // one failed fetch may only be a hiccup: look at the version again before calling it anything else
     else if (e.transient) checkVersion();
     throw e;
   }
+  if (serverDown) clearDown();
+  return d;
+}
+// Standalone only (B-P18): astro-id is not answering right now. Unlike markStale nothing stops or locks: the solve,
+// tab and version polls keep asking, and the first answer takes the note away again.
+let serverDown = false, downWas = "";
+function markDown() {
+  if (serverDown) return;
+  serverDown = true; downWas = $("facet").innerHTML;
+  document.body.classList.add("stale");
+  $("facet").innerHTML = `<b>${esc(B.STALE_LOCAL)}</b>`;
+}
+function clearDown() {
+  serverDown = false;
+  const was = downWas; downWas = "";
+  if (serverStale) return;   // a markStale since (e.g. the self-update lost): its words and lock stay
+  document.body.classList.remove("stale");
+  if ($("facet").innerHTML === `<b>${esc(B.STALE_LOCAL)}</b>`) $("facet").innerHTML = was;   // only our own note goes
 }
 // Every button that starts something: disabled for good once the server is stale (a later "re-enable" is undone).
 const ACTION_IDS = ["solve", "saveFacet", "exportBtn", "applyReview", "locApply", "autoApply", "loadFacet", "loadFolder",
-                    "importBtn", "preview", "recull", "locCheck"];
+                    "importBtn", "preview", "recull", "locCheck", "pickNative", "typedGo", "stopBtn", "camCompute"];
 let staleWatch = null;
 function lockActions() {
   const lock = () => ACTION_IDS.forEach((id) => { const b = document.getElementById(id); if (b && !b.disabled) b.disabled = true; });
@@ -451,6 +723,7 @@ function lockActions() {
   }
 }
 function markStale(msg, note) {
+  if (LOCAL && (msg === B.STALE || msg === B.UPDATE_LOST)) { msg = B.STALE_LOCAL; note = ""; }   // D01: standalone words
   serverStale = true; solvePoller.stop(); exPoller.stop(); waitPoller.stop(); failPoller.stop();
   document.body.classList.add("stale");
   $("facet").innerHTML = `<b>${esc(msg)}</b>` + (note ? ` <span class="muted small">(${esc(note)})</span>` : "");
@@ -523,14 +796,28 @@ async function checkVersion(given) {
     if (st) await applyUpdate(st);
   } finally { versionBusy = false; }
 }
+const tabPoller = B.makePoller(async () => { await api("api/local/tab", {}).catch(() => {}); return !serverStale; }, 15000);
 const versionPoller = B.makePoller(async () => { await checkVersion(); return !serverStale; }, 60000);
+let LOCAL = false;   // standalone: state.source.kind === "local" (folders on disk, no Facet)
+const isLocal = (st) => !!(st && st.source && st.source.kind === "local");
+const feat = (k) => !(state.source && state.source.features) || state.source.features[k] !== false;   // absent = on
+const saveWord = (again) => LOCAL ? (again ? "Save again" : "Save") : (again ? "Save to Facet again" : "Save to Facet");
 let bridge = null, scopeReq = null, loadedKey = "", initDone = false, lastCtx = null;
 
 let state = {}, photos = [], folders = {}, cull = null, quality = {}, solved = {}, review = [], timeFit = null;
 let albums = [], albumsLoaded = false, locPending = null, loadedAlbum = null, loadedLabel = "";
+let timeSet = false;      // standalone: the folder's time offset is saved (or was set in this session), not just defaulted
+let saveClean = false, savedN = 0;   // standalone: results saved and unchanged since
+let unsaved = false;      // standalone: solved results that were not saved yet (a reload would lose them)
 const THRESH = {focus: ["focus_ratio", "focus_px"], trailing: ["trailing_review", "trailing_reject"],
                 stars: ["stars_ratio_review", "stars_min"], solve: []};
 let rule = null;
+// Standalone: the Rule table in plain words (finding K01); Facet mode keeps the setting names.
+const RULE_WORDS = {focus: "Focus", trailing: "Trailing", stars: "Star count", solve: "Solved"};
+const THRESH_WORDS = {focus_ratio: "review when stars are this many times wider than the sharpest frame",
+  focus_px: "review when stars are wider than (px)", trailing_review: "review when stars are this stretched",
+  trailing_reject: "reject when stars are this stretched", stars_ratio_review: "review below this share of the usual star count",
+  stars_min: "reject below this many stars"};
 const STEPS = 7;
 
 /* Priority: show the one step that matters now, fold the others (Ray's panel rule). */
@@ -539,13 +826,18 @@ function selected() { return photos.filter((p) => p._on).map((p) => p.path); }
 function srcValue() { const r = document.querySelector('input[name="src"]:checked'); return r ? r.value : "jpg"; }
 function exportOpts() { return {lines: $("exLines").checked, scores: $("exScores").checked, legend: $("exLegend").checked}; }
 function opts() {
-  const o = {paths: selected(), offset: $("offset").value.trim(), tolerance_min: $("tol").value,
+  // standalone: an empty offset is 0 (the camera clock was right), sent as such so no saved value can stand in for it
+  let off = $("offset").value.trim();
+  if (LOCAL && B.offsetMinutes(off) === null) off = goodOffset ? goodOffset.offset : "";   // T03: never send what cannot be read
+  const o = {paths: selected(), offset: LOCAL && B.zeroOffset(off) ? "+00m" : off, tolerance_min: LOCAL && !(Number($("tol").value) >= 0) && goodOffset ? goodOffset.tol : $("tol").value,
              tz: $("tz").value.trim(), source: srcValue(), sky_labels: savedView(),
              min_confidence: saveCut(), export: exportOpts()};
+  if (LOCAL) o.skip = {skip: [...skipNames], solve: [...solveNames]};
   if (loadedAlbum) o.album_id = loadedAlbum.id;
   return o;
 }
 function inFacet(path, label) {   // add-on: ask the host; standalone: a plain link (the page is not sandboxed)
+  if (LOCAL) return `<span>${esc(label)}</span>`;   // folders on disk: no Facet page to link to
   return bridge && bridge.active
     ? `<button class="link" data-open="${esc(path)}">${esc(label)}</button>`
     : `<a href="${esc(photos.find((p) => p.path === path)?.facet_link || "#")}" target="_blank" rel="noopener">${esc(label)}</a>`;
@@ -573,23 +865,35 @@ function pumpThumbs() {
 
 /* ------------------------------------------------------------------ init --- */
 async function init() {
+  // Standalone pages are served with body.local already set (serve.py): the step titles and words are the standalone
+  // ones from the first paint, before api/state answers, so nothing Facet-specific shows and nothing renumbers.
+  if (document.body.classList.contains("local")) { LOCAL = true; localWords(); }
   if (NONCE) {
     bridge = B.createBridge({win: window, parent: window.parent, nonce: NONCE,
+                             onTheme: (t) => document.documentElement.setAttribute("data-theme", t),
                              onContext: (ctx) => { lastCtx = ctx; if (initDone) onContext(ctx); }});
     bridge.ready();   // first thing: the host sends nothing before a verified ready
   }
   state = await api("api/state");
   document.body.classList.toggle("names-search", state.names_as === "searchable");
-  $("facet").textContent = state.can_write ? "" : "Read-only: Astro has no Facet credential, so nothing can be written.";
+  LOCAL = isLocal(state);
+  document.body.classList.toggle("local", LOCAL);
+  $("appVersion").textContent = B.versionLabel(state.build);
+  $("appVersion").title = state.build && state.build.date ? `released ${state.build.date}` : "";
+  $("aboutBuild").textContent = B.buildLabel(state.build) ? "Build: " + B.buildLabel(state.build) : "";
+  if (LOCAL) { $("modeLabel").hidden = false; $("modeLabel").textContent = "· " + ((state.source && state.source.name) || "Local folders"); }
+  $("facet").textContent = state.can_write ? "" : LOCAL ? "Read-only: the chosen folder cannot be written, so nothing can be saved there."
+    : "Read-only: Astro has no Facet credential, so nothing can be written.";
   const up = state.update || {};
   if (state.page_version !== PAGE_VERSION || up.code_changed || up.pending || up.update_failed || up.fallback) checkVersion(state);
   versionPoller.start();
+  if (LOCAL) tabPoller.start();   // R2-02: the hold stays with an open tab
   const reqProblems = (state.requirements && state.requirements.problems) || [];
   $("reqLine").hidden = !reqProblems.length; $("reqLine").textContent = reqProblems.join(" ");
   const notes = state.warnings || [];
   $("notesBox").hidden = !notes.length; $("notesSum").textContent = `Notes (${notes.length})`;
   $("warnings").innerHTML = notes.map((n) => `<div>${esc(n)}</div>`).join("");
-  if (!NONCE) {
+  if (!NONCE && !LOCAL) {
     $("skyinfo").textContent = "Sky labels are set from inside Facet: open a photo there with the Astro panel.";
   }
   $("rtname").textContent = state.review_tag;
@@ -597,7 +901,8 @@ async function init() {
   drawRule(); drawExport();
   await restoreLoaded();   // before the first status line: a set the add-on holds is "Loaded", not "Nothing loaded"
   initDone = true;
-  fillAlbums().then(() => { if (lastCtx) drawFacetTarget(lastCtx); });
+  if (LOCAL) initLocal();
+  else fillAlbums().then(() => { if (lastCtx) drawFacetTarget(lastCtx); });
   drawStatus();
   if (lastCtx) onContext(lastCtx);
 }
@@ -644,7 +949,7 @@ async function drawFacetTarget(ctx) {
     }
     if (inAlbum.get(k)) {
       const a = albums.find((x) => Number(x.id) === t.album_id);
-      note = `Facet does not say which album a photo was opened from. A guess: this photo is in album ${a ? a.name : "#" + t.album_id}, the one you viewed last. Its folder: ${t.folder.name}.`;
+      note = `Facet does not say which album a photo was opened from. A guess: this photo is in ${a ? "album " + a.name : "an album"}, the one you viewed last. Its folder: ${t.folder.name}.`;
     } else t = t.folder;
   }
   if (t && t.kind === "folder" && ctx && ctx.photo && lastAlbumId == null) {
@@ -653,9 +958,9 @@ async function drawFacetTarget(ctx) {
   facetTarget = t; curNote = note; curSmart = null; curCount = null;
   if (!t) { curWhat = ""; drawStatus(); return; }
   let what;
-  if (t.kind === "album") {
-    const a = albums.find((x) => Number(x.id) === t.album_id);
-    what = a ? `Album ${a.name}` : `Album #${t.album_id}`;
+  if (t.kind === "album") {   // no name yet (the album list is still in flight): no placeholder, and no load until named
+    const nm = B.albumWhat(albums, t.album_id, counts.get(t.key));
+    what = nm ? `Album ${nm}` : B.UNNAMED_ALBUM;
   } else if (t.kind === "folder") what = `Folder ${t.name}`;
   else if (t.kind === "selection") what = `the ${plural(t.paths.length, "ticked photo")}`;
   else what = `the photos of import #${t.run_id}`;
@@ -696,7 +1001,7 @@ function drawStatus() {
       hint.textContent = `Album ${curSmart} is a smart album (a saved filter): open one of its photos to load that folder.`;
       return;
     }
-    btn.hidden = false; btn.disabled = loadingNow; btn.className = "big";
+    btn.hidden = false; btn.disabled = loadingNow || curWhat === B.UNNAMED_ALBUM; btn.className = "big";
     btn.textContent = st === "other" ? `Load ${curWhat} instead` : `Load ${curWhat}${n}`;
     btn.title = t.kind === "folder" ? t.prefix : "";
     if (curNote) { hint.hidden = false; hint.textContent = curNote; }
@@ -713,7 +1018,9 @@ $("loadFacet").onclick = () => {
   const t = facetTarget;
   if (!t) return;
   if (t.kind === "album") {
-    const a = albums.find((x) => Number(x.id) === t.album_id) || {id: t.album_id, name: (counts.get(t.key) || {}).name || `#${t.album_id}`};
+    const nm = B.albumWhat(albums, t.album_id, counts.get(t.key));
+    if (!nm) return;   // never send or keep a placeholder label
+    const a = {id: t.album_id, name: nm};
     manualLoad({album_id: a.id}, `Album ${a.name}`, {id: a.id, name: a.name}, t.key);
   } else if (t.kind === "folder") manualLoad({path_prefix: t.prefix}, `Folder ${t.name}`, null, t.key);
   else if (t.kind === "selection") loadScope({kind: "selection", paths: t.paths});
@@ -740,10 +1047,19 @@ async function loadScope(req) {
 
 let lastManual = null;   // the folder or album load, so a location confirm can re-read it from Facet
 async function manualLoad(body, label, album, key) {
+  if (album && label === B.UNNAMED_ALBUM) {   // a held load whose name was a placeholder: name it from the list, else wait
+    const h = B.healLoad({label, album, key, body}, albums);
+    if (!h) return;
+    [body, label, album, key] = h;
+  }
   lastManual = [body, label, album, key]; scopeReq = null;
+  const mine = LOCAL ? ++loadSeq : 0;   // standalone: numbered, so the server and the page agree on the newest load
+  if (LOCAL) body = Object.assign({seq: mine}, body);
   $("loadinfo").textContent = "loading..."; loadingNow = true; drawStatus();
   try {
     const d = await api("api/photos", Object.assign({}, body, {loaded: {key: key, label: label, album: album}}));
+    if (LOCAL && mine !== loadSeq) return;
+    if (LOCAL && d.stale) { loadingNow = false; loadEnd(false); drawStatus(); return; }
     loadedKey = key; loadedAlbum = album; loadedLabel = label;
     loaded(d);
   } catch (e) { $("loadinfo").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
@@ -774,6 +1090,11 @@ async function fillAlbums() {
       const o = document.createElement("option"); o.value = a.id;
       o.textContent = `${a.name}${a.count != null ? ` (${a.count})` : ""}`; sel.appendChild(o);
     }
+    if (lastManual && lastManual[2] && (loadedLabel === B.UNNAMED_ALBUM || lastManual[1] === B.UNNAMED_ALBUM)) {
+      const h = B.healLoad({label: lastManual[1], album: lastManual[2], key: lastManual[3], body: lastManual[0]}, albums);
+      if (h) { lastManual = h; if (loadedLabel === B.UNNAMED_ALBUM) { loadedLabel = h[1]; loadedAlbum = h[2]; } }
+    }
+    if (lastCtx && initDone) drawFacetTarget(lastCtx);   // the real name replaces "this album"
   } catch (e) { sel.innerHTML = `<option value="">${esc(e.message)}</option>`; }
 }
 $("albumSel").onchange = () => {   // picking an album loads it: one action, no second button
@@ -781,21 +1102,319 @@ $("albumSel").onchange = () => {   // picking an album loads it: one action, no 
   if (a) manualLoad({album_id: a.id}, `Album ${a.name}`, {id: a.id, name: a.name}, "album:" + Number(a.id));
 };
 
+/* ------------------------------------- standalone: folders on disk, albums, recent loads --- */
+// F5 memory: the folder and the open photo. The address stays the bare port (owner 2026-12-05: "the address is
+// just the port ... what the browser shows") and the page keeps no browser storage, so the server remembers it
+// (api/local/at, beside its ledger: it survives a restart). Used only on a reload (F5), never on a fresh open.
+// A "#folder=..&photo=.." address of an older page is still read once, then cleared.
+let atNow = null;
+const isReload = () => { try { return performance.getEntriesByType("navigation")[0].type === "reload"; } catch (e) { return false; } };
+function atMemo() {
+  if (atNow != null) return atNow;
+  return location.hash || (isReload() && state && state.at) || "";
+}
+/* Only when state.source.kind is "local" (astro-id serve --source local). Facet and add-on modes never reach it. */
+const BARE = {"HTTP 403": "That is outside the folders you chose. Choose the folder first.",
+              "HTTP 409": "A photo's sidecar file cannot be used, so nothing was written there.",
+              "HTTP 415": "That file is not a photo Astro can read."};
+const plain = (e) => (LOCAL && e && (e.message === B.STALE || e.message === B.UPDATE_LOST) ? B.STALE_LOCAL : null)   // D01
+  || (e && BARE[e.message]) || (e && e.message) || "failed";
+const errHtml = (e) => `<span class="err">${esc(plain(e))}</span>`;
+function localWords() {   // the static Facet wording of the page, for folders on disk
+  $("saveFacet").textContent = saveWord(false);
+  $("applyReview").title = "Plate solve first (step 3): each photo is saved as it finishes";
+  $("saveNote").innerHTML = `Objects at or above the slider become <b>object tags</b>; each photo also gets a <i>plate-solved</i>
+    status tag; every object found is stored as a <b>sky label</b>. All of it is written beside the photos. Safe to repeat.
+    <button class="link" data-help="h-sliders">More</button>`;
+  const sum = $("s6").querySelector("summary");
+  sum.firstChild.nodeValue = sum.firstChild.nodeValue.replace(/^\d\./, "4.");   // 4. Results lives in 3. Plate solve here
+  $("exNote").textContent = "No new solve; nothing saved changes.";
+  $("cullNote").textContent = `Advisory only: nothing is rejected or deleted. Out-of-focus frames are at most "review" (kept for stacking).`;
+}
+let recentN = 0;
+function drawPrimary() {   // one filled button in the load box: Browse while nothing is loaded; the Open buttons are outline
+  $("pickNative").className = photos.length ? "big secondary" : "big";
+}
+function setLoadOpen(open) {
+  drawPrimary();   // D1: the load box folds to the "Loaded: ..." line once something is loaded
+  const has = photos.length > 0 && !!loadedKey;
+  $("localBox").hidden = !open;
+  $("changeLoad").hidden = !has;
+  $("changeLoad").textContent = open ? "Close" : "Change";
+  $("changeLoad").setAttribute("aria-expanded", String(open));
+}
+$("changeLoad").onclick = () => setLoadOpen($("localBox").hidden);
+function localLayout() {   // round 2: one workspace. Results, Undo and the save line live in 3. Plate solve; JPG or RAW in 2. Time
+  const s3 = $("s3undo");
+  if (s3 && $("saveinfoRow") && $("saveinfoRow").parentElement !== s3) {
+    s3.parentElement.insertBefore($("belowHint"), $("rowsBox"));
+    s3.appendChild($("saveinfoRow")); s3.appendChild($("undoRow")); s3.appendChild($("undoBox"));
+  }
+  const s2 = $("s2") && $("s2").querySelector(".body");
+  if (s2 && $("srcRow") && $("srcRow").parentElement !== s2) {
+    const note = document.createElement("p");
+    note.className = "muted small"; note.style.margin = "2px 0";
+    note.textContent = "Saved for this folder by itself as you change it (in the folder's astro-id.json). Nothing is inherited from other folders.";
+    s2.insertBefore(note, s2.children[1] || null); s2.insertBefore($("srcRow"), note);
+  }
+}
+function initLocal() {
+  if (document.createElement) localLayout();
+  setLoadOpen(!(photos.length && loadedKey));   // nothing usable loaded (or an empty set held): the picker stays open
+  localWords();
+  if (!feat("tags")) { $("reviewTag").parentElement.hidden = true; $("applyReview").hidden = true; }
+  loadRecent(); loadSites();
+  const start = state.source && state.source.start;   // D3: a folder given on the command line loads straight away
+  // F5 after astro-id was restarted: the server holds nothing, the tab still remembers the folder (n-lifecycle)
+  // on a reload the folder the page was on wins over the command-line start folder (owner 2026-12-05: F5 after a
+  // restart shows the same folder)
+  const again = !loadedKey ? B.folderFromHash(atMemo()) : null;
+  if (again) localLoad("api/pick/use", {path: again, load: true}, "localMsg", () => viewerFromUrl());
+  else if (start && !loadedKey) localLoad("api/pick/use", {path: start, load: true}, "localMsg");
+  else if (typeof viewerFromUrl === "function") viewerFromUrl();   // F5 with the viewer open: the same photo again
+  if (typeof rejoinSolve === "function") rejoinSolve();
+}
+function applyLocalLoad(d) {   // a load answered by api/pick/use or api/recent/load
+  const r = B.restoredLoad(d.loaded);
+  if (!r || !Array.isArray(d.photos)) throw new Error("the server sent no photos");
+  loadedKey = r.loadedKey; loadedLabel = r.loadedLabel; loadedAlbum = r.loadedAlbum; lastManual = r.lastManual; scopeReq = null;
+  if (r.lastAlbumId != null) lastAlbumId = r.lastAlbumId;
+  loaded(d); drawStatus();
+  if (d.note) $("loadinfo").innerHTML = `<span class="warn">${esc(d.note)}</span>`;
+  if (typeof setHash === "function" && !viewerOn()) setHash(null);   // the tab remembers the folder (F5 memory)
+  loadRecent();
+  setLoadOpen(!photos.length);
+}
+/* One load action: busy line, error as a plain message. The last click wins: each load takes a number, and an answer
+ * that is not from the newest load is dropped (two quick loads whose answers arrive out of order must not leave the page
+ * on the older one). While it waits, the old folder's rows go at once and the rest is dimmed (I8); an error puts it back. */
+let nativeOpen = false;   // the File Explorer window is open
+let loadSeq = Date.now();   // seeded from the clock, so a reload or a second tab is always ahead of the server's last number
+async function staleLoad() {   // the server dropped this load as older than one it holds: stop waiting, show what it holds
+  loadingNow = false; loadEnd(false); drawStatus();
+  try { const d = await api("api/loaded"); if (d && d.loaded && Array.isArray(d.photos)) applyLocalLoad(d); } catch (e) { /* the old rows are back */ }
+}
+function loadBegin() {
+  document.body.classList.add("loading");
+  clearOldRows();
+}
+function loadEnd(ok) {
+  document.body.classList.remove("loading");
+  if (!ok) redrawLoaded();
+}
+/* after(d): what the load was for, once it is in (Open: the viewer). */
+async function localLoad(path, body, msgId, after) {
+  const msg = $(msgId), mine = ++loadSeq;
+  if (typeof flushSetup === "function") flushSetup();   // a setup change still waiting is saved to the folder it was made for
+  $("localMsg").textContent = ""; $("typedMsg").textContent = "";
+  msg.textContent = "loading..."; loadingNow = true; loadBegin(); drawStatus();
+  try { const d = await api(path, Object.assign({seq: mine}, body)); if (mine !== loadSeq) return; if (d.stale) { msg.textContent = ""; return staleLoad(); } applyLocalLoad(d); msg.textContent = ""; loadEnd(true); if (after) after(d); }
+  catch (e) { if (mine !== loadSeq) return; msg.innerHTML = errHtml(e); loadEnd(false); }
+  loadingNow = false; drawStatus();
+}
+/* choosing a folder: the system folder window, a typed path, or a previous run (one folder at a time, always) */
+$("pickNative").onclick = async () => {   // the system folder window opens on this computer; the server loads the choice
+  const msg = $("localMsg"), btn = $("pickNative"), mine = ++loadSeq;
+  if (typeof flushSetup === "function") flushSetup();
+  nativeOpen = true; document.body.classList.add("native");   // the dialog holds the server's load lock: other loads wait, so they rest
+  msg.textContent = "choose a folder in the File Explorer window (it may be behind this one)...";
+  const others = ["typedGo"].map((id) => $(id)).filter((b) => !b.disabled);   // one load at a time
+  btn.disabled = true; others.forEach((b) => { b.disabled = true; });
+  try {
+    const d = await api("api/pick/native", {seq: mine});
+    if (d.stale && mine === loadSeq) await staleLoad();
+    else if (!d.cancelled && mine === loadSeq) { applyLocalLoad(d); loadingNow = false; loadEnd(true); drawStatus(); }
+    msg.textContent = "";
+  } catch (e) { msg.innerHTML = errHtml(e); }
+  btn.disabled = false; others.forEach((b) => { b.disabled = false; });
+  nativeOpen = false; document.body.classList.remove("native");
+};
+$("typedGo").onclick = () => {
+  const f = $("typedPath").value.trim().replace(/^"|"$/g, "");
+  if (!f) { $("typedMsg").innerHTML = `<span class="err">type a folder path first</span>`; return; }
+  localLoad("api/pick/use", {path: f, load: true}, "typedMsg");
+};
+$("typedPath").addEventListener("keydown", (e) => { if (e.key === "Enter") $("typedGo").onclick(); });
+/* previous runs: one entry per folder, each with its state in plain words and one Open */
+function localTime(iso) {   // stored as UTC ("...Z"): shown in this computer's time zone
+  const d = new Date(iso);
+  return isNaN(d) ? String(iso || "") : d.toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
+}
+function localDay(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? String(iso || "") : d.toLocaleDateString([], {month: "short", day: "numeric"});
+}
+function recentState(r) {   // finding H01: what Open will give, before the click
+  if (r.missing) return r.photo ? "photo not found (moved?): choose it again with Browse" : "folder not found (moved?): choose it again with Browse";
+  const n = r.count || 0, k = r.solved || 0;
+  const solved = k ? `solved ${k} of ${n}` : "not solved yet";
+  const setup = r.site && r.time ? "location and time saved" : r.site ? "location saved" : "no location yet";
+  return `${plural(n, "photo")} · ${solved} · ${setup}`;
+}
+function recentName(r) {   // H03: "parent › name", so two folders called "astro" are told apart; the full path on hover
+  const pp = String((r.scope || {}).path_prefix || "").replace(/[\\/]+$/, "");
+  const parts = pp.split(/[\\/]/).filter(Boolean);
+  return parts.length >= 2 ? `${parts[parts.length - 2]} › ${parts[parts.length - 1]}` : String(r.label || pp);
+}
+const heldPrefix = () => (lastManual && lastManual[0] && lastManual[0].path_prefix) || "";
+async function loadRecent() {
+  let list = [];
+  try { list = (await api("api/recent")).recent || []; } catch (e) { list = []; }
+  list = list.filter((r) => r.kind === "folder");   // one folder at a time: album entries of older versions are not offered
+  $("recentBox").hidden = !list.length; recentN = list.length; drawPrimary();
+  const held = heldPrefix().toLowerCase();
+  $("recentList").innerHTML = list.map((r) => {
+    const here = !!held && photos.length > 0 && String((r.scope || {}).path_prefix || "").toLowerCase() === held;
+    const nm = recentName(r), full = esc((r.scope || {}).path_prefix || "");
+    return `<div class="li${here ? " pick" : ""}"><span class="nm" title="${full}">${here ? `<b>${esc(nm)}</b> <span class="muted">(loaded)</span>` : esc(nm)}</span>
+    <span class="muted">${esc(recentState(r))} · ${esc(localDay(r.loaded_at))}</span>`
+      + (here || r.missing ? "" : `<button class="secondary" data-recent="${esc(r.id)}" title="${full}">Open</button>`)
+      + (r.missing ? `<button class="secondary" data-forget="${esc(r.id)}" title="Take it off this list; nothing on disk changes">Remove</button>` : "") + `</div>`;
+  }).join("");
+}
+/* Open: that folder with its own setup and saved labels, no new solve; the viewer when it has labels. */
+$("recentList").onclick = (e) => {
+  const f = e.target.closest("[data-forget]");   // P01: a folder that moved is taken off the list on request
+  if (f) { api("api/recent/remove", {id: Number(f.dataset.forget)}).then(loadRecent, (er) => { $("localMsg").innerHTML = `<span class="err">${esc(er.message)}</span>`; }); return; }
+  const b = e.target.closest("[data-recent]");
+  if (b && !nativeOpen) localLoad("api/recent/load", {id: Number(b.dataset.recent)}, "localMsg", () => {
+    if (typeof openedFolder === "function") openedFolder();
+  });
+};
+
+/* Saved locations (standalone): every Save location keeps the named site; one click fills the box. */
+let sites = [];
+async function loadSites() {
+  if (!LOCAL) return;
+  try { sites = (await api("api/local/sites")).sites || []; } catch (e) { sites = []; }
+  drawSites();
+}
+function drawSites() {
+  const box = $("siteList");
+  box.hidden = !LOCAL || !sites.length;
+  box.innerHTML = box.hidden ? "" : `<span class="muted">Saved locations:</span> ` + sites.map((s, i) =>
+    `<span class="pill"><button class="link" data-site="${i}" title="${esc(siteText(s))}">${esc(s.name)}</button>` +
+    ` <button class="link" data-unsite="${i}" title="Remove ${esc(s.name)}" aria-label="Remove ${esc(s.name)}">&times;</button></span>`).join(" ");
+}
+$("siteList").onclick = async (e) => {
+  const use = e.target.closest("[data-site]"), del = e.target.closest("[data-unsite]");
+  if (use) {
+    const s = sites[+use.dataset.site]; if (!s) return;
+    $("locText").value = siteText(s); $("locName").value = s.name; $("locCheck").onclick();
+  } else if (del) {
+    const s = sites[+del.dataset.unsite]; if (!s) return;
+    try { sites = (await api("api/local/sites", {action: "remove", name: s.name})).sites || []; }
+    catch (err) { $("locMsg").innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+    drawSites();
+  }
+};
 function setupSummary(f, what) {
   const bits = [];
-  if (f.site) bits.push(`${esc(f.site.name || "site")} ${Number(f.site.lat).toFixed(3)}, ${Number(f.site.lon).toFixed(3)}`);
+  if (f.locText) bits.push(esc(f.locText));
+  else if (f.site) bits.push(`${esc(f.site.name || "site")} ${Number(f.site.lat).toFixed(3)}, ${Number(f.site.lon).toFixed(3)}`);
   if (f.clock_offset != null) bits.push(f.clock_offset ? `clock ${esc(f.clock_offset)} ±${esc(f.time_tolerance_min ?? 15)} min` : "camera clock right");
   if (f.solve_source) bits.push(esc(String(f.solve_source).toUpperCase()));
   return `<span class="muted">Setup saved for this ${what}: ${bits.join(" · ") || "(empty)"}</span>`;
 }
+function clearOldRows() {   // a load started: the old folder's rows, its setup line and its location box go now
+  $("loc").tBodies[0].innerHTML = ""; $("folderinfo").innerHTML = ""; $("loadinfo").textContent = "";
+  if (LOCAL) { $("rows").tBodies[0].innerHTML = ""; $("rowsBox").hidden = true; if (typeof closeViewer === "function") closeViewer(true); }
+}
+function redrawLoaded() {   // the load failed: the folder that is still loaded comes back
+  if (!photos.length) return;
+  drawLoc(); drawSetupLine(false);
+  if (LOCAL) drawRows();
+}
+function resetForLoad() {   // standalone: a new load starts from a clean panel (no old table, solve, results or culling)
+  solvePoller.stop(); quality = {}; solved = {}; cull = null; undoMark.clear(); undoClose(); openNames = new Set();
+  rowState = new Map(); closeViewer(true); $("stopBtn").hidden = true; $("solve").textContent = "Plate solve"; $("solve").className = "";
+  $("loc").tBodies[0].innerHTML = ""; $("photosSum").textContent = "Photos"; $("folderinfo").innerHTML = "";
+  $("solveinfo").textContent = ""; $("progBox").hidden = true; $("log").textContent = ""; $("st3").textContent = "";
+  $("solve").disabled = false; $("saveinfo").textContent = ""; $("saveFacet").textContent = saveWord(false);
+  $("reviewinfo").textContent = ""; $("applyReview").disabled = true; $("previewinfo").textContent = "";
+  $("times").tBodies[0].innerHTML = ""; $("cullinfo").textContent = "";
+  $("st6").textContent = ""; $("exportinfo").textContent = ""; $("exErrBox").hidden = true;   // X01: nothing of the last folder's export
+  $("st7").textContent = ""; $("st1").textContent = ""; $("st2").textContent = ""; $("st2").className = "st";
+  $("autosaved").textContent = ""; $("locMsg").textContent = ""; $("belowHint").textContent = "";
+  $("offset").value = ""; $("tz").value = ""; $("tol").value = ""; timeSet = false; goodOffset = null; $("offsetMsg").textContent = "";
+  // location: nothing of the previous folder stays (box, name, preview, "For" scope); drawLocScope refills what this one has
+  $("locText").value = ""; $("locName").value = ""; $("locOverwrite").checked = false; $("locConfirm").hidden = true; locPending = null; $("placeList").hidden = true;
+  $("locScope").innerHTML = ""; drawPreviewBtn();
+  // R2-09: the viewer, confidence, export and culling choices start from the defaults; the folder's own setup
+  // (applied after the load) sets them again
+  skyView = {visible: skyView.visible};
+  $("saveScore").value = $("saveScore").defaultValue; if (typeof showSaveCut === "function") showSaveCut();
+  ["exLines", "exScores", "exLegend"].forEach((id) => { $(id).checked = $(id).defaultChecked; });
+  rule = state.default_rule ? JSON.parse(JSON.stringify(state.default_rule)) : rule; if (rule && typeof drawRule === "function") drawRule();
+  drawCull();
+}
+function locBadge() {   // the step 1 badge; standalone: agrees with the setup line when only some photos have a location
+  const fsite = Object.values(folders).map((c) => c && c.site).find((x) => x && x.lat != null);
+  const noGps = photos.filter((p) => p.gps[0] == null).length;
+  const warn = !!(photos.length && !fsite && noGps);
+  if (!photos.length) return {warn: false, text: ""};
+  if (LOCAL && noGps && noGps < photos.length) return {warn: true, text: `${photos.length - noGps} of ${photos.length} have a location`};
+  const own = LOCAL ? photos.filter((p) => Array.isArray(p.photo_gps)).length : 0;   // G01: the photos' own GPS, offered
+  if (LOCAL) return {warn, text: fsite ? `${fsite.name || "saved site"} · all ${plural(photos.length, "photo")}` : !noGps ? `all ${plural(photos.length, "photo")}`
+    : own ? `${own === photos.length ? "the photos have" : `${own} of ${photos.length} photos have`} their own GPS: use it` : photos.length === 1 ? "no GPS in this photo: set the location below" : `no GPS in these ${plural(photos.length, "photo")}: set the location below`};
+  return {warn, text: fsite ? (fsite.name || `${Number(fsite.lat).toFixed(3)}, ${Number(fsite.lon).toFixed(3)}`)
+    : !noGps ? "all have GPS" : `needed: ${noGps} without GPS`};
+}
+let setupCtx = null;   // what the setup line is drawn from: {f, fcfg, what, before}
+function locText() {   // standalone: honest about photos without a location
+  const n = photos.filter((p) => p.gps[0] != null).length, names = new Set(Object.values(folders)
+    .map((c) => c && c.site && c.site.name).filter(Boolean));
+  if (n === photos.length) return `location: all ${plural(n, "photo")}` + (names.size === 1 ? ` (${[...names][0]})` : "");
+  return `location: ${n} of ${plural(photos.length, "photo")}`;
+}
+function drawSetupLine(savedNow) {
+  const c = setupCtx;
+  if (!c) return;
+  let f = c.f ? Object.assign({site: c.fcfg && c.fcfg.site}, c.f) : null;
+  if (LOCAL) {
+    if (f || savedNow) {
+      f = Object.assign({}, f || {}); delete f.site; f.locText = locText();
+      const off = $("offset").value.trim();
+      f.clock_offset = off || (f.clock_offset ? f.clock_offset : null); f.time_tolerance_min = Number($("tol").value) || 15;
+      f.solve_source = srcValue();
+    }
+  }
+  const bad = LOCAL ? photos.filter((p) => p.sidecar_problem) : [];
+  if (LOCAL) {   // round 2: the step badges carry the setup; this line only says what needs saying
+    const subs = c.subs || [], fresh = !c.f && !photos.some((p) => p.sky);
+    // one folder at a time: the subfolders are never loaded with it; the page names them, one click each (H01, H02)
+    const solvedSubs = subs.filter((x) => x.setup || x.solved);
+    const subWord = (x) => !x.count && x.below ? `${plural(x.below, "photo")} further down` : `${plural(x.count || 0, "photo")}${x.solved ? ` · solved ${x.solved}` : x.setup ? " · set up" : ""}`;
+    const subLine = !subs.length ? ""
+      : solvedSubs.length === 1 && !photos.some((p) => p.sky) && !c.f
+      ? `<div class="warn">The ${solvedSubs[0].solved ? "solved night" : "night set up here"} is in the subfolder <b>${esc(solvedSubs[0].name)}</b>. <button class="secondary" data-sub="${esc(solvedSubs[0].path)}">Open it</button></div>`
+        + (subs.length > 1 ? `<div class="muted">Other subfolders: ` + subs.filter((x) => x !== solvedSubs[0]).map((x) => `<button class="link" data-sub="${esc(x.path)}" title="${esc(x.path)}">${esc(x.name)}</button> <span class="muted">(${esc(subWord(x))})</span>`).join(", ") + `</div>` : "")
+      : `<div class="${photos.length ? "muted" : "warn"}">${photos.length ? "Subfolders (not loaded with this one)" : "No photos directly in this folder. Its subfolders"}: `
+        + subs.map((x) => `<button class="link" data-sub="${esc(x.path)}" title="${esc(x.path)}">${esc(x.name)}</button> <span class="muted">(${esc(subWord(x))})</span>`).join(", ") + `</div>`;
+    const exportLine = c.exportFolder ? `<div class="warn">This is an Export folder (labeled copies). Open the folder beside it to work on the night.</div>` : "";
+    $("folderinfo").innerHTML = exportLine + subLine + (fresh && photos.length && !c.exportFolder ? `<span class="muted">New folder: set the location, then plate solve.${subs.length ? " Only the photos directly in this folder are loaded." : ""}</span>` : "")
+      + (bad.length ? `<div class="err">${plural(bad.length, "photo")} cannot be saved to: ${esc(bad[0].sidecar_problem)}${bad.length > 1 ? ` (and ${bad.length - 1} more)` : ""}. Fix or delete that file first.</div>` : "");
+    return;
+  }
+  $("folderinfo").innerHTML = (f ? setupSummary(f, c.what) : `<span class="muted">New ${c.what}: set the location and the time, then plate solve.</span>`)
+    + (c.before ? `<div class="muted">${plural(c.before, "photo")} already saved ${LOCAL ? "" : "to Facet "}by Astro: ${LOCAL ? "export them (step 5)" : "open one to see its sky labels (5), or export (6)"}.</div>` : "")
+    + (bad.length ? `<div class="err">${plural(bad.length, "photo")} cannot be saved to: ${esc(bad[0].sidecar_problem)}${bad.length > 1 ? ` (and ${bad.length - 1} more)` : ""}. Fix or delete that file first.</div>` : "");
+}
+const sidecarNote = () => LOCAL && photos.some((p) => p.sidecar_problem) ? " Photos with a damaged sidecar file cannot be saved (see Photos)." : "";
 function loaded(d) {
+  if (LOCAL) { resetForLoad(); unsaved = false; }
+  saveClean = false;
   photos = d.photos.map((p) => ({...p, _on: true})); folders = d.folders;
   review = []; toSave = new Set(); timeFit = null; drawAuto(); drawResults(); drawExport();
   $("loadinfo").textContent = "";
   $("loaded").hidden = false;
-  $("loadedName").textContent = `About the loaded set: ${loadedLabel} · ${plural(photos.length, "photo")}`;
+  if (!LOCAL) $("loadedName").textContent = `About the loaded set: ${loadedLabel} · ${plural(photos.length, "photo")}`;
   if (!photos.length) {
-    $("loadinfo").innerHTML = `<span class="warn">Facet has no photos there. A new folder must be imported (scanned) in Facet first, then loaded here.</span>`;
+    // finding H02: a parent with no photos of its own names its subfolders (the setup line), one click each
+    const subs = LOCAL ? (d.subfolders || []) : [];
+    if (LOCAL) { setupCtx = {f: null, fcfg: null, what: "folder", before: 0, subs, exportFolder: !!d.export_folder}; drawSetupLine(false); }
+    $("loadinfo").innerHTML = LOCAL ? (subs.length ? "" : `<span class="warn">No photos in that folder.</span>`)
+      : `<span class="warn">Facet has no photos there. A new folder must be imported (scanned) in Facet first, then loaded here.</span>`;
     openOnly(0); return;
   }
   $("showAll").hidden = !(bridge && bridge.active);
@@ -804,15 +1423,20 @@ function loaded(d) {
   $("photosSum").textContent = `Photos (${photos.length})`;
   // An album's own setup first, else its folders' astro-id.json.
   const fcfg = Object.values(folders).find((c) => c && c.file);
+  if (LOCAL) loadSkips(fcfg);
   const acfg = loadedAlbum && d.album_config ? d.album_config : null;
   const f = acfg || fcfg;
   const what = loadedAlbum ? "album" : "folder";
   const before = photos.filter((p) => p.ledger).length;
-  $("folderinfo").innerHTML = (f ? setupSummary(Object.assign({site: fcfg && fcfg.site}, f), what)
-    : `<span class="muted">New ${what}: set the location and the time, then plate solve.</span>`)
-    + (before ? `<div class="muted">${plural(before, "photo")} already saved to Facet by Astro: open one to see its sky labels (5), or export (6).</div>` : "");
+  setupCtx = {f, fcfg, what, before, subs: LOCAL ? (d.subfolders || []) : [], exportFolder: LOCAL && !!d.export_folder};
+  // standalone: the last solve's "sky below the horizon" stays until the offset changes (T01, T02)
+  if (LOCAL && fcfg && fcfg.clock_warning && fcfg.clock_warning.sky_below) {
+    timeFit = {frames: 0, offset: null, sky_below: fcfg.clock_warning.sky_below, sky_below_files: fcfg.clock_warning.files || []};
+    drawAuto();
+  }
   if (f) {
-    $("offset").value = f.clock_offset || "";
+    // standalone: a saved zero offset ("+00m", or "" from older versions) shows as the empty field (0, clock right)
+    $("offset").value = LOCAL && B.zeroOffset(f.clock_offset) ? "" : (f.clock_offset || "");
     if (f.time_tolerance_min != null) $("tol").value = f.time_tolerance_min;
     if (f.timezone) $("tz").value = f.timezone;
     if (f.solve_source === "raw" || f.solve_source === "jpg") document.querySelector(`input[name="src"][value="${f.solve_source}"]`).checked = true;
@@ -827,14 +1451,22 @@ function loaded(d) {
              rule.thresholds = Object.assign({}, state.default_rule.thresholds, c.thresholds || {}); drawRule(); }
   }
   if (!$("tol").value) $("tol").value = 15;
+  if (LOCAL) goodOffset = {offset: $("offset").value.trim(), tol: $("tol").value};
+  drawSetupLine(false);
   drawLoc(); drawTime(f); drawExport();
-  // The next useful step: a missing location, else a missing time, else solving.
+  // The next useful step: a missing location, else a missing time, else solving. Standalone: the time defaults to 0
+  // (the camera clock was right), so it never stops there (round 2, #7).
   const site = fcfg && fcfg.site, allGps = photos.every((p) => p.gps[0] != null);
   if (!site && !allGps) openOnly(1);
-  else if (!f || f.clock_offset == null) openOnly(2);
+  else if (!LOCAL && (!f || f.clock_offset == null)) openOnly(2);
   else openOnly(3);
   $("st3").textContent = "ready";
+  if (LOCAL) { drawRows(); drawSkipInfo(); drawTime(); restLabel(); applyLastRun(d.last_run); }
 }
+$("folderinfo").addEventListener("click", (e) => {   // finding H01: the night with its own setup is a subfolder: open it
+  const b = e.target.closest("[data-sub]");
+  if (b && LOCAL && !nativeOpen) localLoad("api/pick/use", {path: b.dataset.sub, load: true}, "localMsg");
+});
 $("showAll").onclick = () => { if (bridge) bridge.showPhotos(photos.map((p) => p.path)); };
 
 /* ---------------------------------------------- setup saves itself (no button) --- */
@@ -844,12 +1476,40 @@ function autosave() {
   if (!photos.length) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
-    try { await saveSetup(); $("autosaved").textContent = "· setup saved"; }
+    saveTimer = null;
+    try { await saveSetup(); $("autosaved").textContent = LOCAL ? "" : "· setup saved"; if (LOCAL) drawSetupLine(true); }
     catch (e) { $("autosaved").innerHTML = `<span class="err">setup not saved: ${esc(e.message)}</span>`; }
   }, 700);
 }
-document.querySelectorAll('input[name="src"]').forEach((r) => r.addEventListener("change", autosave));
-for (const id of ["offset", "tol", "tz"]) $(id).addEventListener("change", () => { drawTime(); autosave(); });
+document.querySelectorAll('input[name="src"]').forEach((r) => r.addEventListener("change", () => { autosave(); if (LOCAL) drawTime(); }));
+function flushSetup() {   // a load is starting: a setup change still waiting is saved now, to the folder it was made for
+  if (!saveTimer) return;
+  clearTimeout(saveTimer); saveTimer = null;
+  if (photos.length) saveSetup().catch(() => { /* the next change saves again */ });
+}
+let goodOffset = null;   // standalone: the last offset and tolerance that were valid (the badge and the setup keep them, T03)
+function timeFieldsOk() {
+  if (!LOCAL) return true;
+  const off = $("offset").value.trim(), tol = $("tol").value.trim();
+  const bad = B.offsetMinutes(off) === null ? "Not a clock offset: write it like +2559d11h08m, -1h30m or 0."
+    : tol !== "" && !(Number(tol) >= 0) ? "The ± minutes must be 0 or more." : "";
+  $("offsetMsg").textContent = bad;
+  if (!bad) goodOffset = {offset: off, tol: tol};
+  return !bad;
+}
+for (const id of ["offset", "tol", "tz"]) $(id).addEventListener("change", () => {
+  if (LOCAL && !$("stopBtn").hidden) {   // R2-03: the running solve keeps the time it started with
+    if (goodOffset && id !== "tz") $(id).value = id === "offset" ? goodOffset.offset : goodOffset.tol;
+    $("offsetMsg").textContent = "Wait for the plate solve to end (or Stop it), then change the time.";
+    return;
+  }
+  if (!timeFieldsOk()) return;   // an offset the engine cannot read is never saved nor shown as the setup
+  if (LOCAL && photos.some((p) => p.sky)) {   // R2-03: what is saved was solved with the old clock
+    timeFit = null; drawAuto(); restOnly = false; $("solve").textContent = "Plate solve again";
+    $("solveinfo").innerHTML = `<span class="warn">The time changed after these photos were solved: their labels use the old clock. Plate solve again to use the new one.</span>`;
+  }
+  timeSet = true; drawTime(); autosave();
+});
 
 /* --------------------------------------------------------------- step 1 --- */
 function drawLoc() {
@@ -863,17 +1523,15 @@ function drawLoc() {
     tr.innerHTML = `<td><input type="checkbox" ${p._on ? "checked" : ""} data-i="${i}"></td>
       <td><img class="th" alt=""></td>
       <td><div class="name">${inFacet(p.path, p.filename)} ${raw}</div>
-        <div class="muted small">${esc(p.date_taken)}${p.date_manually_set ? ' <span class="pill">corrected</span>' : ""}</div></td>
+        <div class="muted small">${esc(p.date_taken)}${p.date_manually_set ? ' <span class="pill">corrected</span>' : ""}</div>
+        ${p.sidecar_problem ? `<div class="err small">${esc(p.sidecar_problem)}: cannot be saved until fixed</div>` : ""}</td>
       <td><div class="${p.gps_source === "none" ? "warn" : ""}">${esc(({"folder-config": "saved site", "none": "none", "facet-exif": "camera GPS", "facet-manual": "set in Facet"})[p.gps_source] || p.gps_source)}</div><div class="muted small">${esc(pos)}</div></td>`;
     tb.appendChild(tr);
     queueThumb(tr.querySelector("img.th"), p.path);
   });
-  const fsite = Object.values(folders).map((c) => c && c.site).find((x) => x && x.lat != null);
-  const noGps = photos.filter((p) => p.gps[0] == null).length;
-  $("st1").className = "st" + (photos.length && !fsite && noGps ? " warn" : "");
-  $("st1").textContent = !photos.length ? "" : fsite ? (fsite.name || `${Number(fsite.lat).toFixed(3)}, ${Number(fsite.lon).toFixed(3)}`)
-    : !noGps ? "all have GPS" : `needed: ${noGps} without GPS`;
-  tb.querySelectorAll("input[type=checkbox]").forEach((c) => c.onchange = () => { photos[c.dataset.i]._on = c.checked; drawExport(); });
+  const b = locBadge();
+  $("st1").className = "st" + (b.warn ? " warn" : ""); $("st1").textContent = b.text;
+  tb.querySelectorAll("input[type=checkbox]").forEach((c) => c.onchange = () => { photos[c.dataset.i]._on = c.checked; drawExport(); if (LOCAL) drawAlbums(); });
   drawLocScope();
 }
 
@@ -885,7 +1543,7 @@ function drawLocScope() {
   for (const p of photos) { const f = folderOf(p.path); n[f] = (n[f] || 0) + 1; }
   for (const [f, k] of Object.entries(n)) {
     const o = document.createElement("option"); o.value = "folder:" + f;
-    o.textContent = `folder ${f.split("/").pop() || f} (${k} photos)`; o.title = f; sel.appendChild(o);
+    o.textContent = `folder ${f.split("/").pop() || f} (${plural(k, "photo")})`; o.title = f; sel.appendChild(o);
   }
   if (loadedAlbum) {   // loaded from an album: that album is the natural scope, and comes first
     const o = document.createElement("option"); o.value = "album:" + loadedAlbum.id;
@@ -897,14 +1555,49 @@ function drawLocScope() {
   sel.hidden = sel.options.length < 2;
   $("locScopeText").textContent = !sel.options.length ? "load photos first"
     : sel.options.length < 2 ? sel.options[0].textContent : "";
-  // The folder's own saved site first, else the last site used anywhere.
-  const fsite = Object.values(folders).map((c) => c && c.site).find((x) => x && x.lat != null);
+  // An album's own saved site, else the folder's own, else the last site used anywhere.
+  const asite = loadedAlbum && setupCtx && setupCtx.what === "album" && setupCtx.f && setupCtx.f.site;
+  const fsite = (asite && asite.lat != null ? asite : null)
+    || Object.values(folders).map((c) => c && c.site).find((x) => x && x.lat != null);
   const last = fsite || state.last_site;
   $("lastSite").hidden = !last;
   if (last) {
     $("lastSite").textContent = `${fsite ? "Saved site" : "Last site"}: ${last.name || ""} ${Number(last.lat).toFixed(4)}, ${Number(last.lon).toFixed(4)}`;
-    if (!$("locText").value) $("locText").value = siteText(last);
+    // only the folder's own site fills the box; a site remembered from elsewhere is one click away
+    if (fsite && !$("locText").value) { $("locText").value = siteText(fsite); drawPreviewBtn(); }
   }
+  drawPhotoGps(); drawSites();
+}
+/* Where the photos themselves say they were taken (EXIF GPS, e.g. phone shots): offered, never applied by itself. */
+function drawPhotoGps() {
+  const v = $("locScope").value || "";
+  const inScope = v.startsWith("folder:") ? photos.filter((p) => folderOf(p.path) === v.slice(7)) : photos;
+  const m = B.medianGps(inScope.map((p) => p.photo_gps));
+  $("photoGps").hidden = !m;
+  if (!m) return;
+  $("photoGps").textContent = LOCAL ? `Use the photos' own GPS: ${m.lat.toFixed(4)}, ${m.lon.toFixed(4)} (${plural(m.count, "photo")})`
+    : `From photo GPS: ${m.lat.toFixed(4)}, ${m.lon.toFixed(4)} (${m.count} photo${m.count > 1 ? "s" : ""})`;
+  if (LOCAL) $("photoGps").className = $("locText").value.trim() ? "secondary" : "";   // the one action while the box is empty
+  $("photoGps").dataset.text = siteText({lat: m.lat, lon: m.lon, elev_m: m.elev});
+}
+$("locScope").onchange = () => drawPhotoGps();
+$("photoGps").onclick = () => { $("locText").value = $("photoGps").dataset.text || ""; $("locCheck").onclick(); };
+/* Offset from what the camera shows now. */
+function localNow() {
+  const d = new Date(), p = (x) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+$("camNow").value = localNow();
+// refreshed each time 2. Time opens, so an untouched field is "now", not the time the page was loaded
+$("s2").addEventListener("toggle", () => { if ($("s2").open && !$("camMsg").textContent) $("camNow").value = localNow(); });
+$("camCompute").onclick = () => {
+  const off = B.offsetFromClocks(Date.now(), $("camNow").value);
+  if (!off) { $("camMsg").textContent = " enter the camera's date and time first"; return; }
+  if (LOCAL && Math.abs(B.offsetMinutes(off) || 0) < 2) {   // T04: the box still shows this computer's time
+    $("camMsg").textContent = " that is this computer's time: type the date and time the camera shows, then Compute"; return;
+  }
+  $("offset").value = off; $("camMsg").textContent = ` offset ${off}`;
+  $("offset").dispatchEvent(new Event("change"));
 }
 function siteText(s) { return `${s.lat}, ${s.lon}` + (s.elev_m != null ? `, ${s.elev_m}` : ""); }
 function locScope() {
@@ -913,11 +1606,46 @@ function locScope() {
   if (v.startsWith("album:")) return {album_id: Number(v.slice(6))};
   return null;
 }
+// owner 2026-12-06: type "grand palisades", press Google Maps: the map opens on that search, not a blank map
+const isPlaceName = (t) => !!t && !/^\s*https?:/i.test(t) && /\p{L}{2,}/u.test(t);   // coordinates and DMS have no word
+function mapUrl(site, text) {
+  const q = isPlaceName(text) ? encodeURIComponent(text.trim()) : "";
+  if (!q) return B.MAP_SITES[site];
+  return site === "earth" ? `https://earth.google.com/web/search/${q}` : `https://www.google.com/maps/search/${q}`;
+}
 function openMap(site) {
   if (bridge && bridge.active) { bridge.openMap(site); return; }
   const a = document.createElement("a");                 // standalone page (not sandboxed): a plain link
-  a.href = B.MAP_SITES[site]; a.target = "_blank"; a.rel = "noopener noreferrer"; a.click();
+  a.href = mapUrl(site, $("locText").value); a.target = "_blank"; a.rel = "noopener noreferrer"; a.click();
 }
+let places = [];
+async function findPlaces(text) {   // a place name in the box: list the matches; a pick fills the box and previews it
+  $("placeList").hidden = true; $("locMsg").textContent = "looking up the place...";
+  // nearby first: the folder's site, else the photos' own GPS, else the last site used
+  const fs = Object.values(folders).map((c) => c && c.site).find((x) => x && x.lat != null);
+  const own = photos.map((p) => p.photo_gps).find((g) => Array.isArray(g));
+  const ls = state.last_site && state.last_site.lat != null ? state.last_site : null;
+  const near = fs ? [fs.lat, fs.lon] : own ? [own[0], own[1]] : ls ? [ls.lat, ls.lon] : null;
+  try { places = (await api("api/local/geocode", near ? {text, near} : {text})).places || []; }
+  catch (e) { $("locMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; return; }
+  if (!places.length) {
+    $("locMsg").innerHTML = `<span class="warn">No place called "${esc(text)}" was found. Try Google Maps, then paste the coordinates.</span>`;
+    return;
+  }
+  $("locMsg").textContent = "";
+  $("placeList").innerHTML = `<span class="muted">Pick the place:</span> ` + places.map((pl, i) =>
+    `<button class="link" data-place="${i}" title="${esc(pl.lat.toFixed(4))}, ${esc(pl.lon.toFixed(4))}">${esc(pl.name)}</button>`).join(" · ")
+    + ` · <button class="link" data-gmaps="1">Not listed? Search Google Maps</button>`;
+  $("placeList").hidden = false;
+}
+$("placeList").onclick = (e) => {
+  if (e.target.closest("[data-gmaps]")) { openMap("maps"); return; }
+  const b = e.target.closest("[data-place]"); if (!b) return;
+  const pl = places[+b.dataset.place]; if (!pl) return;
+  $("placeList").hidden = true;
+  $("locText").value = `${pl.lat}, ${pl.lon}`; $("locName").value = pl.short || "";
+  $("locCheck").onclick();
+};
 $("openEarth").onclick = () => openMap("earth");
 $("openMaps").onclick = () => openMap("maps");
 $("lastSite").onclick = () => {
@@ -925,11 +1653,19 @@ $("lastSite").onclick = () => {
   if (s) { $("locText").value = siteText(s); $("locCheck").onclick(); }
 };
 $("locCancel").onclick = () => { locPending = null; $("locConfirm").hidden = true; };
+function drawPreviewBtn() {   // standalone: Preview is the filled button only when the box has text; else Plate solve is the one
+  $("locCheck").className = LOCAL && !$("locText").value.trim() ? "secondary" : "";
+}
+$("locText").addEventListener("input", drawPreviewBtn);
 $("locCheck").onclick = async () => {
+  drawPreviewBtn();
+  if (LOCAL && isPlaceName($("locText").value.trim())) { $("locConfirm").hidden = true; locPending = null; return findPlaces($("locText").value.trim()); }
+  $("placeList").hidden = true;
   const scope = locScope();
   $("locConfirm").hidden = true; locPending = null;
   if (!scope) { $("locMsg").innerHTML = `<span class="err">load photos first</span>`; return; }
-  $("locMsg").textContent = "checking...";
+  // standalone: the wait is the elevation lookup on the internet; say so (finding L01)
+  $("locMsg").textContent = LOCAL ? "looking up the elevation..." : "checking...";
   const body = {scope, text: $("locText").value, overwrite: $("locOverwrite").checked};
   try {
     const r = await api("api/location", body);
@@ -940,8 +1676,17 @@ $("locCheck").onclick = async () => {
     const fsite = Object.values(folders).map((c) => c && c.site).find((x) => x && x.lat != null);
     if (!$("locName").value) $("locName").value = (fsite && fsite.name) || (state.last_site && state.last_site.name) || r.scope.name;
     $("locConfirm").hidden = false; $("locMsg").textContent = "";
-  } catch (e) { $("locMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    if (LOCAL) $("locName").focus();
+  } catch (e) { $("locMsg").innerHTML = `<span class="err">${esc(e.message)}</span>` + (LOCAL ? swapHint($("locText").value, e.message) : ""); }
 };
+function swapHint(text, msg) {   // L01: "-116.3, 32.6" is a longitude first: say so
+  const n = String(text).match(/-?\d+(?:\.\d+)?/g) || [];
+  if (n.length >= 2 && /range|latitude/i.test(msg) && Math.abs(+n[0]) > 90 && Math.abs(+n[1]) <= 90)
+    return ` <span class="muted">Latitude comes first: did you mean ${esc(n[1])}, ${esc(n[0])}?</span>`;
+  return "";
+}
+$("locText").addEventListener("keydown", (e) => { if (e.key === "Enter" && LOCAL) { e.preventDefault(); $("locCheck").onclick(); } });
+$("locName").addEventListener("keydown", (e) => { if (e.key === "Enter" && LOCAL && !$("locConfirm").hidden) { e.preventDefault(); $("locApply").onclick(); } });
 $("locApply").onclick = async () => {
   if (!locPending) return;
   $("locMsg").textContent = "writing...";
@@ -949,6 +1694,7 @@ $("locApply").onclick = async () => {
     const r = await api("api/location", Object.assign({}, locPending, {confirm: true, name: $("locName").value.trim()}));
     locPending = null; $("locConfirm").hidden = true;
     state.last_site = {name: $("locName").value.trim() || r.scope.name, lat: r.lat, lon: r.lon, elev_m: r.elev};
+    if (LOCAL) loadSites();
     const msg = `${r.changed} photo(s) located, ${r.skipped} kept their own` +
       (r.saved && r.saved.length ? ` · site saved for the folder` : "");
     if (scopeReq) await loadScope(scopeReq); else if (lastManual) await manualLoad(...lastManual); else drawLoc();
@@ -960,17 +1706,27 @@ $("all").onchange = () => { photos.forEach((p) => p._on = $("all").checked); dra
 
 /* --------------------------------------------------------------- step 2 --- */
 function drawTime(f) {
-  const off = $("offset").value.trim();
-  const saved = f === undefined ? true : !!(f && f.clock_offset != null);
-  $("st2").className = "st" + (!saved ? " warn" : timeFit && timeFit.offset && timeFit.offset !== off ? " warn" : "");
-  $("st2").textContent = !photos.length ? "" : !saved ? "not set yet"
-    : (off || "camera clock right") + ` ±${$("tol").value || 15} min` + (timeFit && timeFit.offset && timeFit.offset !== off ? " · Auto has a suggestion" : "");
+  let off = $("offset").value.trim();
+  if (LOCAL && B.offsetMinutes(off) === null && goodOffset) off = goodOffset.offset;   // T03: the last valid value
+  // standalone (Ray 2026-11-20, 2026-12-05): the offset is 0 until changed, so the time is always set (T01)
+  if (LOCAL) timeSet = true;
+  else if (f !== undefined) timeSet = !!(f && f.clock_offset != null);
+  const saved = LOCAL || f === undefined ? true : timeSet;
+  const below = LOCAL && photos.length && timeFit && timeFit.sky_below;     // the solve's horizon hint, shown while 2. is folded
+  $("st2").className = "st" + (below || !saved ? " warn" : timeFit && timeFit.offset && timeFit.offset !== off ? " warn" : "");
+  $("st2").title = below ? "This photo's sky was below the horizon at the camera's time: the clock is probably wrong." : "";
+  $("st2").textContent = !photos.length ? "" : below ? "sky was below the horizon: check the clock" : !saved ? "not set yet"
+    : (off || "camera clock right") + ` ±${(LOCAL && !(Number($("tol").value) >= 0) && goodOffset ? goodOffset.tol : $("tol").value) || 15} min` + (LOCAL ? ` · ${srcValue().toUpperCase()}` : "")
+      + (timeFit && timeFit.offset && timeFit.offset !== off ? " · Auto has a suggestion" : "");
 }
 /* Auto: only what the solve found. A frame pins the time only when its result has best_fit_delta_min (today: the
  * Moon). Never invented: no such frame, no suggestion. */
 function drawAuto() {
   const tf = timeFit, row = $("autoRow");
   row.hidden = true;
+  // standalone: the horizon hint also sits in step 4 (one line), not only inside the folded step 2
+  $("belowHint").textContent = LOCAL && tf && tf.sky_below
+    ? `${tf.sky_below > 1 ? `In ${plural(tf.sky_below, "photo")} the sky was` : "This photo's sky was"} below the horizon at the camera's time: the clock is probably wrong. Set the offset in 2. Time.` : "";
   /* A frame whose own solved stars were below the horizon at the camera's time: the clock (or site) is wrong. Its
    * stars and constellations are kept; only the Sun, Moon and planets wait for the right time. */
   const below = tf && tf.sky_below ? `<div class="warn">This photo's sky was below the horizon at the camera's time: the clock is probably wrong. Set the offset, or use Auto.`
@@ -995,7 +1751,7 @@ function drawAuto() {
 $("autoApply").onclick = () => {
   if (!timeFit || !timeFit.offset) return;
   $("offset").value = timeFit.offset; $("tol").value = timeFit.tolerance_min;
-  drawTime(); drawAuto(); autosave();
+  timeSet = true; drawTime(); drawAuto(); autosave();
   $("autoInfo").innerHTML += ` <span class="ok">Applied and saved. Plate solve again so the Moon and planets use it.</span>`;
 };
 $("preview").onclick = async () => {
@@ -1020,22 +1776,47 @@ let after = 0, nTotal = 0, nDone = 0, solveOrder = [], finished = new Set();
 $("solve").onclick = async () => {
   const body = {...opts(), cull: currentRule()};
   if (!body.paths.length) { $("solveinfo").textContent = "load photos first (top of the panel)"; return; }
+  if (LOCAL) {   // 0.4.0: skipped photos (daytime exposures, or marked skip) are not sent to the solver
+    const keep = new Set(photos.filter((p) => !skipWhy(p)).map((p) => p.path));
+    body.paths = body.paths.filter((x) => keep.has(x));
+    if (!body.paths.length) { $("solveinfo").textContent = "Every photo here is skipped. Use Solve it on a row to include one."; return; }
+  }
+  // R2-05 (owner default 2026-12-05): after a Stop (or a lost run) only the photos not saved yet are solved; the
+  // saved rows keep "saved". When every photo is saved, Plate solve again solves them all.
+  const rest = LOCAL ? body.paths.filter((p) => !savedPath(p)) : body.paths;
+  if (LOCAL && restOnly && rest.length && rest.length < body.paths.length) body.paths = rest;
+  restOnly = false;
   $("log").textContent = ""; after = 0; nDone = 0; nTotal = body.paths.length;
   solveOrder = body.paths.slice(); finished = new Set();
   clearTimeout(saveTimer);
-  try { await saveSetup(); $("autosaved").textContent = "· setup saved";
+  try { await saveSetup(); $("autosaved").textContent = LOCAL ? "" : "· setup saved";
         await api("api/solve", body);
         $("solve").disabled = true; $("saveFacet").disabled = true; $("exportBtn").disabled = true;
-        $("solveinfo").textContent = ""; $("saveinfo").textContent = ""; $("saveFacet").textContent = "Save to Facet";
-        $("progBox").hidden = false; showProgress(); $("st3").textContent = "solving"; openOnly(3);
+        $("solveinfo").textContent = ""; $("saveinfo").textContent = ""; $("saveFacet").textContent = saveWord(false);
+        $("progBox").hidden = false; $("progBox").style.visibility = ""; showProgress(); $("st3").textContent = "solving"; openOnly(3);
+        if (LOCAL) startRows(body.paths); else reserveResults(body.paths.length);
         solvePoller.start(); }
   catch (e) { $("solveinfo").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 };
+/* Standalone: step 4 opens when the solve starts, with rows of the final height, so the results arrive in place and
+ * nothing below them jumps (F4: layout shift when the results came in). Step 3 stays open. */
+function reserveResults(n) {
+  $("s4").open = true;
+  if (review.length) return;
+  $("resinfo").textContent = "Solving: the results appear here.";
+  $("results").tBodies[0].innerHTML = Array(Math.min(n, 8)).fill(`<tr class="skel"><td colspan="6"><div class="skelrow"></div></td></tr>`).join("");
+}
 /* The engine reports finished frames only; the one being solved now is the first of the paths sent, in order,
  * that has not finished (the engine works through them in that order, folder by folder). */
 function showProgress() {
   $("prog").max = nTotal || 1; $("prog").value = nDone;
   const next = solveOrder.find((p) => !finished.has(p));
+  if (LOCAL) {   // the row being solved says so in the table; the line says what happens to each photo
+    $("solveNow").textContent = stopAsked ? "Stopping after this photo..." : next ? `Solving ${Math.min(nDone + 1, nTotal)} of ${nTotal} · each photo is saved as it finishes` : `Finishing ${nTotal} of ${nTotal}...`;
+    $("st3").textContent = `solving ${Math.min(nDone + 1, nTotal)} / ${nTotal}`;
+    if (next !== solvingNow) { solvingNow = next || null; drawRows(); }
+    return;
+  }
   $("solveNow").textContent = next ? `Solving ${Math.min(nDone + 1, nTotal)} / ${nTotal} · ${base(next)}` : `Finishing ${nTotal} / ${nTotal}...`;
   $("st3").textContent = `${nDone} / ${nTotal}`;
 }
@@ -1047,7 +1828,11 @@ async function poll() {   // returns false to stop polling
   catch (e) {
     // one failed fetch is a hiccup: keep polling. Anything else (B-P5) stops and gives the button back.
     if (e.transient) { $("solveinfo").textContent = e.message; return true; }
+    // standalone, astro-id not answering (stopped or restarting): say so in its own words (D01) and keep asking, so
+    // a restarted server is noticed and the lost run is said in words (n-lifecycle n3), not a dead "error"
+    if (LOCAL && e.stale) { $("solveinfo").textContent = B.STALE_LOCAL; return true; }
     $("solve").disabled = false; $("progBox").hidden = true; $("st3").textContent = "error";
+    if (LOCAL && !review.length) drawResults();      // the reserved rows go
     $("solveinfo").innerHTML = `<span class="err">${esc(e.message)}</span>`; return false;
   }
   if (sent !== after) return true;      // a reply to an older request: its events were already handled
@@ -1061,15 +1846,20 @@ async function poll() {   // returns false to stop polling
         || solveOrder.find((p) => !finished.has(p) && base(p).toLowerCase() === base(ev.path).toLowerCase());
       if (hit) finished.add(hit);
       line = `[${ev.index}] ${ev.status} ${base(ev.path)} · ${ev.objects} obj · grade ${ev.grade ?? "-"}${ev.error ? " · " + ev.error : ""}`;
-    } else if (ev.event === "done") line = `done: ${ev.solved} solved, ${ev.stack_copies} stack copies, ${ev.failed} failed in ${ev.elapsed_s} s`;
+    } else if (ev.event === "row") { if (LOCAL) rowDone(ev); continue; }
+    else if (ev.event === "stopped") line = `stopped after ${ev.done} of ${ev.total}`;
+    else if (ev.event === "done") line = `done: ${ev.solved} solved, ${ev.stack_copies} stack copies, ${ev.failed} failed in ${ev.elapsed_s} s`;
     else if (ev.event === "start") { nTotal = ev.total || nTotal; line = `start: ${ev.total} photo(s)`; }
     $("log").textContent += line + "\n";
   }
   if (d.events.length) showProgress();
   $("log").scrollTop = 1e9;
   if (!d.running) {
-    $("solve").disabled = false; $("progBox").hidden = true;
-    if (d.error) { $("solveinfo").innerHTML = `<span class="err">${esc(d.error)}</span>`; $("st3").textContent = "error"; }
+    $("solve").disabled = false;
+    if (LOCAL) return solveEnded(d);
+    if (LOCAL) $("progBox").style.visibility = "hidden"; else $("progBox").hidden = true;   // standalone: keep its space (F4)
+    if (d.error) { $("solveinfo").innerHTML = `<span class="err">${esc(d.error)}</span>`; $("st3").textContent = "error";
+                   if (LOCAL && !review.length) drawResults(); }
     else if (d.done) {
       const ok = (d.done.solved || 0) + (d.done.stack_copies || 0);
       $("solveinfo").textContent = `Done: ${ok} of ${d.done.total ?? nTotal} solved in ${d.done.elapsed_s} s.`;
@@ -1080,12 +1870,421 @@ async function poll() {   // returns false to stop polling
                   toSave = new Set(review.filter((r) => r.status !== "failed").map((r) => r.path));
                   drawResults(); drawCull(); drawAuto(); drawTime(); drawExport(); $("reviewinfo").textContent = "";
                   $("saveFacet").disabled = !state.can_write || !toSave.size;
-                  $("applyReview").disabled = true; openOnly(4); }   // culling's tag waits for a Save
+                  unsaved = LOCAL && review.length > 0; saveClean = false;
+                  $("applyReview").disabled = true;
+                  if (LOCAL) $("s4").open = true; else openOnly(4); }   // culling's tag waits for a Save
     return false;
   }
   $("solveinfo").textContent = "";
   return true;
 }
+
+/* ------------------------------------------ standalone: the results table in 3. Plate solve --- */
+/* Round 2 (2026-12-05): one workspace. The table lists every photo of the folder: waiting, solving, then its result,
+ * saved beside the photo as it finishes (the server saves each row; there is no Save button). A row's numbers come from
+ * this solve (a "row" event) or, for a folder solved before, from the labels saved beside the photo (p.sky). Click a
+ * row: the viewer. Facet mode never reaches this block (step 4 Results and Save to Facet stay there). */
+let rowState = new Map();   // path -> {state: "wait" | "done", row, saved, err}
+let solvingNow = null, stopAsked = false;
+const hhmm = (dt) => { const m = /(\d{1,2}):(\d{2})/.exec(String(dt || "").replace(/^\d{4}[:-]\d{2}[:-]\d{2}[ T]?/, "")); return m ? `${m[1].padStart(2, "0")}:${m[2]}` : ""; };
+/* R2-05: after a Stop, a lost run or a reload of a partly solved folder, Plate solve solves only the photos not
+ * saved yet ("Solve the N left"); restOnly is off after a finished run and after a time change (all again). */
+let restOnly = false;
+function restLabel() {
+  const on = photos.filter((p) => p._on), left = on.filter((p) => !savedPath(p.path)).length;
+  restOnly = !!left && left < on.length;
+  if (restOnly) { $("solve").textContent = `Solve the ${plural(left, "photo")} left`; $("solve").className = ""; }
+}
+function savedPath(path) {   // a photo whose sky labels are saved now (from this run or an earlier one)
+  const st = rowState.get(path);
+  if (st && st.state === "done") return !!st.saved && st.row && st.row.status === "solved";
+  const p = photos.find((x) => x.path === path);
+  return !!(p && p.sky);
+}
+function startRows(paths) {
+  stopAsked = false; solvingNow = null;
+  for (const p of paths) rowState.set(p, {state: "wait"});
+  $("solve").textContent = "Solving..."; $("solve").className = "";
+  $("stopBtn").hidden = false; $("stopBtn").disabled = false;
+  $("solveinfo").textContent = "";
+  drawRows();
+}
+/* R2-07, R2-15: a load (F5, a restart, Previous runs) hands back the folder's last run while its label files are
+ * there: the same rows ("stack", failed reasons), Done line and culling as right after the solve. */
+function applyLastRun(lr) {
+  if (!LOCAL || !lr || !lr.done) return;
+  for (const ev of lr.rows || []) rowDone(ev);
+  solveEnded({done: lr.done});
+}
+function rowDone(ev) {
+  const r = ev.row || {};
+  rowState.set(r.path, {state: "done", row: r, saved: !!ev.saved, err: ev.save_error || null});
+  const p = photos.find((x) => x.path === r.path);
+  if (p) p.sky = ev.saved && r.sky ? r.sky : (ev.saved ? p.sky : p.sky);
+  if (ev.saved) undoMark.set(r.path, true);
+  drawRows(); drawUndo(); drawExport();
+  if (viewerOn() && vPath() === r.path) showViewerPhoto();   // the photo on screen just got its labels
+}
+/* owner 2026-12-06: "for plate solve do a quick pass if it is a sky photo, or allow the user to specify skip; example
+ * palisades, most photos are skip". The quick pass is the camera's own exposure time: shorter than 1/30 s is a
+ * daytime shot (a star field needs seconds; dawn frames still take a second or more), so no image is read and no
+ * dawn frame is lost. Each row can say Skip or Solve it; the choices are saved with the folder (astro-id.json "skip"). */
+const DAY_EXPOSURE = 1 / 30;
+let skipNames = new Set(), solveNames = new Set();
+const fileOf = (p) => p.filename || base(p.path);
+function shutter(s) { return s >= 1 ? `${+s.toFixed(1)} s` : `1/${Math.round(1 / s)} s`; }
+function skipWhy(p) {   // null = solve it; else why it is skipped
+  const f = fileOf(p);
+  if (skipNames.has(f)) return "you marked it skip";
+  if (solveNames.has(f)) return null;
+  if (p.exposure_s != null && p.exposure_s > 0 && p.exposure_s < DAY_EXPOSURE) return `not a night-sky photo (${shutter(p.exposure_s)} exposure)`;
+  return null;
+}
+function loadSkips(fcfg) {
+  const s = (fcfg && fcfg.skip) || {};
+  skipNames = new Set(s.skip || []); solveNames = new Set(s.solve || []);
+}
+function setSkip(p, skip) {   // the user's choice wins over the exposure rule; a choice that matches the rule is dropped
+  const f = fileOf(p);
+  skipNames.delete(f); solveNames.delete(f);
+  const auto = p.exposure_s != null && p.exposure_s > 0 && p.exposure_s < DAY_EXPOSURE;
+  if (skip && !auto) skipNames.add(f);
+  if (!skip && auto) solveNames.add(f);
+  drawRows(); drawSkipInfo(); autosave();
+}
+function drawSkipInfo() {
+  if (!LOCAL) return;
+  const n = photos.filter((p) => skipWhy(p)).length;
+  $("skipinfo").hidden = !n;
+  $("skipinfo").innerHTML = n ? `<span class="muted">${n === photos.length ? `All ${plural(n, "photo")} are` : `${n} of ${plural(photos.length, "photo")} are`} skipped`
+    + ` (daytime exposures or marked skip). Plate solve does the other ${photos.length - n}. Use Solve it on a row to include one.</span>` : "";
+  $("rowsBox").hidden = $("rowsBox").hidden && !n;
+}
+function rowInfo(p) {   // what the table shows for one photo: {status, grade, names, found, saved, err, wait, solving}
+  const st = rowState.get(p.path);
+  if (st && st.state === "wait") return {wait: true, solving: p.path === solvingNow};
+  if (st && st.state === "done") {
+    const r = st.row, sky = r.sky || {};
+    return {status: r.status, grade: r.grade, tags: sky.tags, found: sky.found, saved: st.saved, err: r.error || st.err};
+  }
+  if (p.sky) return {status: "solved", grade: p.sky.grade, tags: p.sky.tags, found: p.sky.found, saved: true, before: true};
+  return null;
+}
+/* 0.5.0 owner "more metrics for sky identification, also able to sort": exposure, ISO and lens columns; a click
+ * on a column header sorts by it, a second click reverses, a third goes back to the folder order. */
+let rowSort = {key: null, dir: 1};
+const SORT_KEYS = {
+  photo: (p) => (p.filename || base(p.path)).toLowerCase(), time: (p) => p.date_taken || "",
+  exp: (p) => p.exposure_s ?? null, iso: (p) => p.iso ?? null, lens: (p) => p.focal_mm ?? null,
+  solved: (p, i) => !i || i.wait ? null : i.status === "failed" ? 0 : 1, grade: (p, i) => i && i.grade ? i.grade : null,
+  objects: (p, i) => i && i.found != null ? i.found : null,
+};
+function sortedRows(info) {   // [[p, info, n]]: n stays the photo's index (rows, thumbnails and the viewer use it)
+  const rows = info.map(([p, i], n) => [p, i, n]);
+  const f = SORT_KEYS[rowSort.key];
+  if (!f) return rows;
+  return rows.sort((a, b) => {
+    const x = f(a[0], a[1]), y = f(b[0], b[1]);
+    if (x === y) return a[2] - b[2];
+    if (x == null) return 1;            // no value: always last
+    if (y == null) return -1;
+    return (x < y ? -1 : 1) * rowSort.dir;
+  });
+}
+function drawSortHeads() {
+  document.querySelectorAll("#rows th[data-sort]").forEach((th) => {
+    const on = th.dataset.sort === rowSort.key;
+    th.dataset.dir = on ? (rowSort.dir > 0 ? "up" : "down") : "";
+    th.setAttribute("aria-sort", on ? (rowSort.dir > 0 ? "ascending" : "descending") : "none");
+  });
+}
+const shotCells = (p) => `<td class="wide n">${p.exposure_s ? shutter(p.exposure_s) : "&ndash;"}</td>`
+  + `<td class="wide n">${p.iso ? esc(p.iso) : "&ndash;"}</td>`
+  + `<td class="wide n">${p.focal_mm ? `${esc(p.focal_mm)} mm${p.f ? ` f/${esc(p.f)}` : ""}` : "&ndash;"}</td>`;
+function drawRows() {
+  const tb = $("rows").tBodies[0];
+  const info = photos.map((p) => [p, rowInfo(p)]);
+  const any = info.some(([, i]) => i) || (LOCAL && photos.length > 0);   // 0.4.1 owner "I need a preview": every photo listed with its thumbnail from the start
+  $("rowsBox").hidden = !any;
+  if (!any) { tb.innerHTML = ""; drawSolveBadge(); return; }
+  const cur = viewerOn() ? vPath() : null;
+  drawSortHeads();
+  tb.innerHTML = sortedRows(info).map(([p, i, n]) => {
+    const name = esc(p.filename || base(p.path)), time = esc(hhmm(p.date_taken));
+    const why = LOCAL ? skipWhy(p) : null;
+    const pick = LOCAL ? (why ? `<button class="link" data-solveit="${n}">Solve it</button>` : `<button class="link" data-skip="${n}">Skip</button>`) : "&ndash;";
+    if (!i && why) return `<tr class="wait skip click${p.path === cur ? " cur" : ""}" data-view="${n}"><td><img class="th" alt="" data-th="${n}"></td><td class="fname" title="${esc(base(p.path))}">${name}</td><td class="wide n">${time}</td>${shotCells(p)}<td class="muted">skipped</td><td class="wide"></td><td class="small muted">${esc(why)}</td><td class="small">${pick}</td></tr>`;
+    if (!i) return `<tr class="wait click${p.path === cur ? " cur" : ""}" data-view="${n}"><td><img class="th" alt="" data-th="${n}"></td><td class="fname" title="${esc(base(p.path))}">${name}</td><td class="wide n">${time}</td>${shotCells(p)}<td>not solved</td><td class="wide"></td><td></td><td class="small">${pick}</td></tr>`;
+    if (i.wait) return `<tr class="wait"><td><img class="th" alt="" data-th="${n}"></td><td class="fname" title="${esc(base(p.path))}">${name}</td><td class="wide n">${time}</td>${shotCells(p)}`
+      + `<td>${i.solving ? `<span class="spin" aria-hidden="true"></span> solving...` : "waiting"}</td><td class="wide"></td><td></td><td>&ndash;</td></tr>`;
+    const ok = i.status !== "failed";
+    const objs = i.err && !ok ? `<span class="err">${esc(i.err)}</span>` : i.found != null
+      ? `<button class="link" data-view="${n}">${i.tags != null ? plural(i.tags, "object tag") + " · " : ""}${i.found} found</button>` : "";
+    const saved = i.saved ? `<span class="ok">&check; saved</span>` : !ok ? `<span class="muted">not saved</span>`
+      : i.err ? `<span class="err" title="${esc(i.err)}">not saved</span>` : `&ndash;`;
+    return `<tr class="click${p.path === cur ? " cur" : ""}" data-view="${n}"><td><img class="th" alt="" data-th="${n}"></td>`
+      + `<td class="fname" title="${esc(base(p.path))}">${name}</td><td class="wide n">${time}</td>${shotCells(p)}`
+      + `<td class="${ok ? "keep" : "reject"}">${i.status === "stack-copy" ? "stack" : ok ? "yes" : "no"}</td>`
+      + `<td class="wide">${esc(i.grade ?? "-")}</td><td class="small objs">${objs}</td><td class="small">${saved}</td></tr>`;
+  }).join("");
+  tb.querySelectorAll("img[data-th]").forEach((img) => queueThumb(img, photos[+img.dataset.th].path));
+  drawSolveBadge();
+}
+$("rows").addEventListener("click", (e) => {
+  const th = e.target.closest("th[data-sort]");
+  if (th) {
+    const k = th.dataset.sort;
+    rowSort = rowSort.key !== k ? {key: k, dir: 1} : rowSort.dir > 0 ? {key: k, dir: -1} : {key: null, dir: 1};
+    drawRows(); return;
+  }
+  const sk = e.target.closest("[data-skip],[data-solveit]");
+  if (sk) { const p = photos[+(sk.dataset.skip ?? sk.dataset.solveit)]; if (p) setSkip(p, sk.dataset.skip != null); return; }
+  const t = e.target.closest("[data-view]");
+  if (t) openViewer(+t.dataset.view);
+});
+function drawSolveBadge() {   // 3. Plate solve's badge: ready / solving k / n / k / n solved · saved
+  if (!LOCAL || $("solve").disabled) return;
+  const done = photos.filter((p) => { const i = rowInfo(p); return i && !i.wait && i.status !== "failed"; }).length;
+  const savedN2 = photos.filter((p) => { const i = rowInfo(p); return i && i.saved; }).length;
+  $("st3").className = "st" + (done ? " ok" : "");
+  const tried = photos.filter((p) => { const i = rowInfo(p); return i && !i.wait; }).length;   // 0.4.0: "0 / 3 solved", not "ready"
+  $("st3").textContent = !photos.length ? "" : !done ? (tried ? `0 / ${photos.length} solved` : "ready") : `${done} / ${photos.length} solved` + (savedN2 ? ` · ${savedN2 === done ? "saved" : savedN2 + " saved"}` : " · not saved");
+}
+$("stopBtn").onclick = async () => {
+  stopAsked = true; $("stopBtn").disabled = true; showProgress();
+  try { await api("api/stop", {}); } catch (e) { $("solveinfo").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+/* F5 (or a second tab) while the folder is solving: take the running solve over, rows and all (finding S02). The
+ * events are read again from the start, so every finished photo comes back as its row. */
+async function rejoinSolve() {
+  let d;
+  try { d = await api("api/job?after=0"); } catch (e) { return; }
+  if (!d || !d.running) return;
+  const mine = new Set(photos.map((p) => p.path)), paths = (d.paths || []).filter((p) => mine.has(p));
+  if (!paths.length) { $("solveinfo").textContent = d.label ? `${d.label} is still solving.` : "A plate solve is running."; return; }
+  $("log").textContent = ""; after = 0; nDone = 0; nTotal = paths.length; solveOrder = paths.slice(); finished = new Set();
+  $("solve").disabled = true; $("saveFacet").disabled = true; $("exportBtn").disabled = true;
+  $("progBox").hidden = false; $("progBox").style.visibility = ""; openOnly(3);
+  startRows(paths); stopAsked = !!d.stopping; $("stopBtn").disabled = stopAsked;
+  showProgress(); solvePoller.start();
+}
+function solveEnded(d) {   // standalone: the run is over (done, stopped or failed); every finished photo is already saved
+  $("stopBtn").hidden = true; $("progBox").style.visibility = "hidden";
+  $("solve").textContent = "Plate solve again"; $("solve").className = "secondary";
+  for (const [p, st] of rowState) if (st.state === "wait") rowState.delete(p);   // not reached (stopped, or an error)
+  solvingNow = null;
+  if (d.error) { $("solveinfo").innerHTML = `<span class="err">${esc(d.error)}</span>`; }
+  else if (!d.done) {   // the server holds no such run: astro-id was restarted while it solved (n-lifecycle)
+    $("solveinfo").innerHTML = `<span class="warn">The plate solve was lost: astro-id was restarted while it ran. Photos finished before that are saved; the button below solves the rest.</span>`;
+    $("solve").textContent = "Plate solve again"; $("solve").className = "";
+  }
+  if (d.done) {
+    quality = d.done.quality || {}; solved = d.done.solved_by_path || {}; cull = d.done.cull;
+    review = d.done.review || []; timeFit = d.done.time_fit || null;
+    toSave = new Set(review.filter((r) => r.status !== "failed").map((r) => r.path));
+    const ok = (d.done.solved || 0) + (d.done.stack_copies || 0), tot = d.done.total ?? nTotal;
+    const saved = photos.filter((p) => { const st = rowState.get(p.path); return st && st.saved; }).length;
+    const notSaved = photos.filter((p) => { const st = rowState.get(p.path); return st && st.err && st.row && st.row.status !== "failed"; }).length;
+    const sky = photos.map((p) => rowState.get(p.path)).filter((st) => st && st.saved && st.row && st.row.sky).map((st) => st.row.sky);
+    const tags = sky.reduce((a, x) => a + (x.tags || 0), 0), stags = sky.reduce((a, x) => a + (x.status || 0), 0);
+    $("solveinfo").innerHTML = `<b>${d.done.stopped ? "Stopped" : "Done"}: ${ok} of ${tot} solved in ${esc(d.done.elapsed_s)} s</b>`
+      + (saved ? ` · ${saved === ok && !notSaved ? "all saved" : plural(saved, "photo") + " saved"}` : "")
+      + (notSaved ? ` · <span class="err">${plural(notSaved, "photo")} not saved</span>` : "")
+      + (saved ? ` <span class="muted">· ${plural(tags, "object tag")} + ${plural(stags, "status tag")}</span>` : "") + sidecarNote();
+    drawCull(); drawAuto(); drawTime(); drawExport(); $("reviewinfo").textContent = "";
+    $("applyReview").disabled = !saved;
+    unsaved = false; saveClean = true; savedN = saved;
+  }
+  if (!d.done || d.done.stopped) restLabel();   // R2-05
+  drawRows(); drawUndo();
+  return false;
+}
+
+/* ------------------------------------------------ standalone: the photo viewer --- */
+/* A card at the top of the page (not an overlay): the photo large with its sky labels, from the labels saved beside
+ * the photo (api/local/view: the Export filter and label collision pass at the shown size, so names never overlap
+ * where they are seen). Same groups, slider, stick figures and scores as Export, which draws what is shown here.
+ * Arrow keys move, Esc goes back to the list; the photo is kept in the URL hash, so F5 opens it again. */
+let vIdx = -1, vSeq = 0, vWidth = 0, vGroupsDef = null;
+const viewerOn = () => LOCAL && !$("sv").hidden && vIdx >= 0;
+const vPath = () => (photos[vIdx] || {}).path;
+const vImgs = new Map();
+const TIER = {high: "#3cdc5a", likely: "#ffb428", candidate: "#a0a0a0"};
+function setHash(path) {
+  atNow = B.photoHash(path, heldPrefix());
+  api("api/local/at", {at: atNow}).catch(() => {});   // memory only; a failed call costs only the F5 memory
+  try { if (location.hash) history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* sandboxed */ }
+}
+function openViewer(i) {
+  if (!LOCAL || !photos.length) return;
+  vIdx = Math.max(0, Math.min(photos.length - 1, i | 0));
+  $("sv").hidden = false; $("sv").open = true; openOnly(0);
+  $("svSt").textContent = loadedLabel || "";
+  drawStrip(); showViewerPhoto(); drawRows();
+  $("sv").scrollIntoView({block: "start"});
+}
+function closeViewer(quiet) {
+  const was = viewerOn() ? vPath() : null;
+  $("sv").hidden = true; vIdx = -1; ++vSeq;
+  if (quiet !== true) {
+    setHash("");
+    openOnly(3); drawRows();
+    if (was) { const n = photos.findIndex((p) => p.path === was); const tr = $("rows").querySelector(`tr[data-view="${n}"]`); if (tr && tr.scrollIntoView) tr.scrollIntoView({block: "center"}); }
+  }
+}
+function openedFolder() {   // Previous runs "Open": the viewer when this folder has saved labels, else Plate solve
+  const n = photos.findIndex((p) => p.sky);
+  if (n >= 0) openViewer(n);
+  // owner 2026-12-06 (0.3.2): "its own setup is loaded" read as "location and time are loaded" on a folder with none saved
+  const c = setupCtx || {}, site = c.fcfg && c.fcfg.site && c.fcfg.site.lat != null;
+  const needLoc = !site && photos.some((p) => p.gps[0] == null);
+  const setup = c.f ? `Its saved setup is loaded${site ? "" : " (no saved location)"}`
+    : "This folder has no saved setup yet, so it starts from the defaults (clock 0)";
+  $("loadinfo").innerHTML = `<span class="note" style="display:inline-block">Opened <b>${esc(loadedLabel)}</b>${n >= 0 ? " from its saved results: no new solve" : ""}. ${setup}; nothing carried over from the last folder.${needLoc ? " Set its location in step 1." : ""}</span>`;
+}
+function viewerFromUrl() {   // F5: the folder is back (api/loaded); the photo the tab remembers opens again
+  const want = B.photoFromHash(atMemo());
+  if (!want || !photos.length) return;
+  const n = photos.findIndex((p) => p.path === want);
+  if (n >= 0) openViewer(n); else setHash("");
+}
+function drawStrip() {
+  const box = $("vStrip");
+  box.innerHTML = photos.map((p, n) => `<button class="${n === vIdx ? "on" : ""}" data-vi="${n}" title="${esc(p.filename || base(p.path))}" aria-label="${esc(p.filename || base(p.path))}"><img alt="" data-vth="${n}"></button>`).join("");
+  box.querySelectorAll("img[data-vth]").forEach((img) => queueThumb(img, photos[+img.dataset.vth].path));
+  const on = box.querySelector("button.on");
+  if (on && on.scrollIntoView && box.scrollWidth > box.clientWidth) box.scrollLeft = Math.max(0, on.offsetLeft - box.clientWidth / 2);
+}
+$("vStrip").onclick = (e) => { const b = e.target.closest("[data-vi]"); if (b) go(+b.dataset.vi - vIdx); };
+function go(step) {
+  if (!viewerOn()) return;
+  const n = vIdx + step;
+  if (n < 0 || n >= photos.length) return;
+  vIdx = n; drawStrip(); showViewerPhoto(); drawRows();
+}
+$("vPrev").onclick = $("vL").onclick = () => go(-1);
+$("vNext").onclick = $("vR").onclick = () => go(1);
+$("vBack").onclick = () => closeViewer();
+document.addEventListener("keydown", (e) => {
+  if (!viewerOn() || !$("help").hidden || e.altKey || e.ctrlKey || e.metaKey) return;
+  const tag = (e.target && e.target.tagName) || "";
+  if (e.key === "Escape") { e.preventDefault(); closeViewer(); return; }
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(tag)) return;     // the slider and boxes keep their own arrow keys
+  if (e.key === "ArrowLeft") { e.preventDefault(); go(-1); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); go(1); }
+});
+function vImage(path) {   // the photo at viewer size (1600 px on the long side), fetched once per path
+  if (vImgs.has(path)) return Promise.resolve(vImgs.get(path));
+  return API.blob("api/thumb?size=1600&path=" + encodeURIComponent(path)).then((b) => { const u = URL.createObjectURL(b); vImgs.set(path, u); return u; });
+}
+function vView() {   // what the viewer and Export draw: groups and score (skyView), stick figures and scores (Export's options)
+  return {view: savedView(), lines: $("exLines").checked, scores: $("exScores").checked};
+}
+async function showViewerPhoto() {
+  if (!viewerOn()) return;
+  const p = photos[vIdx], seq = ++vSeq;
+  setHash(p.path);
+  $("vName").textContent = p.filename || base(p.path);
+  $("vPos").textContent = `${vIdx + 1} of ${photos.length}`;
+  $("vPrev").disabled = $("vL").disabled = vIdx <= 0;
+  $("vNext").disabled = $("vR").disabled = vIdx >= photos.length - 1;
+  $("vL").hidden = vIdx <= 0; $("vR").hidden = vIdx >= photos.length - 1;
+  $("vMeta").textContent = hhmm(p.date_taken); $("vNote").textContent = "";
+  const img = $("vImg");
+  try {
+    const u = await vImage(p.path);
+    if (seq !== vSeq) return;
+    if (img.getAttribute("src") !== u) {
+      $("vSvg").innerHTML = "";
+      await new Promise((res) => { img.onload = img.onerror = res; img.src = u; });
+      if (seq !== vSeq) return;
+    }
+  } catch (e) { if (seq === vSeq) $("vNote").innerHTML = `<span class="err">${esc(plain(e))}</span>`; return; }
+  await drawLabels(seq);
+}
+async function drawLabels(seq) {
+  const p = photos[vIdx], img = $("vImg"), svg = $("vSvg");
+  const w = Math.round(img.clientWidth || img.width || 0);
+  if (!w) return;
+  vWidth = w;
+  let d;
+  try { d = await api("api/local/view", Object.assign({path: p.path, width: w}, vView())); }
+  catch (e) { if (seq === vSeq) $("vNote").innerHTML = `<span class="err">${esc(plain(e))}</span>`; return; }
+  if (seq !== vSeq) return;
+  const L = d.labels;
+  if (!L) {
+    svg.innerHTML = "";
+    const st = rowState.get(p.path);
+    $("vMeta").textContent = hhmm(p.date_taken) + (st && st.state === "done" && st.row.status === "failed" ? " · not solved" : "");
+    $("vNote").textContent = st && st.state === "wait" ? "Solving: its labels appear when it is saved."
+      : st && st.state === "done" && st.row.status === "failed" ? "This photo did not solve, so it has no sky labels."
+      : "No sky labels saved for this photo yet: plate solve the folder (step 3).";
+    drawGroups(null);
+    return;
+  }
+  const h = img.clientHeight || L.h;
+  svg.setAttribute("viewBox", `0 0 ${L.w} ${L.h}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  const seg = (s) => `M${s[0]} ${s[1]}L${s[2]} ${s[3]}`;
+  const lines = L.lines.map((x) => `<path d="${x.segs.map(seg).join("")}" fill="none" stroke="${x.kind === "asterism" ? "rgba(255,120,200,.8)" : "rgba(110,170,255,.75)"}" stroke-width="1.3"/>`).join("");
+  const marks = L.marks.map((m) => `<circle cx="${m.x}" cy="${m.y}" r="${m.r}" fill="none" stroke="${TIER[m.tier] || TIER.candidate}" stroke-width="1.6"/>`).join("");
+  const labs = L.labels.map((t) => `<text x="${t.x + 1}" y="${(t.y + t.h * 0.78).toFixed(1)}" font-size="${t.size}" fill="${TIER[t.tier] || TIER.candidate}">${esc(t.text)}</text>`).join("");
+  svg.innerHTML = lines + marks + labs;
+  svg.dataset.w = String(L.w);   // the width the labels were laid out for (screen size: 1 unit = 1 CSS pixel)
+  void h;
+  const sc = (vView().view.score ?? 65);
+  $("vMeta").textContent = [hhmm(p.date_taken), d.grade ? `grade ${d.grade}` : "", `${plural(L.shown, "name")} at ${sc}+`].filter(Boolean).join(" · ");
+  $("vMeta").title = d.legend || "";
+  drawGroups(d.groups, d.score);
+}
+const GROUP_WORDS = {constellation: "Constellations", planet: "Planets & Moon", catalog: "Messier / NGC / IC", asterism: "Asterisms", star: "Stars"};
+function drawGroups(groups, score) {   // the payload's groups, in its order, with Stick figures under Constellations
+  if (groups && groups.length) vGroupsDef = groups;
+  const defs = vGroupsDef || ((state.sky_vocab || {}).groups) || [];
+  const g = skyView.groups || {};
+  let html = "";
+  for (const x of defs) {
+    html += `<label><input type="checkbox" data-vg="${esc(x.id)}" ${(g[x.id] ?? (x.default !== false)) ? "checked" : ""}> ${esc(GROUP_WORDS[x.id] || x.label || x.id)}</label>`;
+    if (x.id === "constellation") html += `<label><input type="checkbox" id="vLines" ${$("exLines").checked ? "checked" : ""}> Stick figures</label>`;
+    if (x.id === "star") html += starMagMenu(!(g[x.id] ?? (x.default !== false)));
+  }
+  if (!defs.some((x) => x.id === "constellation")) html = `<label><input type="checkbox" id="vLines" ${$("exLines").checked ? "checked" : ""}> Stick figures</label>` + html;
+  $("vGroups").innerHTML = html;
+  const def = (score && score.default) ?? 65;
+  $("vScore").value = skyView.score ?? def; $("vScoreV").textContent = $("vScore").value;
+  $("vScores").checked = $("exScores").checked;
+}
+// owner 2026-12-06: "for stars include a menu to pick the minimum brightness (magnitude scale)". Smaller magnitude =
+// brighter; astro-id names stars down to 4.5. Stars only: planets and deep-sky objects are not cut by it.
+const STAR_MAGS = [[1, "1: the brightest few"], [2, "2: bright"], [3, "3"], [4, "4"], [4.5, "4.5: every named star"]];
+function starMagMenu(off) {
+  const cur = skyView.star_mag ?? 4.5;
+  return `<label class="sub" title="Magnitude: smaller is brighter. Only stars at least this bright are named.">Faintest star
+    <select id="vStarMag" ${off ? "disabled" : ""}>${STAR_MAGS.map(([v, t]) => `<option value="${v}" ${v === cur ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
+}
+let vRedraw = null;
+function viewChangedLocal() {   // a viewer control changed: the setup saves it, Export follows, the labels redraw
+  drawExport(); autosave();
+  clearTimeout(vRedraw);
+  vRedraw = setTimeout(() => { if (viewerOn()) drawLabels(++vSeq); }, 120);
+}
+$("vGroups").addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.id === "vLines") { $("exLines").checked = t.checked; viewChangedLocal(); return; }
+  if (t.id === "vStarMag") { skyView.star_mag = Number(t.value); viewChangedLocal(); return; }
+  if (t.dataset && t.dataset.vg) {
+    skyView.groups = Object.assign({}, skyView.groups, {[t.dataset.vg]: t.checked});
+    if (t.dataset.vg === "star" && $("vGroups").querySelector("#vStarMag")) $("vGroups").querySelector("#vStarMag").disabled = !t.checked;
+    viewChangedLocal();
+  }
+});
+$("vScore").addEventListener("input", () => { skyView.score = Number($("vScore").value); $("vScoreV").textContent = $("vScore").value; viewChangedLocal(); });
+$("vScores").addEventListener("change", () => { $("exScores").checked = $("vScores").checked; viewChangedLocal(); });
+let vResize = null;
+window.addEventListener("resize", () => {
+  clearTimeout(vResize);
+  vResize = setTimeout(() => { if (viewerOn() && Math.abs(($("vImg").clientWidth || 0) - vWidth) > 2) drawLabels(++vSeq); }, 150);
+});
 
 /* --------------------------------------------------------------- step 4 --- */
 const GROUP_LABEL = {constellation: "constellation", planet: "planet / Moon", catalog: "Messier / NGC / IC",
@@ -1107,11 +2306,13 @@ function showSaveCut() {
   $("saveScoreV").textContent = saveCut();
   const rows = review.filter((r) => toSave.has(r.path));
   const n = rows.reduce((a, r) => a + nSave(r), 0);
-  $("saveCount").textContent = review.length ? `${n} object tag(s) on ${rows.length} ticked photo(s)` : "";
-  if (review.length) $("saveFacet").disabled = !state.can_write || !rows.length;
+  const clean = LOCAL && saveClean;   // standalone: just saved and nothing changed since: Save rests (outline, off) and the count is not said twice
+  $("saveCount").textContent = review.length && !clean ? `${n} object tag(s) on ${rows.length} ticked photo(s)` : "";
+  if (review.length) $("saveFacet").disabled = !state.can_write || !rows.length || clean;
+  $("saveFacet").className = clean ? "secondary" : "";
   drawUndo();
 }
-$("saveScore").oninput = () => { showSaveCut(); if (review.length) drawResults(); };
+$("saveScore").oninput = () => { saveClean = false; showSaveCut(); if (review.length) drawResults(); };
 $("saveScore").addEventListener("change", autosave);
 function drawResults() {
   const tb = $("results").tBodies[0]; tb.innerHTML = "";
@@ -1144,45 +2345,59 @@ function drawResults() {
     queueThumb(tr.querySelector("img.th"), r.path);
   }
   const tip = timeFit && timeFit.offset && timeFit.offset !== $("offset").value.trim() ? " Auto has a clock suggestion in 2. Time." : "";
-  $("resinfo").textContent = `${n.solved} solved · ${n["stack-copy"]} stack copies · ${n.failed} failed. Review, then Save to Facet.${tip}`;
-  $("st4").textContent = `${n.solved + n["stack-copy"]}/${review.length} solved · not saved`;
+  $("resinfo").textContent = LOCAL && saveClean ? `Saved ${plural(savedN, "photo")}.${sidecarNote()}`
+    : saveClean ? `Saved ${plural(savedN, "photo")} to Facet.${sidecarNote()}`
+    : `${n.solved} solved · ${n["stack-copy"]} stack copies · ${n.failed} failed. Review, then ${saveWord(false)}.${sidecarNote()}${tip}`;
+  $("st4").textContent = `${n.solved + n["stack-copy"]}/${review.length} solved · ` + (saveClean ? `${savedN} saved` : "not saved");
   $("showSolved").hidden = !(bridge && bridge.active);
   tb.querySelectorAll("button[data-names]").forEach((b) => b.onclick = () => {
     const p = b.dataset.names; if (openNames.has(p)) openNames.delete(p); else openNames.add(p); drawResults();
   });
   tb.querySelectorAll("input[data-save]").forEach((c) => c.onchange = () => {
     if (c.checked) toSave.add(c.dataset.save); else toSave.delete(c.dataset.save);
+    saveClean = false;
     $("resAll").checked = review.every((r) => toSave.has(r.path)); showSaveCut(); drawExport();
   });
   $("resAll").checked = review.length > 0 && review.every((r) => toSave.has(r.path));
   showSaveCut();
 }
+// 0.3.3 (owner 2026-12-06): a closed tab lets go of astro-id at once (keepalive outlives the page), so another tab is
+// not refused for three minutes. F5 lets go too; the reloaded page takes it back on its first load or write.
+window.addEventListener("pagehide", () => {
+  if (!LOCAL || !TAB) return;
+  API.bye("api/local/tab", {release: TAB});
+});
+window.addEventListener("beforeunload", (e) => {   // standalone: solved results that were not saved are lost on a reload
+  if (LOCAL && unsaved) { e.preventDefault(); e.returnValue = ""; }
+});
 let toSave = new Set();   // Results rows ticked for Save to Facet (all solved ones after each solve)
 let openNames = new Set();   // Results rows whose objects list is open (kept while the save slider redraws)
 $("resAll").onchange = () => {
+  saveClean = false;
   toSave = new Set($("resAll").checked ? review.map((r) => r.path) : []); drawResults(); drawExport();
 };
 $("saveFacet").onclick = async () => {
-  $("saveFacet").disabled = true; $("saveinfo").textContent = "writing to Facet...";
+  $("saveFacet").disabled = true; $("saveinfo").textContent = LOCAL ? "saving..." : "writing to Facet...";
   try {
     const d = await api("api/save", {min_confidence: saveCut(), paths: [...toSave]});
-    const skip = d.annotations ? "" : " (sky labels skipped: this Facet cannot store them)";
+    const skip = d.annotations ? "" : LOCAL ? " (sky labels skipped)" : " (sky labels skipped: this Facet cannot store them)";
     const what = d.names_as === "searchable"
       ? `${d.searchable} object tag(s), sky labels on ${d.sky_labels}` + (d.old_tags_removed ? `, ${d.old_tags_removed} old plain per-object tag(s) removed` : "")
         + (d.old_tags_yours ? `, ${d.old_tags_yours} old tag(s) are yours to remove (written outside the add-on)` : "")
       : `object tags +${d.tags_added} -${d.tags_removed}, sky labels on ${d.sky_labels}`
         + (d.tags_unknown_owner ? `, ${d.tags_unknown_owner} tag(s) with an object's name left as they were (this Facet does not say who wrote them, so they may be yours)` : "");
     $("saveinfo").innerHTML = `<span class="ok">Saved ${d.photos} photo(s)</span>: ${esc(what)}${esc(skip)}` +
-      (d.errors ? ` · <span class="err">${d.errors} error(s)</span>` : "") + ". Open a photo in Facet to see its sky labels (5).";
+      (d.errors ? ` · <span class="err">${d.errors} error(s)</span>` : "") + (LOCAL ? ". Tags and sky labels are stored beside the photos; export (step 5) draws them." : ". Open a photo in Facet to see its sky labels (5).");
     $("st4").textContent = `${review.filter((r) => r.status !== "failed").length}/${review.length} solved · ${d.photos} saved`;
-    $("saveFacet").textContent = "Save to Facet again";
-    if (d.photos) $("applyReview").disabled = false;
+    $("saveFacet").textContent = saveWord(true);
+    if (d.photos) { $("applyReview").disabled = false; unsaved = false; }
+    if (d.photos) { saveClean = true; savedN = d.photos; drawResults(); }
     for (const r of d.reports) if (!r.error) undoMark.set(r.path, true);
     undoClose(); drawUndo();
     if (bridge) bridge.refresh(d.reports.filter((r) => !r.error).map((r) => r.path));
     skyPhoto = undefined; if (lastCtx) skyContext(lastCtx.photo);   // the open photo may have sky labels now
   } catch (e) { $("saveinfo").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
-  finally { $("saveFacet").disabled = !state.can_write || !toSave.size; }
+  finally { $("saveFacet").disabled = !state.can_write || !toSave.size || (LOCAL && saveClean); }
 };
 $("showSolved").onclick = () => { if (bridge) bridge.showPhotos(Object.keys(solved).filter((p) => solved[p])); };
 
@@ -1213,9 +2428,9 @@ function undoDone(d) {
   const what = undoParts(d), kept = undoKept(d);
   return (what ? `Removed ${what} from ${plural(d.photos, "photo")}.` : "Nothing was removed.")
     + (kept ? ` ${kept}.` : "") + (d.errors ? ` ${plural(d.errors, "photo")} could not be read.` : "")
-    + " The results stay here: Save to Facet writes them again.";
+    + (LOCAL ? (what ? " Plate solve again to label them." : "") : ` The results stay here: ${saveWord(false)} writes them again.`);
 }
-function undoScope() { return $("undoScopeAll").checked ? "all" : "ticked"; }
+function undoScope() { return LOCAL || $("undoScopeAll").checked ? "all" : "ticked"; }   // standalone: always the folder
 function undoPaths(scope) {
   if (scope === "all") return photos.map((p) => p.path);
   return review.length ? [...toSave] : selected();
@@ -1223,15 +2438,16 @@ function undoPaths(scope) {
 function undoKnown(path) {
   if (undoMark.has(path)) return undoMark.get(path);
   const p = photos.find((x) => x.path === path);
-  return !!(p && p.ledger);
+  return !!(p && (p.ledger || (LOCAL && p.sky)));
 }
 function undoClose() { undoPending = null; $("undoBox").hidden = true; $("undoGo").hidden = true; }
 function drawUndo() {
-  const why = !photos.length ? "" : !state.can_write ? "Read-only: Astro has no Facet credential."
+  const why = !photos.length ? "" : !state.can_write ? (LOCAL ? "Read-only: the folder cannot be written." : "Read-only: Astro has no Facet credential.")
     : !photos.some((p) => undoKnown(p.path)) ? "Nothing Astro saved is recorded for the loaded photos." : "";
-  $("undoRow").hidden = !photos.length;
+  $("undoRow").hidden = !photos.length || (LOCAL && !!why);   // standalone: offered once something is saved
   $("undoBtn").disabled = !!why || serverStale;
-  $("undoWhy").textContent = why;
+  $("undoWhy").textContent = why ? why
+    : LOCAL ? "removes the results saved for this folder; the photos are never changed" : "";
   if (why) undoClose();
 }
 async function undoAsk() {
@@ -1261,7 +2477,12 @@ async function undoConfirm() {
       undoMark.set(p, !!(r && (r.not_removed || []).some((x) => x.why === "failed")));
     }
     $("saveinfo").innerHTML = `<span class="ok">${esc(undoDone(d))}</span>`;
-    $("saveFacet").textContent = "Save to Facet";
+    $("saveFacet").textContent = saveWord(false);
+    if (LOCAL) {   // what is no longer saved leaves the table, the viewer and Export (U01, U02)
+      for (const p of photos) if (paths.includes(p.path) && !undoMark.get(p.path)) { p.sky = null; rowState.delete(p.path); }
+      review = []; toSave = new Set(); drawRows(); drawExport();
+      if (viewerOn()) showViewerPhoto();
+    }
     if (bridge) bridge.refresh((d.reports || []).filter((r) => r.changed).map((r) => r.path));
     skyPhoto = undefined; if (lastCtx) skyContext(lastCtx.photo);   // the open photo's sky labels may be gone
   } catch (e) { $("saveinfo").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
@@ -1337,6 +2558,7 @@ $("skyScore").oninput = () => { skyView.score = Number($("skyScore").value); $("
 /* ------------------------------------------------------------ step 6: export --- */
 /* Burns exactly what step 5 shows: the same groups, show-names confidence and max magnitude. */
 function exportPaths() {
+  if (LOCAL) return photos.filter((p) => p.sky).map((p) => p.path);   // standalone: what is saved beside the photos
   if (review.length) return review.filter((r) => toSave.has(r.path) && r.status !== "failed").map((r) => r.path);
   return selected();   // no solve this session: the sky labels stored in Facet (photos without them are listed)
 }
@@ -1347,7 +2569,7 @@ function drawExport() {
   const sc = skyView.score === null ? null : (skyView.score ?? (voc.score || {}).default ?? 65);
   const mag = (voc.metrics || []).find((x) => x.key === "mag");
   const mv = mag ? ((skyView.metrics || {}).mag ?? mag.default) : null;
-  $("exWhat").innerHTML = `Burns what <b>5. Sky labels</b> shows: ${esc(on.join(", ") || "nothing (every group is off)")}`
+  $("exWhat").innerHTML = `${LOCAL ? "Draws" : "Burns what <b>5. Sky labels</b> shows:"} ${esc(on.join(", ") || "nothing (every group is off)")}`
     + (sc != null ? ` · names at confidence &ge; ${esc(sc)}` : "") + (mv != null ? ` · stars down to magnitude ${esc(mv)}` : "") + ".";
   const n = exportPaths().length;
   if (!exportRunning) {
@@ -1382,8 +2604,10 @@ async function pollExport() {   // returns false to stop polling
   if (d.running) return true;
   exportRunning = false; $("exProgBox").hidden = true;
   const w = (d.written || []).length, errs = d.errors || [];
+  const rep_ = LOCAL ? (d.replaced || 0) : 0;   // standalone: older copies replaced are said, with the full folder (E01)
   $("exportinfo").innerHTML = `<span class="${w ? "ok" : "warn"}">${plural(w, "copy", "copies")} written</span>`
-    + ((d.folders || []).length ? ` to ${esc(d.folders.map((f) => f.split("/").pop()).join(", "))}` : "")
+    + (rep_ ? ` (${rep_} replaced older ${rep_ === 1 ? "copy" : "copies"})` : "")
+    + ((d.folders || []).length ? ` to ${esc(LOCAL ? d.folders.join(", ") : d.folders.map((f) => f.split("/").pop()).join(", "))}` : "")
     + (errs.length ? ` · <span class="warn">${errs.length} not exported</span>` : "");
   $("exportinfo").title = (d.folders || []).join("\n");
   $("st6").textContent = `${w} written`;
@@ -1404,10 +2628,10 @@ function drawRule() {
   const tb = $("rule").tBodies[0]; tb.innerHTML = "";
   order.forEach((c, i) => {
     const on = rule.order.includes(c);
-    const th = THRESH[c].map((k) => `<label class="small">${k} <input type="number" step="any" data-k="${k}" value="${rule.thresholds[k] ?? ""}" placeholder="off"></label>`).join("");
+    const th = THRESH[c].map((k) => `<label class="small">${esc(LOCAL ? THRESH_WORDS[k] || k : k)} <input type="number" step="any" data-k="${k}" value="${rule.thresholds[k] ?? ""}" placeholder="off"></label>`).join("");
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td><button class="secondary" data-up="${c}" ${i ? "" : "disabled"}>&uarr;</button></td><td>${c}</td>
-      <td><input type="checkbox" data-on="${c}" ${on ? "checked" : ""}></td><td>${th || '<span class="muted">-</span>'}</td>`;
+    tr.innerHTML = `<td><button class="secondary" data-up="${c}" ${i ? "" : "disabled"} aria-label="Move up">&uarr;</button></td><td>${esc(LOCAL ? RULE_WORDS[c] || c : c)}</td>
+      <td><input type="checkbox" data-on="${c}" ${on ? "checked" : ""} aria-label="${esc(RULE_WORDS[c] || c)}"></td><td>${th || '<span class="muted">-</span>'}</td>`;
     tb.appendChild(tr);
   });
   tb.querySelectorAll("button[data-up]").forEach((b) => b.onclick = () => {
@@ -1439,7 +2663,7 @@ function drawCull() {
   }
   const ref = cull.reference || {};
   $("cullinfo").textContent = `keep ${n.keep} · review ${n.review} · reject ${n.reject} · reference: best focus ${ref.fwhm_px ?? "-"} px, median ${ref.detected ?? "-"} stars`;
-  $("st7").textContent = `${n.keep}/${n.review}/${n.reject}`;
+  $("st7").textContent = LOCAL ? `keep ${n.keep} · review ${n.review} · reject ${n.reject}` : `${n.keep}/${n.review}/${n.reject}`;
   $("showCull").hidden = !(bridge && bridge.active);
 }
 document.querySelectorAll("button[data-show]").forEach((b) => b.onclick = () => {
@@ -1448,9 +2672,18 @@ document.querySelectorAll("button[data-show]").forEach((b) => b.onclick = () => 
 });
 $("applyReview").onclick = async () => {
   if (!cull) return;
+  const n = Object.values(cull.frames).filter((v) => v.decision !== "keep").length;
+  if (LOCAL && !$("reviewTag").checked && n) {   // R2-08: the box is off, so say what to do instead of "nothing flagged"
+    $("reviewinfo").textContent = `Tick "tag review/reject" to tag the ${plural(n, "flagged frame")}, then Apply tag again.`;
+    return;
+  }
   const flagged = $("reviewTag").checked ? Object.entries(cull.frames).filter(([, v]) => v.decision !== "keep").map(([p]) => p) : [];
   try { const d = await api("api/review-tags", {paths: flagged});
-        $("reviewinfo").textContent = `${flagged.length - (d.skipped_unsaved || 0)} frame(s) tagged, ${d.reports.length} saved photo(s) checked` +
+        const tagged = flagged.length - (d.skipped_unsaved || 0);
+        $("reviewinfo").textContent = LOCAL   // C01: plain words; only saved (solved) photos carry tags
+          ? (!flagged.length ? "No frame is flagged review or reject, so nothing was tagged."
+            : `${plural(tagged, "frame")} tagged "${state.review_tag}"` + (d.skipped_unsaved ? `; ${plural(d.skipped_unsaved, "frame")} did not solve, so nothing is saved for ${d.skipped_unsaved === 1 ? "it" : "them"} and ${d.skipped_unsaved === 1 ? "it was" : "they were"} left alone.` : "."))
+          : `${tagged} frame(s) tagged, ${d.reports.length} saved photo(s) checked` +
           (d.skipped_unsaved ? ` · ${d.skipped_unsaved} not saved yet, left alone` : "");
         if (bridge) bridge.refresh(d.reports.filter((r) => !r.error).map((r) => r.path)); }
   catch (e) { $("reviewinfo").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
@@ -1461,7 +2694,7 @@ function showHelp(on, anchor) {
   if (on && $("help").hidden) helpScroll = window.scrollY;
   $("help").hidden = !on; document.querySelector("main").hidden = on;
   $("helpBtn").setAttribute("aria-expanded", String(on)); $("helpBtn").textContent = on ? "Close help" : "Help";
-  if (on) { const t = anchor && $(anchor); if (t) t.scrollIntoView(); else window.scrollTo(0, 0); }
+  if (on) { const t = anchor && $(LOCAL ? anchor.replace(/^h-/, "hl-") : anchor); if (t) t.scrollIntoView(); else window.scrollTo(0, 0); }
   else window.scrollTo(0, helpScroll);
 }
 $("helpBtn").onclick = () => showHelp($("help").hidden);

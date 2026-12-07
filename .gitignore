@@ -28,3 +28,6 @@ astro-id-results.json
 !docs/img/demo.mp4
 !docs/img/demo.gif
 dev-notes-private/
+tests/live/standalone-gui/node_modules/
+tests/live/standalone-gui/work/
+tests/live/standalone-gui/test-results/

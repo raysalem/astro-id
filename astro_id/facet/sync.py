@@ -294,7 +294,9 @@ class SyncContext:
     _legacy: object = None
 
     def prepare(self) -> "SyncContext":
-        self.library = library_key(self.client.url)
+        # the source's library id (photo-source protocol); a client without ``key`` is keyed by its URL as before
+        key = getattr(self.client, "key", None)
+        self.library = key if isinstance(key, str) and key else library_key(self.client.url)
         if getattr(self.client, "mode", None) == "mcp":
             self.tags_via = "mcp add_tags (created_by = add-on)+ledger"
         self.version = self.client.server_version()
@@ -304,6 +306,8 @@ class SyncContext:
             return self
         if feats.get("annotations_put"):
             self.mode = "api"
+        elif feats.get("standalone"):
+            self.mode = None                 # a source with no Facet behind it: no legacy db, no Facet wording
         elif self.legacy_db and self.addon:
             raise ValueError("--legacy-db is not available in add-on mode")
         elif self.addon:

@@ -189,7 +189,7 @@ Put an `astro-id.json` in the photo folder and you do not need the flags again:
 }
 ```
 
-The nearest `astro-id.json` above each photo's folder applies. Command-line flags override it. All keys and flags
+Only the `astro-id.json` in the photo's own folder applies; parent folders are never searched. Command-line flags override it. All keys and flags
 are in the [reference "All options" table](REFERENCE.md#all-options).
 
 ## 5. Your location

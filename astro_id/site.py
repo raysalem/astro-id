@@ -167,6 +167,48 @@ def fetch_elevation(lat: float, lon: float, timeout: int = 20) -> float | None:
         return None
 
 
+NOMINATIM = "https://nominatim.openstreetmap.org/search"
+GEOCODE_AGENT = "astro-id/plate-solve (place search)"   # Nominatim's policy: name the application; nothing personal
+
+
+def parse_nominatim(rows) -> list[dict]:
+    """Nominatim ``format=jsonv2`` rows -> ``[{name, lat, lon}]`` (unusable rows dropped)."""
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        try:
+            lat, lon = float(r["lat"]), float(r["lon"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            continue
+        name = str(r.get("display_name") or r.get("name") or f"{lat:.4f}, {lon:.4f}")
+        out.append({"name": name[:160], "short": str(r.get("name") or name.split(",")[0])[:60],
+                    "lat": round(lat, 6), "lon": round(lon, 6)})
+    return out
+
+
+def geocode(text: str, limit: int = 5, timeout: int = 8, near: tuple[float, float] | None = None) -> list[dict]:
+    """Places matching a typed name (OpenStreetMap Nominatim, the standard free geocoder): ``[{name, short, lat, lon}]``.
+    Only the typed text is sent, plus, when ``near`` (lat, lon) is given, a box of about 1000 km around it that
+    Nominatim ranks first (not a limit: "grand palisades" near the last site finds the Sierra one before Hong Kong).
+    Raises ``ValueError`` in plain words when the lookup cannot be done."""
+    import requests
+
+    q = (text or "").strip()
+    if not q:
+        raise ValueError("type a place name first")
+    params: dict = {"q": q[:200], "format": "jsonv2", "limit": int(limit)}
+    if near is not None:
+        la, lo = round(float(near[0]), 1), round(float(near[1]), 1)
+        params["viewbox"] = f"{lo - 6},{min(90, la + 5)},{lo + 6},{max(-90, la - 5)}"
+    try:
+        r = requests.get(NOMINATIM, params=params, headers={"User-Agent": GEOCODE_AGENT}, timeout=timeout)
+        r.raise_for_status()
+        return parse_nominatim(r.json())
+    except Exception:
+        raise ValueError("The place search did not answer (no internet?). Paste coordinates instead.") from None
+
+
 def merge_config(existing: dict, site: Site, offset: str | None = None, timezone: str | None = None) -> dict:
     """New site into an existing astro-id.json dict, keeping clock_offset / tolerance / timezone."""
     out = dict(existing)

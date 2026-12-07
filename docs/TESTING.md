@@ -1,8 +1,8 @@
 # Testing
 
 1. Install uv, then `uv sync --frozen` (Python 3.12).
-2. `uv run pytest -q -rs` runs the Python suite (561 tests on 2026-11-16); `-rs` lists what skipped and why.
-3. `node --test tests/js/bridge.test.js` and `node --test tests/js/panel.test.js` run the JS tests (Node 22 LTS).
+2. `uv run pytest -q -rs` runs the Python suite (734 pass and 4 skip on 2026-12-05); `-rs` lists what skipped and why.
+3. `node --test tests/js/bridge.test.js`, `panel.test.js` and `panel-local.test.js` (under `tests/js/`) run the JS tests (Node 22 LTS).
 4. Tests that need a Facet checkout (`facet_contract`) skip when none is found; the suite does not need ASTAP.
 5. CI is `.github/workflows/ci.yml`, on push to main, pull requests and manual dispatch.
 6. Job `tests` runs steps 1-3 on ubuntu-latest and windows-latest; on Linux it first runs `uv run python tools/check_docs.py`
@@ -25,3 +25,5 @@
 13. Label placement (`tests/test_labels.py`) runs on the real label inputs of the 5 sky and 4 Moon examples in
     `tests/fixtures/labels/`; after a change to detection or the examples, rebuild them with
     `uv run python tools/make_label_fixtures.py` (needs ASTAP + W08, like step 9).
+14. Standalone panel (`astro-id serve`): `tests/test_local_*.py`, `tests/test_source_contract.py` (one contract over both Facet clients and the local source) and `tests/js/panel-local.test.js` run in CI like the rest.
+15. Live GUI gate (gate 3), not in CI: `uv run python tests/live/standalone-gui/gate3.py` drives the real panel in Chrome on copies of the example frames and runs specs f to o: f (the round-1 sheet, moved to the round-2 rules), g (storyboard frames and ui-probe at 1180/1480/2950/390/dark), h (dirty profile: F5, slow and out-of-order loads), i (the main task filmed), j (a real-shape tree, `fixtures/realshape.py`: subfolders, an Export folder, phone GPS, long names, labels readable at 390/1180/1480), k (the profile ladder: the state older builds left, made by those builds with `tools/make_profile.py`), l (the current owner sheet, `ASTRO_GATE3_SHEET`: every row done by machine first; a row with no step fails) and n (lifecycle: the bare-port address, F5 five times, a server restart, a solve rejoined after F5, two tabs) and o (bug hunt 2 on screen: Apply tag with the box off, a time change after and during a solve, viewer choices reset on a new load). Every server it starts points `ASTRO_ID_LOCAL_DB`, `ASTRO_ID_LOCAL_LEDGER` and `ASTRO_ID_LEDGER` at scratch. It is the release gate: run before a build is handed over or after a panel change; it needs Playwright, Chrome and ASTAP. The round-0 specs a to e and `run.py` were retired on 2026-12-05 (they asserted albums and Save, which the owner removed; their flows are covered by f to o). Spec m (add-on mode on a Facet copy) is not built yet. See its README for the command.

@@ -85,6 +85,25 @@ PAGE = Path(__file__).with_name("static") / "index.html"
 FALLBACK_ERROR = "Astro's update did not start; Astro will try again when its files change."
 
 
+CLIENT_GONE = (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)   # the client hung up; Refused etc. still print
+
+
+class QuietServerMixin:
+    """Facet hangs up on /health as soon as it has the answer (a probe), and browsers close tabs mid-answer. The
+    stock ``handle_error`` prints a traceback to stderr for each; a client that left is not an add-on fault."""
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, CLIENT_GONE):
+            log.debug("client %s went away: %s", client_address, type(exc).__name__)
+            return
+        super().handle_error(request, client_address)
+
+
+class _QuietHTTPServer(QuietServerMixin, HTTPServer):
+    pass
+
+
 def wanted(env=None) -> bool:
     """True in the process Facet started (not in a worker, not a probe, not switched off)."""
     e = os.environ if env is None else env
@@ -496,7 +515,7 @@ class Fallback:
         return H
 
     def start(self) -> None:
-        srv = HTTPServer(("127.0.0.1", 0), self.handler(), bind_and_activate=False)
+        srv = _QuietHTTPServer(("127.0.0.1", 0), self.handler(), bind_and_activate=False)
         srv.socket.close()
         srv.socket = self.sock
         srv.server_address = self.sock.getsockname()

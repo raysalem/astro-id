@@ -158,3 +158,16 @@ Facet side: fix/review-all (merge 494539802), PLUGIN_MCP_REVIEW §3 tag model D.
 - Dry run reads only. Idempotent: a photo whose astro-id rows are all gone is dropped from the ledger, so a second undo finds nothing. Partial failure: each photo is re-read after the writes and its ledger row lists exactly what of astro-id's is still there (Undo again finishes it).
 - Refused while a solve, an export, a save or another undo runs (one Facet writer at a time: `App.writing`; save and Apply tag also take that slot; a restart waits for it: "Astro will update after this save / undo."). The solve results stay, so Save to Facet can write them again.
 - Panel: a quiet link under the save line in step 4, "Undo what Astro saved…", disabled with "Nothing Astro saved is recorded for the loaded photos." (or the read-only reason). Click: scope "the ticked photos" (default) or "everything loaded", dry run, one line e.g. "Remove 32 object tags, 3 status tags and the sky labels from 3 photos? Your own tags stay." with Confirm / Cancel (no browser dialog). After: the save line says what was removed, Facet refreshes those photos, the sky-label controls re-read the open photo. Help "Is it safe to repeat?" has an Undo paragraph.
+
+## Standalone mode (2026-11-18)
+- `astro-id serve [FOLDER ...]`: the session panel with no Facet, on folders on disk (127.0.0.1, secret URL). Location, time, plate solve, save, culling and export as in the add-on.
+- "Browse with File Explorer..." (the Windows folder window, opened by the server), albums across folders, the last 20 loads as "Previous runs" with "Load again"; a typed path as the fallback.
+- Tags and sky labels saved in `<photo>.astro-id.json` beside each photo ([ANNOTATIONS](../ANNOTATIONS.md)); albums and recent loads in a small SQLite file.
+- A photo-source protocol (`astro_id/sources/`) behind the panel; Facet and local folders are two sources.
+- One folder, its own settings (2026-11-20): only the folder's own `astro-id.json` applies, never a parent's, and a
+  folder load never includes its subfolders.
+- Location (2026-11-20): **Preview** then **Save location**; **From photo GPS** offers the position the photos
+  themselves recorded (phone shots); **Saved locations** keeps every named site for one-click reuse; an album keeps
+  its own site in its setup.
+- Time (2026-11-20): an empty offset means 0; **Camera clock now** + **Compute offset** works the offset out from what
+  the camera shows now.

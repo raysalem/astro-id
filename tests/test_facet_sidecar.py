@@ -187,7 +187,8 @@ def test_client_anonymous_writes_are_refused(fake):
 def test_feature_detection(fake):
     assert FacetClient(fake.url, edition_password="pw").features() == {"annotations_put": True,
                                                                        "annotations_read": True,
-                                                                       "plugin_tags": False, "model_d": False}
+                                                                       "plugin_tags": False, "model_d": False,
+                                                                       "albums": True}
     fake.annotations_put = False
     assert FacetClient(fake.url, edition_password="pw").features()["annotations_put"] is False
 
@@ -377,6 +378,7 @@ def ui(fake, ledger):
 def _req(url, body=None, headers=None):
     data = None if body is None else json.dumps(body).encode()
     h = {"Content-Type": "application/json"} if body is not None else {}
+    h["Cookie"] = "astro_id=s3cr3t"         # the access cookie the page gets on its first typed visit
     h.update(headers or {})
     with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h)) as r:
         ct = r.headers.get("Content-Type")
@@ -386,10 +388,10 @@ def _req(url, body=None, headers=None):
 
 def test_serve_needs_secret_and_loopback_host(ui):
     url, _ = ui
-    base = url.split("/s3cr3t/")[0]
+    assert "s3cr3t" not in url                 # the address is the bare port; the secret is a cookie
     with pytest.raises(urllib.error.HTTPError) as ei:
-        _req(base + "/api/state")
-    assert ei.value.code == 404
+        _req(url + "api/state", headers={"Cookie": "astro_id=wrong"})
+    assert ei.value.code == 403
     with pytest.raises(urllib.error.HTTPError) as ei:
         _req(url + "api/state", headers={"Host": "evil.example"})
     assert ei.value.code == 403

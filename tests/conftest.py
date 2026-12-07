@@ -30,3 +30,14 @@ def _isolated_last_site(tmp_path_factory, monkeypatch):
     p = tmp_path_factory.mktemp("userstate") / "last_site.json"
     monkeypatch.setattr("astro_id.site.last_site_path", lambda: p)
     return p
+
+
+@pytest.fixture(autouse=True)
+def _no_data_home():
+    """Add-on mode turns on a process-wide data home (config.set_data_home in finish_addon): never let one test's
+    add-on leak it into the next test's standalone or CLI run."""
+    from astro_id import config as cfgmod
+
+    cfgmod.set_data_home(None)
+    yield
+    cfgmod.set_data_home(None)

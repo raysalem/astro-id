@@ -11,7 +11,8 @@ on ``/api`` except for the image bytes (``GET /thumbnail``). The tools it sees a
   source is always the add-on id), plus ``set_annotations_batch`` on a "model D" Facet.
 
 Model D (Facet fix/review-all, docs/CONFIGURATION.md "Add-ons"): ``status`` answers an add-on token with
-``facet_api``, ``annotation_payload``, ``annotation_shapes`` and ``features``. Then ``add_tags`` takes
+``annotation_payload``, ``annotation_shapes`` and ``features``. ``facet_api`` is not in the status answer of any
+Facet branch seen so far (it lives in the add-on manifest, which Facet validates); if a Facet sends it, it is used. Then ``add_tags`` takes
 ``plugin: true`` (summary tags, at most 3 per photo per add-on), ``remove_tags`` deletes only this add-on's rows
 (``skipped_foreign``), annotation items marked ``index: true`` become searchable detections, and
 ``get_annotations`` takes ``summary: true``. An older Facet reports none of this; :meth:`McpFacetClient.features`
@@ -119,6 +120,9 @@ def _http_transport(url: str, token: str, timeout: float):
 
 class McpFacetClient:
     """Facet through its MCP endpoint with an add-on token."""
+
+    kind = "facet"           # photo-source protocol (astro_id/sources/base.py)
+    name = "Facet"
 
     def __init__(self, url: str, *, token: str, timeout: float = 60.0, session: requests.Session | None = None,
                  transport: Callable[[], Any] | None = None, sleep: Callable[[float], None] = time.sleep):
@@ -229,6 +233,19 @@ class McpFacetClient:
         props = (self._tool_defs.get("add_tags") or {}).get("properties") or {}
         return "set_annotations_batch" in t and "plugin" in props
 
+    # ------------------------------------------------------- photo source ---
+    @property
+    def key(self) -> str:
+        """The ledger's library id for this Facet (its base URL, see :func:`ledger.library_key`)."""
+        from .ledger import library_key
+
+        return library_key(self.url)
+
+    @property
+    def can_write(self) -> bool:
+        """An add-on token always writes (within its permissions)."""
+        return self.can_login
+
     # ---------------------------------------------------------------- auth ---
     @property
     def can_login(self) -> bool:
@@ -278,7 +295,7 @@ class McpFacetClient:
             tags = {"add_tags", "remove_tags"} <= t
             self._features = {"annotations_put": "set_annotations" in t, "annotations_read": "get_annotations" in t,
                               "plugin_tags": model_d and tags, "tags": tags, "gps": "set_gps" in t,
-                              "model_d": model_d,
+                              "albums": "list_albums" in t, "model_d": model_d,
                               "annotations_batch": model_d and "set_annotations_batch" in t,
                               "annotation_summary": model_d and "get_annotations" in t,
                               "facet_features": list(facet_feats) if isinstance(facet_feats, list) else []}

@@ -19,6 +19,9 @@ from .overlay import ASTERISM_LINE, COLORS, LINE, _font, _label, legend_box, rin
 LIKELY, HIGH = 65, 80
 
 
+STAR_MAG_MAX = 6.5   # the faintest star a view may ask for (annotations.STAR_MAG_LIMIT)
+
+
 def _num(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
@@ -45,7 +48,9 @@ def settings(payload: dict, view: dict | None) -> dict:
         v = (view.get("metrics") or {}).get(m["key"])
         metrics[m["key"]] = (min(m.get("max", v), max(m.get("min", v), v)) if _num(v)
                              else m.get("default") if _num(m.get("default")) else m.get("max"))
-    return {"groups": groups, "score": score, "metrics": metrics,
+    # owner 2026-12-06: "Faintest star" (stars only; planets and deep-sky objects keep the metrics above)
+    star_mag = float(min(STAR_MAG_MAX, max(-2.0, view["star_mag"]))) if _num(view.get("star_mag")) else None
+    return {"groups": groups, "score": score, "metrics": metrics, "star_mag": star_mag,
             "show_scores": view.get("show_scores") is True, "show_members": view.get("show_members") is True}
 
 
@@ -57,6 +62,9 @@ def visible_items(payload: dict, s: dict) -> list[dict]:
         if s["groups"].get(it.get("group")) is False:
             continue
         if s["score"] is not None and _num(it.get("score")) and it["score"] < s["score"]:
+            continue
+        if (s.get("star_mag") is not None and it.get("group") == "star"
+                and _num((it.get("values") or {}).get("mag")) and it["values"]["mag"] > s["star_mag"]):
             continue
         ok = True
         for m in mdefs:
@@ -131,6 +139,64 @@ def layout_items(items: list[dict], s: float, size, fs: float, measure_big, meas
             placed.append(p.box)
         out.append((p, fk, col))
     return marks, out
+
+
+SCREEN_FS = 13          # the viewer's label size in CSS pixels (the panel's body text is 13 px)
+SCREEN_MAX_W = 4000
+
+
+def screen_layout(payload: dict, view: dict | None, width: int, *, lines: bool = True, scores: bool = False,
+                  fs: int = SCREEN_FS) -> dict:
+    """What the standalone viewer draws over a photo shown ``width`` CSS pixels wide, from the stored payload.
+
+    The same filter (:func:`settings`, :func:`visible_items`) and the same collision pass (:func:`layout_items`,
+    :mod:`astro_id.labels`) as :func:`render`, at screen scale and screen font size, so labels never overlap at the
+    size they are seen and the viewer places names as Export does. Plain JSON: ``w``/``h`` (the drawing size),
+    ``lines`` (``[{kind, segs: [[x1, y1, x2, y2], ...]}]``, empty when ``lines`` is off), ``marks``
+    (``[{x, y, r, tier}]``), ``labels`` (``[{text, x, y, w, h, size, tier}]``, ``x``/``y`` = the box's top left) and
+    ``shown`` (how many items pass the filter)."""
+    from PIL import Image
+
+    img = payload.get("image") if isinstance(payload.get("image"), dict) else {}
+    pw, ph = float(img.get("width") or 0), float(img.get("height") or 0)
+    width = int(min(max(int(width or 0), 50), SCREEN_MAX_W))
+    if pw <= 0 or ph <= 0:
+        return {"w": width, "h": 0, "lines": [], "marks": [], "labels": [], "shown": 0}
+    s = width / pw
+    size = (width, ph * s)
+    big, small = _font(fs), _font(max(9, int(round(fs * 0.92))))
+    d = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    items = visible_items(payload, settings(payload, view))
+    tier_of = {v: k for k, v in COLORS.items()}
+
+    def text(it, upper=False) -> str:
+        name = str(it.get("label") or it.get("id") or "")
+        name = name.upper() if upper else name
+        return f"{name} {int(it['score'])}" if scores and _num(it.get("score")) else name
+
+    out_lines = []
+    if lines:
+        for it in items:
+            if it.get("shape") != "lines":
+                continue
+            segs = [[round(x1 * s, 1), round(y1 * s, 1), round(x2 * s, 1), round(y2 * s, 1)]
+                    for (x1, y1), (x2, y2) in it.get("segments") or []]
+            if segs:
+                out_lines.append({"kind": "asterism" if it.get("group") == "asterism" else "constellation", "segs": segs})
+    marks, labs = layout_items(items, s, size, fs, L.pil_measure(d, big, shadow=2), L.pil_measure(d, small, shadow=2),
+                               text, marker_floor=4.0)
+    out_marks = [{"x": round(x, 1), "y": round(y, 1), "r": round(r, 1), "tier": tier_of.get(col, "candidate")}
+                 for x, y, r, col in marks]
+    out_labels = []
+    for p, font_key, col in labs:
+        if p.box is None:
+            continue
+        x0, y0, x1, y1 = p.box
+        out_labels.append({"text": p.text, "x": round(x0, 1), "y": round(y0, 1), "w": round(x1 - x0, 1),
+                           "h": round(y1 - y0, 1), "size": fs if font_key == "big" else small.size,
+                           "tier": tier_of.get(col, "candidate")})
+    return {"w": width, "h": round(size[1], 1), "lines": out_lines, "marks": out_marks, "labels": out_labels,
+            "shown": len(items)}
 
 
 def render(src: Path, out: Path, payload: dict, view: dict | None = None, *, lines: bool = True,

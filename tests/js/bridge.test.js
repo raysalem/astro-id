@@ -59,7 +59,7 @@ test("context is sanitised: unknown fields dropped, selection capped at 500", ()
   assert.equal(c.selection.length, 500);
   assert.equal(c.token, undefined);
   assert.equal(c.html, undefined);
-  assert.deepEqual(Object.keys(c).sort(), ["album_id", "photo", "route", "scope", "selection"]);
+  assert.deepEqual(Object.keys(c).sort(), ["album_id", "photo", "route", "scope", "selection", "theme"]);
   assert.equal(B.sanitizeContext({ scope: { kind: "view", query: "x".repeat(3000) } }).scope, null);
   assert.equal(B.sanitizeContext({ scope: { kind: "delete_everything" } }).scope, null);
 });
@@ -413,4 +413,139 @@ test("restoredLoad: a held scope (import) reloads through its scope; nothing hel
   assert.equal(B.restoredLoad(null), null);
   assert.equal(B.restoredLoad({key: ""}), null);
   assert.equal(B.restoredLoad({label: "x"}), null);
+});
+
+test("offsetFromClocks: true time minus what the camera shows, to the minute, in the engine's format", () => {
+  const t = (s) => new Date(s).getTime();                     // local wall time, like the page's "now"
+  assert.equal(B.offsetFromClocks(t("2026-11-09T08:11:00"), "2019-11-06 21:03"), "+2559d11h08m");
+  assert.equal(B.offsetFromClocks(t("2026-11-09T08:11:20"), "2026-11-09T08:11"), "+00m");
+  assert.equal(B.offsetFromClocks(t("2026-11-09T08:11:00"), "2026-11-09 09:16:00"), "-1h05m");
+  assert.equal(B.offsetFromClocks(t("2026-11-09T08:11:00"), "2026-11-08 08:11"), "+1d0h00m");
+  assert.equal(B.offsetFromClocks(t("2026-11-09T08:11:00"), "yesterday"), null);
+  assert.equal(B.offsetFromClocks(NaN, "2026-11-09 08:11"), null);
+});
+
+test("medianGps: median per part, stray fix ignored, photos without GPS skipped", () => {
+  const m = B.medianGps([[32.614, -116.333, 1098], null, [32.615, -116.332], [10, 10, 5], [32.6141, -116.3331, 1100],
+    [32.6142, -116.3332, 1099]]);
+  assert.deepEqual(m, {lat: 32.6141, lon: -116.333, elev: 1098.5, count: 5});
+  assert.deepEqual(B.medianGps([[1, 2]]), {lat: 1, lon: 2, elev: null, count: 1});
+  assert.equal(B.medianGps([null, undefined, [91, 0], ["a", 1]]), null);
+  assert.equal(B.medianGps(null), null);
+});
+
+test("version id (owner 2026-12-06): name-X.Y.Z-sha, '+' = uncommitted, no sha outside a checkout", () => {
+  assert.equal(B.versionLabel({version: "0.4.0", date: "2026-12-06", branch: "round2-hunt2", commit: "f13e5cb"}), "astro-id-0.4.0-f13e5cb");
+  assert.equal(B.versionLabel({version: "0.4.0", date: "2026-12-06", branch: "x", commit: "abc1234+"}), "astro-id-0.4.0-abc1234+");
+  assert.equal(B.versionLabel({version: "0.4.0", branch: null, commit: null}), "astro-id-0.4.0");
+  assert.equal(B.versionLabel({version: "0.4.0", commit: "<b>"}), "astro-id-0.4.0");
+  assert.equal(B.versionLabel(null), "");
+  assert.equal(B.versionLabel({version: 3}), "");
+  // the commit stays for maintainers, in Help
+  assert.equal(B.buildLabel({version: "0.3.0", branch: "standalone", commit: "abc1234+"}), "0.3.0 · standalone@abc1234+");
+  assert.equal(B.buildLabel({version: "0.3.0", branch: "HEAD", commit: "abc1234"}), "0.3.0 · abc1234");
+});
+
+test("T03: offsetMinutes reads what parse_offset reads and refuses the rest (a typo never becomes the setup)", () => {
+  assert.equal(B.offsetMinutes("+2559d11h08m"), 2559 * 1440 + 11 * 60 + 8);
+  assert.equal(B.offsetMinutes("-1h30m"), -90);
+  assert.equal(B.offsetMinutes("90m"), 90);
+  assert.equal(B.offsetMinutes("2559d 11:08"), 2559 * 1440 + 668);
+  assert.equal(B.offsetMinutes("-00:30"), -30);
+  for (const z of ["", "0", "+0", "  "]) assert.equal(B.offsetMinutes(z), 0, JSON.stringify(z));
+  for (const bad of ["abc", "2559", "+1x", "1h-2m"]) assert.equal(B.offsetMinutes(bad), null, bad);
+});
+
+test("T01: zeroOffset: empty, 0 and all-zero offsets are 'camera clock right'", () => {
+  for (const z of ["", "0", "+0", "+00m", "0d0h0m", "-00:00"]) assert.equal(B.zeroOffset(z), true, z);
+  for (const nz of ["+1m", "-1h", "2559d"]) assert.equal(B.zeroOffset(nz), false, nz);
+});
+
+test("D01: the standalone 'not answering' words name astro-id serve, never Facet or the add-on", () => {
+  assert.match(B.STALE_LOCAL, /Start astro-id serve again, then refresh this page/);
+  assert.doesNotMatch(B.STALE_LOCAL, /Facet|add-on|panel/i);
+});
+
+test("theme: a context or a theme message may name dark or light; anything else is ignored", () => {
+  const { win, parent, deliver } = fakeWindows();
+  const themes = [], got = [];
+  B.createBridge({ win, parent, nonce: NONCE, onContext: (c) => got.push(c), onTheme: (t) => themes.push(t) });
+  const ctx = { type: "context", v: 1, nonce: NONCE, route: "/", album_id: null, photo: null, selection: [], scope: null };
+  deliver(parent, ctx);                                          // no theme: nothing to apply, prefers-color-scheme stays
+  assert.deepEqual(themes, []);
+  assert.equal(got[0].theme, null);
+  deliver(parent, Object.assign({}, ctx, { theme: "dark" }));
+  assert.deepEqual(themes, ["dark"]);
+  assert.equal(got[1].theme, "dark");
+  deliver(parent, { type: "theme", v: 1, nonce: NONCE, theme: "light" });
+  deliver(parent, { type: "theme", v: 1, nonce: NONCE, theme: "<b>" });          // not a theme
+  deliver(parent, { type: "theme", v: 1, nonce: "n0nce-ABCDEFGH-124", theme: "dark" });   // wrong nonce
+  deliver({}, { type: "theme", v: 1, nonce: NONCE, theme: "dark" });                      // not the parent
+  assert.deepEqual(themes, ["dark", "light"]);
+  assert.equal(B.themeOf("blue"), null);
+});
+
+test("albumWhat: no placeholder name; the list or the count answer gives the real one", () => {
+  assert.equal(B.albumWhat([], 6, undefined), null);                       // list still in flight: "this album"
+  assert.equal(B.albumWhat([{ id: 5, name: "Other" }], 6, { name: "" }), null);
+  assert.equal(B.albumWhat([{ id: 6, name: "Night sky" }], "6", undefined), "Night sky");
+  assert.equal(B.albumWhat([], 6, { name: "From count" }), "From count");
+  assert.equal(B.albumWhat([{ id: 6, name: "  " }], 6, undefined), null);
+});
+
+test("restoredLoad drops a placeholder album label an older build kept", () => {
+  const r = B.restoredLoad({ key: "album:6", label: "Album #6", via: "manual", body: { album_id: 6 }, album: { id: 6, name: "#6" } });
+  assert.equal(r.loadedLabel, "this album");
+  assert.equal(r.loadedAlbum.name, "");
+  assert.equal(B.restoredLoad({ key: "album:6", label: "Album Night", album: { id: 6, name: "Night" } }).loadedLabel, "Album Night");
+});
+
+test("restoredLoad keeps a real all-digit album name; only '#<id>' is a placeholder", () => {
+  const r = B.restoredLoad({ key: "album:6", label: "Album 2024", album: { id: 6, name: "2024" }, body: { album_id: 6 } });
+  assert.equal(r.loadedAlbum.name, "2024");
+  assert.equal(r.loadedLabel, "Album 2024");
+  assert.equal(B.restoredLoad({ key: "album:6", label: "Album #6", album: { id: 6, name: "#6" } }).loadedAlbum.name, "");
+});
+
+test("healLoad: a held placeholder album is named from the list; until then nothing may be sent", () => {
+  const r = B.restoredLoad({ key: "album:6", label: "Album #6", via: "manual", body: { album_id: 6 }, album: { id: 6, name: "#6" } });
+  assert.equal(r.lastManual[1], "this album");
+  const held = { label: r.lastManual[1], album: r.lastManual[2], key: r.lastManual[3], body: r.lastManual[0] };
+  assert.equal(B.healLoad(held, []), null);
+  assert.deepEqual(B.healLoad(held, [{ id: 6, name: "Night" }]), [{ album_id: 6 }, "Album Night", { id: 6, name: "Night" }, "album:6"]);
+});
+
+test("address decision 2026-12-05: the standalone page (no nonce) sends its same-origin access cookie; the add-on never does", async () => {
+  const seen = [];
+  const api = B.makeApi(async (url, opt) => { seen.push(opt); return { ok: true, status: 200, json: async () => ({}) }; }, "");
+  await api.call("api/state"); await api.call("api/solve", {}); await api.blob("api/thumb?path=x").catch(() => {});
+  assert.ok(seen.length >= 2 && seen.every((o) => o.credentials === "same-origin"));
+});
+
+test("makeApi (bug hunt 2, R2-02): the standalone page names its tab on every request; a tab refusal is marked", async () => {
+  let seen = null;
+  const api = B.makeApi(async (u, o) => { seen = o.headers; return { ok: false, status: 409, json: async () => ({ error: "astro-id is open in another tab now: use that tab.", tab: true }) }; }, "", "astro-id-tab-1");
+  await assert.rejects(api.call("api/solve", {}), (e) => e.tab === true && /another tab/.test(e.message));
+  assert.equal(seen["X-Astro-Tab"], "astro-id-tab-1");
+  const facet = B.makeApi(async (u, o) => { seen = o.headers; return { ok: true, status: 200, json: async () => ({}) }; }, NONCE, "astro-id-tab-1");
+  await facet.call("api/state");
+  assert.equal(seen["X-Astro-Tab"], undefined);
+});
+
+test("makeApi.bye (0.3.3): a keepalive POST with the tab header, fire and forget; a failure is ignored", async () => {
+  const seen = [];
+  const api = B.makeApi(async (u, o) => { seen.push([u, o]); throw new Error("closed"); }, "", "astro-id-tab-x");
+  assert.equal(api.bye("api/local/tab", {release: "astro-id-tab-x"}), undefined);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(seen.length, 1);
+  const [u, o] = seen[0];
+  assert.equal(u, "api/local/tab");
+  assert.equal(o.method, "POST"); assert.equal(o.keepalive, true); assert.equal(o.credentials, "same-origin");
+  assert.equal(o.headers["X-Astro-Tab"], "astro-id-tab-x");
+  assert.deepEqual(JSON.parse(o.body), {release: "astro-id-tab-x"});
+  assert.doesNotThrow(() => api.bye("http://elsewhere/x", {}));   // relative URLs only: refused, never thrown at a closing page
+  assert.equal(seen.length, 1);
+  // a cut-off bye is not a failed fetch: the next real call that fails once is still a hiccup, not "stale"
+  const err = await api.call("api/state").catch((e) => e);
+  assert.equal(err.transient, true); assert.notEqual(err.stale, true);
 });

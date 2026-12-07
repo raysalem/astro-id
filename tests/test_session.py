@@ -65,7 +65,7 @@ def test_preview_without_config_warns(tmp_path, monkeypatch):
     assert preview_one(str(tmp_path / "missing.jpg"), SessionOptions())["error"]
 
 
-def test_save_folder_config_merges_and_copies_parent(folder, tmp_path):
+def test_save_folder_config_merges_and_never_copies_parent(folder, tmp_path):
     sub = folder / "sub"
     sub.mkdir()
     opts = SessionOptions(offset="+2559d11h10m", tolerance_min=5, tz="America/Los_Angeles")
@@ -74,7 +74,7 @@ def test_save_folder_config_merges_and_copies_parent(folder, tmp_path):
     top = json.loads((folder / "astro-id.json").read_text(encoding="utf-8"))
     child = json.loads((sub / "astro-id.json").read_text(encoding="utf-8"))
     assert top["clock_offset"] == "+2559d11h10m" and top["time_tolerance_min"] == 5 and top["site"]["lat"] == 32.6
-    assert child == top                                     # the parent's site comes along
+    assert "site" not in child and child["clock_offset"] == top["clock_offset"]   # a parent's file is never read
     assert save_folder_config([str(folder)], opts) == []    # unchanged: not rewritten
 
 

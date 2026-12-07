@@ -401,7 +401,8 @@ function undoPanel(opts) {
   const mk = new Function("$", "api", "esc", "plural", "bridge", "S", "skyContext",
     "let state = S.state, photos = S.photos, review = S.review || [], toSave = new Set(S.toSave || []), serverStale = !!S.stale,"
     + " lastCtx = {photo: S.photos[0] && S.photos[0].path}, skyPhoto = 'x';\n"
-    + "const selected = () => photos.filter((p) => p._on).map((p) => p.path);\n" + src
+    + "const selected = () => photos.filter((p) => p._on).map((p) => p.path);\n"
+    + "const LOCAL = false, saveWord = (again) => again ? 'Save to Facet again' : 'Save to Facet';\n" + src
     + "\nreturn {drawUndo, undoAsk, undoConfirm, undoQuestion, undoDone, undoMark, get pending() { return undoPending; }};");
   const page = mk($, api, esc, pagePlural, bridge, opts, (p) => sky.push(p));
   return {page, el, calls, refreshed, sky};
@@ -536,4 +537,42 @@ test("sky labels step: Off line and header text (starts hidden, names the count)
   assert.match(html, /Only names at confidence&nbsp;&ge;/);
   assert.ok(!/Show names at confidence/.test(html), "old slider name is gone");
   assert.match(html, /let skyView = \{visible: false\}/);
+});
+
+test("B-P14: album name unknown (list in flight) -> 'Load this album', disabled; named -> enabled with the name", () => {
+  const p = statusPanel();
+  p.draw({facetTarget: album(6), curWhat: p.B.UNNAMED_ALBUM, curCount: null});
+  assert.equal(p.el.loadFacet.textContent, "Load this album");
+  assert.equal(p.el.loadFacet.disabled, true);
+  assert.doesNotMatch(p.el.loadFacet.textContent, /#6/);
+  p.draw({facetTarget: album(6), curWhat: "Album Night sky", curCount: 18});
+  assert.equal(p.el.loadFacet.textContent, "Load Album Night sky (18 photos)");
+  assert.equal(p.el.loadFacet.disabled, false);
+});
+
+test("B-P14: the load click returns before sending when the name is unknown; the page never builds an 'Album #n' label", () => {
+  assert.match(html, /if \(!nm\) return;/);
+  assert.doesNotMatch(html, /Album #\$\{|name: `#\$\{|"#" \+ t\.album_id/);
+});
+
+test("B-P14: after Save in add-on mode the line above the results says it is saved", () => {
+  assert.match(html, /: saveClean \? `Saved \$\{plural\(savedN, "photo"\)\} to Facet\./);
+  assert.match(html, /if \(d\.photos\) \{ saveClean = true;/);
+});
+
+test("B-P14: theme: tokens have data-theme overrides that beat prefers-color-scheme; the bridge sets the attribute", () => {
+  assert.match(html, /:root\[data-theme="dark"\] \{ --bg:#14161a/);
+  assert.match(html, /:root\[data-theme="light"\] \{ --bg:#fff/);
+  assert.match(html, /prefers-color-scheme: dark\) \{[^}]*:root:not\(\[data-theme="light"\]\)/);
+  assert.match(html, /onTheme: \(t\) => document\.documentElement\.setAttribute\("data-theme", t\)/);
+});
+
+test("B-P14: nothing in the panel scrolls sideways (wrapping rules)", () => {
+  assert.match(html, /th, td \{ overflow-wrap:normal; word-break:normal;/);          // headers stay whole
+  assert.match(html, /td\.fname, td\.fname \* \{ overflow-wrap:anywhere; \}/);   // only file names break anywhere
+  assert.doesNotMatch(html, /th, td \{ overflow-wrap:anywhere/);
+  assert.match(html, /td\.small > button\.link \{ white-space:normal;/);
+  assert.match(html, /@media \(max-width: 340px\) \{\s*td\.fname \{ white-space:normal; overflow-wrap:anywhere;/);   // phone frames: the name gives
+  assert.match(html, /#rule td:last-child label \{ display:block;/);                                             // Rule: label above its box
+  assert.doesNotMatch(html, /max-width: 420px\) \{ td\.fname/);                                                  // the 379 px Facet panel keeps one line
 });

@@ -9,6 +9,11 @@ own photos, automatically.
 
 Works standalone from the command line, or as an add-on inside the [Facet](https://github.com/ncoevoet/facet) photo library.
 
+**No Facet needed for the panel either:** `uv run astro-id serve <folder>` opens the session panel (location, time, plate solve,
+a photo viewer with the labels, export) on one folder of photos at a time on your own computer, at `http://127.0.0.1:<port>/`
+only. Each solved photo is saved in a small `.astro-id.json` file beside it. It is not a photo organizer (Facet is); it
+works on one folder at a time. See [usage](docs/USAGE.md#the-panel-without-facet-astro-id-serve).
+
 **Who it's for**
 
 - People who photograph the night sky with a camera on a tripod and want to know what they caught: no telescope or
@@ -236,6 +241,7 @@ set is rebuilt (`tools/make_examples.py`, `tools/make_demo.py`): [docs/TESTING.m
 uv run pytest -q
 node --test tests/js/bridge.test.js
 node --test tests/js/panel.test.js
+node --test tests/js/panel-local.test.js
 ```
 
 Code: MIT, copyright (c) 2026 Ray Salem, see [LICENSE](LICENSE). Example photos © Ray Salem. All rights reserved.

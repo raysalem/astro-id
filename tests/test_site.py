@@ -83,6 +83,8 @@ def test_config_resolution_flags_override(tmp_path):
     sub.mkdir(parents=True)
     (tmp_path / "night" / "astro-id.json").write_text(json.dumps(
         {"clock_offset": "+1h", "time_tolerance_min": 10, "timezone": "UTC", "site": {"lat": 1, "lon": 2, "elev_m": 3}}))
+    assert resolve(sub, None, None, None).site is None                 # a parent's file never applies
+    (sub / "astro-id.json").write_text((tmp_path / "night" / "astro-id.json").read_text())
     fc = resolve(sub, None, None, None)
     assert fc.time_source == "config" and fc.tolerance_min == 10 and fc.site.lat == 1 and fc.offset.seconds == 3600
     fc = resolve(sub, "+2h", "20m", "5,6,7")
@@ -204,3 +206,45 @@ def test_folder_site_beats_last_used(tmp_path):
 def test_declined_save_does_not_remember(tmp_path, _isolated_last_site):
     _run(tmp_path, ["10, 20", "Camp", "+0m", "n"])
     assert not _isolated_last_site.exists()
+
+
+def test_owner_2026_12_06_place_search_parses_nominatim_and_sends_only_the_text(monkeypatch):
+    """Owner 2026-12-06: "type grand palisades". The place search asks OpenStreetMap Nominatim with the typed text and
+    a generic application name, and returns name and coordinates; a failed lookup is one plain sentence."""
+    import requests
+
+    from astro_id import site
+
+    seen = {}
+
+    class R:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return [{"lat": "37.0983", "lon": "-118.5165", "name": "The Palisades",
+                     "display_name": "The Palisades, Inyo County, California, United States"},
+                    {"lat": "bad", "lon": "0"}, {"lat": "95", "lon": "0", "name": "off the globe"}]
+
+    def get(url, params=None, headers=None, timeout=None):
+        seen.update(url=url, params=params, headers=headers)
+        return R()
+
+    monkeypatch.setattr(requests, "get", get)
+    out = site.geocode("grand palisades")
+    assert out == [{"name": "The Palisades, Inyo County, California, United States", "short": "The Palisades",
+                    "lat": 37.0983, "lon": -118.5165}]
+    assert seen["url"] == site.NOMINATIM and seen["params"]["q"] == "grand palisades"
+    assert seen["headers"] == {"User-Agent": site.GEOCODE_AGENT} and "viewbox" not in seen["params"]
+    site.geocode("grand palisades", near=(32.6, -116.3))
+    assert seen["params"]["viewbox"] == "-122.3,37.6,-110.3,27.6"     # nearby ranks first; not a limit
+
+    def down(*a, **k):
+        raise requests.ConnectionError("x")
+
+    monkeypatch.setattr(requests, "get", down)
+    import pytest
+    with pytest.raises(ValueError, match="did not answer"):
+        site.geocode("grand palisades")
+    with pytest.raises(ValueError, match="type a place name"):
+        site.geocode("  ")

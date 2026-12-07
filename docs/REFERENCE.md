@@ -61,7 +61,8 @@ Exit codes of every command: [CONTRACT.md](../CONTRACT.md#exit-codes-read-from-t
 - Overlays (`<stem>_astro.jpg`, 3000 px wide), `astro-id-report.csv` and `astro-id-results.json` (the `--json`
   document, merged across runs per file; `--no-results-file` skips it) go to `--overlay-dir`, default the sibling
   folder `<folder>-annotated`. Originals are never written to. Facet add-on and sidecar runs do not write the
-  results file.
+  results file; the add-on writes its report to its own data folder (see `astro-id.json` below), never in
+  `<folder>-annotated`.
 - `--json` prints one document `{"contract": 1, "results": [...]}` to stdout (see [CONTRACT.md](../CONTRACT.md));
   logs go to stderr. Each frame carries `warnings` (no clock offset, no site, no EXIF time). Exit code is 0 when
   the run completed, even if some frames did not solve.
@@ -77,7 +78,13 @@ Exit codes of every command: [CONTRACT.md](../CONTRACT.md#exit-codes-read-from-t
 }
 ```
 
-The nearest `astro-id.json` walking up from each photo's folder applies; command-line flags override it.
+Only the `astro-id.json` in each photo's own folder applies (parent folders are never searched); command-line flags
+override it. Loading a folder lists only the photos directly in it, never its subfolders.
+The Facet add-on (`facet serve --addon`) keeps this file in its own data folder instead, never beside the photos:
+`<ledger folder>/folders/<folder name>-<hash>/astro-id.json` (the ledger folder is `%LOCALAPPDATA%\astro-id\` by
+default, or the folder of `--ledger` / `$ASTRO_ID_LEDGER`), with `folder.txt` naming the photo folder and the
+solve's `astro-id-report.csv` beside it. An `astro-id.json` already beside the photos is still read by the add-on
+when its own entry has none, and is never changed.
 `clock_offset` is added to EXIF `DateTimeOriginal` (camera local time) to get the true local time in
 `timezone` (system zone when absent). Offsets read like `+2559d11h08m`, `-1h30m`, `90m` or `2559d 11:08`.
 
@@ -188,7 +195,7 @@ same 77 objects (41 at >= 65), Jupiter within 0.2 px. RAW is slower (about 26 s 
 
 ## All options
 
-One table for the engine and `astro-id.json`. Precedence: **command-line flag > nearest `astro-id.json` > default**.
+One table for the engine and `astro-id.json`. Precedence: **command-line flag > the folder's own `astro-id.json` > default**.
 The Facet sidecar passes a photo's own GPS (`--site`) and a date corrected in Facet (`--time`), which override the
 file's site and offset.
 
@@ -215,6 +222,15 @@ file's site and offset.
 | Stacking tolerance | - | `stack_tolerance` | 0.02 |
 | Cull rule | `--cull-rule` (session) | `cull` | built-in (CONTRACT.md) |
 | Quality metrics | `--no-quality` | - | on |
+
+## `astro-id serve` (the panel on local folders)
+`astro-id serve [--source local|facet] [--port N] [--no-browser] [-v] [FOLDER ...]`
+- `FOLDER ...`: folders or single photos to open; more are chosen in the page. They must exist.
+- `--source local` (default): folders on disk; sky labels and tags in `<photo>.astro-id.json`; albums and recent loads in `local-library.sqlite`, the sync ledger in `local-ledger.sqlite` (`ASTRO_ID_LOCAL_DB`, `ASTRO_ID_LOCAL_LEDGER` override the paths). `--source facet` equals `astro-id facet serve` (`FACET_URL`, `FACET_TOKEN`); FOLDER is not allowed there.
+- `--port N`: port (default a free one). `--no-browser`: only print the address. `-v`: verbose log.
+- Listens on 127.0.0.1 only and accepts only loopback Host headers. The address is the bare port, `http://127.0.0.1:PORT/` (printed so). The access secret is an HttpOnly, SameSite=Strict cookie `astro_id`, set only on a top-level page load the user started (typed, bookmarked or refreshed: the browser's `Sec-Fetch-Site: none`; or a link on a page of this computer, `same-site`, such as a dev page on localhost); every other request needs it (403 without), and writes also refuse any Origin other than this server's own (a loopback name on its port: another app on another localhost port counts as the same site for the cookie, so the port is checked). The secret is kept in `panel-secret` beside the ledger, so a page refreshed after a restart still opens. A link, frame or script from another site never gets the cookie. The `/<secret>/` address of older versions forwards to the bare port with the cookie. A local process can forge the headers; accepted, as it is loopback only and such a process can already read your files.
+- Exit codes: 0 stopped normally (Ctrl+C); 2 a FOLDER that does not exist, a bad option, or with `--source facet` a missing environment or a connection error.
+- Page routes only in local mode (404 for Facet): `api/pick` (the folder lister; the page no longer uses it since 2026-11-20, kept for scripts), `api/pick/use`, `api/pick/native` (opens the system folder window, File Explorer on Windows, on this computer; the chosen folder is granted and loaded, cancel grants nothing), `api/local/albums`, `api/local/sites` (GET the saved locations; POST `{action: "remove", name}`; a confirmed `api/location` adds one), `api/recent` (each folder entry recounted now: `count`, `solved` (label files beside photos that exist), `site`, `time`, `missing`, `photo` for a missing single photo; Export folders left out), `api/recent/load`, `api/recent/remove` (`{id}`: off the list, nothing on disk changes), `api/local/view` (`{path, width, view?}`: the saved sky labels laid out for that display width with Export's collision pass), `api/stop` (end the solve after the current photo), `api/local/at` (`{at}`: where the page is, folder and open photo, kept beside the ledger in `panel-at.json` and returned as `state.at`, so F5 after a restart opens the same place; the page uses it only on a reload), `api/local/geocode` (`{text, near?: [lat, lon]}` -> `{places: [{name, short, lat, lon}]}`: OpenStreetMap Nominatim with the typed text only and a generic application name; `near` ranks a ~1000 km box first; a failed lookup is a plain 400), `api/local/tab` (the holding tab's heartbeat: the page names its tab in `X-Astro-Tab`; a load from another tab while the holder was seen in the last 180 s, and a write from a tab that lost the hold, are refused with 409 and `tab: true`; `{release: <tab>}`, sent by the page as it closes, lets that tab go at once). In local mode a solve saves each solved photo as it finishes and adds a `row` event per photo to `api/job`; `api/job` also names the run's `paths` and `label`; a load while a solve runs is refused (409, naming the folder and the count). `api/photos` on a folder adds `subfolders` (`[{name, path, count, setup, solved, below}]`, `below` = photos further down when it has none of its own; export folders left out), `last_run` (`{done, rows}`: the folder's last run, kept in `<ledger folder>/runs/`, for the photos whose label files are still there) and `export_folder` for a `<name>-annotated` folder. Local rows also carry `photo_gps` (`[lat, lon]` or `[lat, lon, elev]` from the photo's EXIF) when the photo has GPS; it is offered on the page, never used by the solve. See [CONTRACT](../CONTRACT.md).
 
 ## Facet sidecar (`astro-id facet ...`)
 
@@ -263,8 +279,8 @@ uv run astro-id facet undo --path-prefix "D:\Photos\2026\trip\astro"            
   replace or remove them. A photo the ledger already has keeps its record and gains only the rows it lacks
   (`merged` in the summary).
 
-`astro-id facet serve` starts a page on `http://127.0.0.1:<port>/<secret>/` (loopback only, random secret per
-start): pick photos (Facet path prefix / album / tag), check each photo's location (Facet GPS, the folder's
+`astro-id facet serve` starts a page on `http://127.0.0.1:<port>/` (loopback only; the access secret is a cookie set
+on a typed visit, see `astro-id serve`): pick photos (Facet path prefix / album / tag), check each photo's location (Facet GPS, the folder's
 astro-id.json site, or none; set one by pasting `lat, lon` or a Google Maps URL, or open the photo in Facet), confirm
 the time (camera time, corrected time, offset, tolerance, timezone, JPG/RAW source; optionally save them to the
 folder's astro-id.json), plate solve with live progress, then cull: per-frame quality, keep/review/reject with
@@ -335,8 +351,8 @@ manifest and its folder). The ledger and astro-id's tags stay; `astro-id facet u
 per-open nonce in memory only, thumbnails fetched by astro-id's backend (never straight from Facet). It exits by
 itself when Facet stops it or Facet exits. Details: `CONTRACT.md`, section "Facet add-on".
 
-`astro-id facet serve` without `--addon` (the standalone page above) still works and is the way to use astro-id
-with a Facet that has no add-on support.
+`astro-id facet serve` without `--addon` (the standalone page above) still works: it serves the page against a Facet
+library, and is the dev harness for the page. For no Facet at all use [`astro-id serve`](#astro-id-serve-the-panel-on-local-folders).
 
 ## How it solves
 

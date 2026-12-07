@@ -17,13 +17,14 @@ Do not push to shared branches, merge, or open PRs unless the owner says so.
 ## Brief
 astro-id plate-solves night-sky photos and names what is in them: constellations, Messier/NGC/IC objects, named stars, Sun, Moon and planets, each with a 0-100 confidence. `astro-id moon` names the maria, craters, ranges and Apollo sites on a Moon close-up.
 It is for photographers who shoot the sky on a tripod and want to know what they caught, with or without the Facet photo library.
-It runs ASTAP on each photo, refits the frame, and identifies objects against reference catalogs. It is not a telescope controller, a stacker or a star-chart app.
+It runs ASTAP on each photo, refits the frame, and identifies objects against reference catalogs. It is not a telescope controller, a stacker or a star-chart app. It is not a photo organizer (Facet is); it works on one folder at a time.
 
 | Part | Folder | Job |
 |---|---|---|
 | Engine | `astro_id/` | solve, identify, score, quality, cull, labeled copies; `label`, `check`, `session` commands |
 | Moon | `astro_id/moon.py`, `moon_catalog.py` | `astro-id moon`: disc fit, phase, orientation, lunar names |
 | Facet add-on | `astro_id/facet/` | self-updating keeper, panel server, save and undo over Facet's MCP/HTTP API |
+| Photo sources | `astro_id/sources/` | photo-source protocol, local folders source and store, `astro-id serve` |
 | Panel page | `astro_id/facet/static/` | the sandboxed Astro panel (HTML + bridge) |
 | Facet plugin notes | `facet_plugin/` | the removed in-process plugin, kept as a notifier example |
 | Tools | `tools/` | docs check; example, demo and Moon catalog builders |
@@ -39,7 +40,7 @@ Run from the repo root. Python 3.12, uv, Node 22.
 |---|---|
 | Install | `uv sync` (CI: `uv sync --frozen`) |
 | Test (Python) | `uv run pytest -q` (add `-rs` to see what skipped) |
-| Test (panel, Node) | `node --test tests/js/bridge.test.js` and `node --test tests/js/panel.test.js` |
+| Test (panel, Node) | `node --test tests/js/bridge.test.js`, `node --test tests/js/panel.test.js` and `node --test tests/js/panel-local.test.js` |
 | Docs links and personal text | `uv run python tools/check_docs.py` |
 | dev-notes check | `python dev-notes/tools/check.py` |
 | Requirements on this machine | `uv run astro-id check` |

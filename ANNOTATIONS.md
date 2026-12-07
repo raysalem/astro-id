@@ -40,3 +40,10 @@ item. An unsolved frame gets no annotation row (a row astro-id wrote earlier is 
 
 `tests/fixtures/annotation_golden.json` is a full example (synthetic frame), validated against Facet's
 `validate_payload` by `tests/test_facet_golden.py`.
+
+## Local sidecar (standalone mode, 2026-11-18)
+
+With no Facet, the local photo source stores what it would send to Facet in `<photo file name>.astro-id.json` next to
+the photo: `{"version": 1, "tags": [...], "annotations": {"<source>": <payload above>}}`. The payload is exactly the
+one in this file; the file is the source of truth and the local database only indexes it. A photo with no tags and no
+labels has no sidecar. The folder's site stays in the folder's `astro-id.json`.

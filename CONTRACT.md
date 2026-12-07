@@ -12,7 +12,7 @@ astro-id solve <file-or-folder> [--min-confidence 65] [--offset +2559d11h08m]
 astro-id site <folder>          # interactive: Google Maps pin -> astro-id.json
 ```
 
-- Flags override the nearest `astro-id.json` found walking up from each photo's folder.
+- Flags override the `astro-id.json` in each photo's own folder (parent folders are never searched).
 - `--json`: print ONE JSON document to stdout: `{"contract": 1, "results": [<frame>, ...]}`. All logging goes to stderr.
 - Exit code 0 when the run completed (even if some frames failed to solve); non-zero only for usage/environment errors.
 - Inputs: JPG/JPEG/TIF/PNG directly; RAW (ARW, CR2, CR3, NEF, DNG...) is mapped to its same-stem JPG when present, otherwise decoded.
@@ -203,7 +203,7 @@ astro-id cull --metrics-file F [--cull-rule JSON|@file]
 
 - `--paths-file`: JSON list of paths, or `{"paths": [...], "hints": {path: {"site": "lat,lon[,elev]", "time": "ISO-8601"}}}`. `--hints-file`: the hints object alone. A hint `time` is that photo's true local time (naive = read in the session timezone); a hint `site` is that photo's own position.
 - Precedence: time = hint time > EXIF + offset (`--offset` > `astro-id.json`) > EXIF as is; site = hint site > `--site` > `astro-id.json` > none; timezone = `--tz` > `astro-id.json` > inferred from the site > system; tolerance, source, cull rule = flag > `astro-id.json` > default (15 min, jpg, built-in rule).
-- `--save-folder-config` writes `clock_offset`, `time_tolerance_min`, `timezone` (the ones given) into each photo folder's own `astro-id.json` before solving (merged; a folder that only inherited a parent's file gets a copy of it, so the parent's site keeps applying). Event `config_saved` per file written.
+- `--save-folder-config` writes `clock_offset`, `time_tolerance_min`, `timezone` (the ones given) into each photo folder's own `astro-id.json` before solving (merged into the folder's own file if it has one, otherwise a new file; a parent's file is never read or copied). Event `config_saved` per file written.
 - Jobs: photos are grouped per (folder, site) and solved together (stacking sequences intact); a photo with a hint time runs alone with `--time`. A RAW path is solved through its same-stem JPG and reported under the RAW path.
 - stdout = JSON lines, one event per line, flushed; logs on stderr. Exit 0 when the session ran (frames may fail), 2 for a bad option (after an `error` event `{"event": "error", "error": "..."}`).
 
@@ -260,6 +260,7 @@ astro-id facet sync  [--facet-url URL] [--path-prefix P] [--category astro|''] [
                      [--site lat,lon[,elev]] [--overlay-dir DIR] [--no-overlay] [--no-fallback]
                      [--stack-mode representative|all] [--engine-flag FLAG ...]
 astro-id facet serve [--facet-url URL] [--port N] [--no-browser] [--legacy-db PATH --facet-dir DIR] [--ledger FILE]
+astro-id serve [--source local|facet] [FOLDER ...] [--port N] [--no-browser]   # local folders, no Facet
 astro-id facet status [--facet-url URL] [--ledger FILE]
 astro-id facet undo   [--facet-url URL] [--path-prefix P] [--dry-run] [--legacy-db PATH --facet-dir DIR]
 astro-id facet adopt  --legacy-db PATH [--path-prefix P] [--dry-run]     # TEMPORARY one-time migration
@@ -319,10 +320,14 @@ astro-id facet serve --addon [--ledger FILE] [--no-annotations] [--path-map FACE
   so nothing depends on it.
 - Response headers: `Cache-Control: no-store`, `nosniff`, `Referrer-Policy: no-referrer`, a CSP equal to the
   proxy's (`sandbox allow-scripts; default-src 'none'; ...`). Never `Set-Cookie`; no cookie is read.
+- Files: the add-on writes nothing beside the photos. A folder's setup (`astro-id.json`) and the solve report
+  (`astro-id-report.csv`) go to `<ledger folder>/folders/<folder name>-<hash>/` (with `folder.txt` naming the
+  folder); an `astro-id.json` already beside the photos is read when that entry has none, never written. Only
+  Export writes files near the photos (labeled copies in `<folder>-annotated`, on request).
 - Lifetime: the add-on exits when uv (the process Facet spawned) or Facet ends (`astro_id/facet/lifeline.py`;
   on Windows terminating uv.exe does not end its children). POSIX: `killpg` from Facet, plus a `getppid` check.
 
-**Page API (`/ui/api/...`, JSON; the standalone page uses the same names under `/<secret>/`):** `state`, `albums`,
+**Page API (`/ui/api/...`, JSON; the standalone page uses the same names under `/`, with its access cookie):** `state`, `albums`,
 `job?after=N` (GET); `photos` (manual loader), `scope`, `gps`, `preview`, `save-config`, `solve`, `recull`,
 `review-tags` (POST); `thumb?path=&size=` (GET, image bytes).
 
@@ -347,7 +352,7 @@ a sidebar note. GPS via `PUT /api/photo/gps`. Never the cull or reject flags.
 `[A-Za-z0-9_.~-]`), lives in memory only and goes out as `X-Addon-Nonce` on every fetch (`credentials: "omit"`,
 relative URLs only). On load the panel posts `{type: "ready", v: 1, nonce}` to `window.parent` (target `"*"`). It
 accepts only `{type: "context", v: 1, nonce}` from `window.parent` with that nonce and keeps `route`, `album_id`,
-`photo`, `selection` (<= 500) and `scope`. The first context loads step 1; a later context with a different scope
+`photo`, `selection` (<= 500), `scope` and `theme`. `theme` (`"dark"` or `"light"`) is optional: Facet may send it in the context, or alone as `{type: "theme", v: 1, nonce, theme}`; the panel then sets `data-theme` on its root and its colors follow, otherwise it follows `prefers-color-scheme`. The first context loads step 1; a later context with a different scope
 only offers "Load the new photos", so a session in progress is never wiped. Panel -> host:
 `show_photos {paths}`, `open_photo {path}`, `refresh {paths}` (after GPS, solve writes and review tags), `close`;
 each carries `v: 1` and the nonce. No storage, cookies, popups, downloads, form submits or modal dialogs.
@@ -416,6 +421,8 @@ Every subcommand also exits 2 when the command line itself cannot be parsed. The
 | `astro-id moon` | 0 | a Moon disc was found in at least one photo |
 | `astro-id moon` | 1 | no Moon disc found in any photo |
 | `astro-id moon` | 2 | usage error: target not found, no photos, or a bad --time/--site |
+| `astro-id serve` | 0 | stopped normally (Ctrl+C) |
+| `astro-id serve` | 2 | a FOLDER that does not exist or a bad option; with --source facet, a missing environment or a connection error |
 | `astro-id facet sync` | 0 | the run completed |
 | `astro-id facet sync` | 2 | usage, login or connection error |
 | `astro-id facet status` | 0 | ledger printed |
@@ -434,3 +441,8 @@ Every subcommand also exits 2 when the command line itself cannot be parsed. The
 ### `facet install`
 
 The manifest carries the `network` key unless `--older-facet` is given. Whether a Facet accepts it cannot be known offline, so after a normal install the command prints one line on stderr: `If Facet refuses the add-on, run again with --older-facet`.
+
+## Standalone serve (2026-11-18, non-breaking; the contract number stays 1)
+
+`astro-id serve [--source local|facet] [FOLDER ...]` serves the same panel page and `/api/...` routes (address `http://127.0.0.1:<port>/`, access by an HttpOnly SameSite=Strict cookie set on a typed visit) as `astro-id facet serve`, over a photo source (`astro_id/sources/base.py`) instead of a Facet. `state.source` is `{kind, name, features, roots, start}`; `state.facet` stays for old pages.
+Routes only a source that owns folders answers (404 otherwise): `api/pick` (list sub folders and a photo count for the shown folder; never grants; the page stopped using it on 2026-11-20), `api/pick/native` (open the system folder window, then grant and load the choice), `api/pick/use` (grant and load a folder), `api/local/albums` (create, add, remove, rename, load), `api/local/sites` (saved locations: GET the list, POST `{action: "remove", name}`; a confirmed `api/location` adds the named site, and for an album also stores it in the album's setup), `api/recent`, `api/recent/load`. Local photo rows carry `photo_gps` (EXIF GPS, `[lat, lon]` or `[lat, lon, elev]`) only when the photo has one; it is never the solve's site. Reads and writes stay inside folders granted by a command-line FOLDER or an explicit action in the page. Sky labels and tags are stored as `<photo file name>.astro-id.json` ([ANNOTATIONS](ANNOTATIONS.md#local-sidecar-standalone-mode-2026-11-18)). Exit codes: 0 normal stop, 2 bad folder or option.

@@ -54,6 +54,8 @@ class SessionOptions:
     stack_gap: float | None = None
     extra_flags: list = field(default_factory=list)   # further `astro-id solve` flags (tag policy...)
     include_results: bool = False          # put the full frame result in each "photo" event
+    no_report: bool = False                # write no astro-id-report.csv (standalone panel: nothing beside the photos
+                                           # until the user exports, finding W01)
 
     def validate(self) -> None:
         """Raise ValueError for a bad override (the CLI maps it to exit 2)."""
@@ -197,12 +199,14 @@ def save_folder_config(folders: list[str], opts: SessionOptions, extra: dict | N
     """Write the session's offset / tolerance / timezone (+ ``extra`` keys; a None value removes that key) into
     each folder's own astro-id.json.
 
-    An existing file in the folder is merged (other keys kept). A folder that only inherits a parent's file gets
-    a new one copied from it (so the parent's site keeps applying: the nearest file wins whole)."""
+    An existing file in the folder is merged (other keys kept); a folder without one gets a new file. Parent
+    folders are never read (``find_config`` looks in the folder only). With a data home (add-on mode) the file is
+    written to the folder's home entry (``config.config_target``), never beside the photos; an existing
+    astro-id.json beside the photos seeds it and is left as it is."""
     written = []
     for folder in sorted({str(Path(f)) for f in folders}):
         d = Path(folder)
-        target = d / cfgmod.CONFIG_NAME
+        target = cfgmod.config_target(d)
         base = cfgmod.load_config(cfgmod.find_config(d))
         new = dict(base)
         if opts.offset is not None:
@@ -258,7 +262,9 @@ def _solve_args(target: Path, opts: SessionOptions, site: str | None, time_hint:
     if opts.stack_gap is not None:
         argv += ["--stack-gap", str(opts.stack_gap)]
     argv += [str(x) for x in opts.extra_flags]
-    return build_parser().parse_args(argv)
+    args = build_parser().parse_args(argv)
+    args.no_report = bool(opts.no_report)
+    return args
 
 
 def plan_jobs(paths: list[str], opts: SessionOptions) -> list[dict]:

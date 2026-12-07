@@ -24,6 +24,7 @@ Backlog, one line each. Status as of 2026-11-15 (main = 8c8ee5c, the Moon releas
 
 ## Facet add-on
 - [ ] Panel results are lost on a full page reload; restore the last solve from the server's job state (the held photo set already restores).
+- [ ] (for Facet session) Gate 3 recheck of B-P15 on a test copy: Plate solve, Save setup and Save location without the NAS guard's `api/save-config` answer and `overlay_dir`; the photo folder listing is unchanged and the setup and report appear under the ledger folder's `folders/`. · opened 2026-12-05
 - [ ] CLI `astro-id facet undo` still uses the older `remove_all`; call `sync.undo`.
 - [ ] Delete the TEMPORARY env-file credential path in `addon_credentials()` and the `--legacy-db` writer once Facet ships add-on tokens and the annotations route.
 - [ ] Plugin tags through `POST /api/photos/plugin_tags` once its body is pinned.
@@ -37,3 +38,8 @@ Backlog, one line each. Status as of 2026-11-15 (main = 8c8ee5c, the Moon releas
 - [ ] Third-party notices: confirm the README lists the licenses of downloaded data (OpenNGC CC-BY-SA, Stellarium constellation lines GPL-2, Hipparcos, DE421).
 - [ ] DETAILS: the dated sections stop at 2026-11-11 for the add-on design; fold in model D, the keeper and safe update (see FEATURES).
 - [ ] The `tools/check_docs.py` link check and `dev-notes/tools/check.py` overlap; keep one in CI when the owner decides.
+
+## Standalone mode (2026-11-18)
+- [ ] Adapters for other tools through the photo-source protocol (`astro_id/sources/base.py`), or an MCP server speaking Facet's tool names, which `McpFacetClient` already uses.
+- [ ] XMP export of tags and labels next to the JSON sidecar.
+- [ ] Per-subfolder photo counts in `api/pick` (the page no longer shows the folder list since 2026-11-20; only scripts use it).

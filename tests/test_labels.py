@@ -260,3 +260,27 @@ def test_place_is_deterministic():
     b = L.place(copy.deepcopy(reqs), SIZE, _measure)
     assert [(p.key, p.box, p.text) for p in a] == [(p.key, p.box, p.text) for p in b]
     assert L.no_overlaps(a)
+
+
+def test_owner_2026_12_06_faintest_star_cuts_stars_only():
+    """Owner 2026-12-06: a menu to pick the faintest star (magnitude). The view's ``star_mag`` hides fainter stars and
+    leaves planets and deep-sky objects alone; out-of-range values are clamped; labels saved before carry
+    ``values.mag``, so the cut works on them too."""
+    from astro_id.export import settings, visible_items
+    from astro_id.facet.serve import sky_view
+
+    items = [{"id": "vega", "group": "star", "values": {"mag": 0.03}},
+             {"id": "alcor", "group": "star", "values": {"mag": 3.99}},
+             {"id": "faint", "group": "star", "values": {"mag": 4.4}},
+             {"id": "nomag", "group": "star"},
+             {"id": "saturn", "group": "planet", "values": {"mag": 0.9}},
+             {"id": "m33", "group": "catalog", "values": {"mag": 5.7}}]
+    payload = {"groups": [{"id": g, "default": True} for g in ("star", "planet", "catalog")], "items": items}
+    ids = lambda view: [it["id"] for it in visible_items(payload, settings(payload, view))]   # noqa: E731
+    assert ids({}) == ["vega", "alcor", "faint", "nomag", "saturn", "m33"]
+    assert ids({"star_mag": 4}) == ["vega", "alcor", "nomag", "saturn", "m33"]
+    assert ids({"star_mag": 1}) == ["vega", "nomag", "saturn", "m33"]
+    assert settings(payload, {"star_mag": 99})["star_mag"] == 6.5
+    assert settings(payload, {"star_mag": True})["star_mag"] is None
+    assert sky_view({"star_mag": 3, "groups": {"star": True}})["star_mag"] == 3
+    assert "star_mag" not in sky_view({"star_mag": "3"})

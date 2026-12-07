@@ -39,6 +39,10 @@
     return Array.isArray(x) ? x.filter((p) => typeof p === "string" && p).slice(0, max) : [];
   }
 
+  /* Facet may name its colour theme in a context, or in a {type: "theme"} message: "dark" or "light". Anything
+   * else is ignored (null), and the panel keeps following prefers-color-scheme. */
+  function themeOf(x) { return x === "dark" || x === "light" ? x : null; }
+
   /* Keep only the fields spec §8 defines; anything else the host sends is dropped. */
   function sanitizeContext(d) {
     const s = d.scope && typeof d.scope === "object" ? d.scope : {};
@@ -63,7 +67,18 @@
       photo: typeof d.photo === "string" && d.photo ? d.photo : null,
       selection: strList(d.selection, MAX_SELECTION),
       scope: scope,
+      theme: themeOf(d.theme),
     };
+  }
+
+  /* The name an album is shown and loaded under: its entry in the album list, else the name an api/count answer
+   * gave, else null. Never a placeholder such as "#6": until the name is known the panel says "this album" and
+   * the load button waits, so a placeholder is never sent as a label or kept. */
+  const UNNAMED_ALBUM = "this album";   // shown until the name is known; the Load button waits
+  function albumWhat(albums, id, counted) {
+    const a = (albums || []).find((x) => Number(x.id) === Number(id));
+    const name = a && a.name ? a.name : counted && counted.name ? counted.name : "";
+    return typeof name === "string" && name.trim() ? name : null;
   }
 
   /* Bridge context -> the backend's step-1 request (POST api/scope), or null when there is nothing to load. */
@@ -177,14 +192,29 @@
    * nothing usable is held. */
   function restoredLoad(meta) {
     if (!meta || typeof meta !== "object" || typeof meta.key !== "string" || !meta.key) return null;
-    const label = typeof meta.label === "string" ? meta.label : "";
-    const a = meta.album && /^\d+$/.test(String(meta.album.id)) ? {id: Number(meta.album.id), name: String(meta.album.name || "")} : null;
+    // A placeholder name ("Album #6", from an older build that sent one before the album list arrived) is not kept.
+    let label = typeof meta.label === "string" ? meta.label : "";
+    if (/^Album #\d+$/.test(label)) label = UNNAMED_ALBUM;
+    // Only the placeholder form "#<id>" of that album is dropped: a real name ("2024") stays.
+    const a = meta.album && /^\d+$/.test(String(meta.album.id))
+      ? {id: Number(meta.album.id), name: String(meta.album.name || "") === "#" + String(meta.album.id) ? "" : String(meta.album.name || "")} : null;
     const body = meta.body && typeof meta.body === "object" ? meta.body : {};
     const out = {loadedKey: meta.key, loadedLabel: label, loadedAlbum: a, lastManual: null, scopeReq: null,
                  lastAlbumId: a ? a.id : null};
     if (meta.via === "scope") out.scopeReq = body;
     else out.lastManual = [body, label, a, meta.key];
     return out;
+  }
+
+  /* A held album load whose name was a placeholder gets its real name once the album list is known. ``held``:
+   * {label, album, key, body}; returns [body, label, album, key] with the name filled in, or null while it is
+   * still unknown (the caller must not send a placeholder label). A named or non-album load comes back as is. */
+  function healLoad(held, albums) {
+    const a = held.album;
+    if (!a) return [held.body, held.label, a, held.key];
+    const nm = a.name && a.name !== "" ? a.name : albumWhat(albums, a.id, null);
+    if (!nm) return null;
+    return [held.body, "Album " + nm, {id: a.id, name: nm}, held.key];
   }
 
   /* annotation_view (PLUGIN_BOUNDARY.md §6c): how Facet draws this add-on's sky labels. Only the contract's keys,
@@ -209,6 +239,7 @@
     }
     if (typeof v.show_scores === "boolean") out.show_scores = v.show_scores;
     if (typeof v.show_members === "boolean") out.show_members = v.show_members;
+    if (num(v.star_mag) && v.star_mag >= -2 && v.star_mag <= 6.5) out.star_mag = v.star_mag;
     return out;
   }
 
@@ -228,9 +259,17 @@
     function onMessage(ev) {
       if (!active || !ev || ev.source !== parent) return false;
       const d = ev.data;
-      if (!d || typeof d !== "object" || d.v !== V || d.type !== "context") return false;
+      if (!d || typeof d !== "object" || d.v !== V || (d.type !== "context" && d.type !== "theme")) return false;
       if (!constEq(d.nonce, nonce)) return false;
+      if (d.type === "theme") {
+        const t = themeOf(d.theme);
+        if (!t) return false;
+        if (ctx) ctx.theme = t;
+        if (opts.onTheme) opts.onTheme(t);
+        return true;
+      }
       ctx = sanitizeContext(d);
+      if (ctx.theme && opts.onTheme) opts.onTheme(ctx.theme);   // before the context, so the first paint is right
       if (opts.onContext) opts.onContext(ctx);
       return true;
     }
@@ -285,6 +324,8 @@
   // the new version passed its trial run but stopped right after the switch: the keeper answers on its own
   const UPDATE_BROKEN = "An update to Astro did not start; Astro will try again as soon as its files change.";
   // the add-on did not answer at all after an update (an add-on without the safe-update keeper)
+  // Standalone (astro-id serve): the server is a program on this computer, not a Facet add-on (finding D01).
+  const STALE_LOCAL = "astro-id is not answering: it was stopped or closed. Start astro-id serve again, then refresh this page.";
   const UPDATE_LOST = "Astro did not come back after updating: on Facet's Add-ons page click Stop, then Open.";
 
   /* What the panel does about the running add-on's code, from api/state (`st`), this page's version and what it
@@ -385,11 +426,15 @@
     };
   }
 
-  /* fetch wrapper: relative URLs only, X-Addon-Nonce on every request, JSON in and out; no credentials. */
-  function makeApi(fetchFn, nonce) {
+  /* fetch wrapper: relative URLs only, X-Addon-Nonce on every request, JSON in and out. Credentials: none in the
+   * add-on (the nonce is the key; Facet's own cookies never go to the add-on); the standalone page (no nonce) sends
+   * its own same-origin access cookie. */
+  function makeApi(fetchFn, nonce, tab) {
+    const cred = nonce ? "omit" : "same-origin";
     function headers(extra) {
       const h = Object.assign({}, extra || {});
       if (nonce) h["X-Addon-Nonce"] = nonce;
+      else if (tab) h["X-Astro-Tab"] = tab;   // standalone: which tab asks (one tab holds astro-id, R2-02)
       return h;
     }
     // A fetch that rejects once is a hiccup (e.transient: poll again); two in a row, or a stale nonce, means the
@@ -409,31 +454,130 @@
     function stale(r, doc) { return r.status === 403 && /stale panel nonce/i.test((doc && (doc.detail || doc.error)) || ""); }
     async function call(path, body) {
       const opt = body === undefined
-        ? {method: "GET", headers: headers(), credentials: "omit"}
+        ? {method: "GET", headers: headers(), credentials: cred}
         : {method: "POST", headers: headers({"Content-Type": "application/json"}), body: JSON.stringify(body),
-           credentials: "omit"};
+           credentials: cred};
       const r = await send(path, opt);
       const doc = await r.json().catch(function () { return {error: "HTTP " + r.status}; });
       if (!r.ok) {
         const err = new Error(stale(r, doc) ? STALE : (doc.error || doc.detail || ("HTTP " + r.status)));
         if (stale(r, doc)) err.stale = true;
+        if (doc && doc.tab === true) err.tab = true;
         throw err;
       }
       return doc;
     }
     async function blob(path) {
-      const r = await send(path, {method: "GET", headers: headers(), credentials: "omit"});
+      const r = await send(path, {method: "GET", headers: headers(), credentials: cred});
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.blob();
     }
-    return {call: call, blob: blob};
+    // A POST sent as the page closes (keepalive outlives the page); nothing waits for it and a failure is ignored.
+    // It bypasses send(): a request cut off by the closing page must not count as a failed fetch, or a page that
+    // stays (back/forward cache) starts one step closer to "astro-id is not answering".
+    function bye(path, body) {
+      if (/^[a-z]+:|^\/\//i.test(path) || path.charAt(0) === "/") return;
+      try {
+        Promise.resolve(fetchFn(path, {method: "POST", keepalive: true, headers: headers({"Content-Type": "application/json"}),
+                                       body: JSON.stringify(body), credentials: cred})).catch(function () {});
+      } catch (e) { /* the page is closing */ }
+    }
+    return {call: call, blob: blob, bye: bye};
   }
 
-  return {V: V, MAP_SITES: MAP_SITES, readNonce: readNonce, constEq: constEq, sanitizeContext: sanitizeContext,
+  // The header badge, one plain thing to quote: "astro-id 0.3.0 (2026-12-05)" (Ray, 2026-12-05). The branch and
+  // commit are in Help (buildLabel), not in the badge.
+  // The version id (owner 2026-12-06, all projects): name-X.Y.Z-sha, e.g. "astro-id-0.4.0-f13e5cb" ("+" after the
+  // sha = uncommitted code); no sha outside a git checkout. The release date is in the badge's tooltip.
+  function versionLabel(build) {
+    if (!build || typeof build.version !== "string" || !build.version) return "";
+    const c = typeof build.commit === "string" && /^[0-9a-f]{4,40}\+?$/.test(build.commit) ? "-" + build.commit : "";
+    return "astro-id-" + build.version + c;
+  }
+  // Help's build line for maintainers: "0.3.0 · standalone-round2@abc1234" ("+" = uncommitted code).
+  function buildLabel(build) {
+    if (!build || typeof build.version !== "string" || !build.version) return "";
+    let s = build.version;
+    if (typeof build.commit === "string" && build.commit) {
+      s += " · " + (typeof build.branch === "string" && build.branch && build.branch !== "HEAD" ? build.branch + "@" : "") + build.commit;
+    }
+    return s;
+  }
+
+  /** Clock offset from what the camera shows now: offset = true time - camera time, to the minute, written like
+   *  timeutil.format_offset ("+2559d11h08m", "-1h05m", "+00m"). `trueMs` and the camera text are both local wall time
+   *  ("YYYY-MM-DD HH:MM[:SS]" or the datetime-local "YYYY-MM-DDTHH:MM"). null when the camera text cannot be read. */
+  function offsetFromClocks(trueMs, cameraText) {
+    const m = /^\s*(\d{4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/.exec(String(cameraText || ""));
+    if (!m || typeof trueMs !== "number" || !isFinite(trueMs)) return null;
+    const cam = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime();
+    if (!isFinite(cam)) return null;
+    const mins = Math.round((trueMs - cam) / 60000);
+    const total = Math.abs(mins), d = Math.floor(total / 1440), h = Math.floor((total % 1440) / 60), mm = total % 60;
+    return (mins < 0 ? "-" : "+") + (d ? d + "d" : "") + (h || d ? h + "h" : "") + String(mm).padStart(2, "0") + "m";
+  }
+
+  /** True when a saved clock offset means "the camera clock was right": empty, or a zero such as "+00m", "-0h00m",
+   *  "+0d0h0m0s". Anything else (or text that is not an offset) is false. */
+  function zeroOffset(text) {
+    return offsetMinutes(text) === 0;   // any spelling parse_offset reads as no shift
+  }
+
+  /** A clock offset as timeutil.parse_offset reads it ("+2559d11h08m", "-1h30m", "90m", "2559d 11:08", "-00:30",
+   *  "0"), in minutes; null when the text is not an offset. Empty = 0. */
+  function offsetMinutes(text) {
+    const s = String(text == null ? "" : text).trim();
+    if (!s || /^[+-]?0+$/.test(s)) return 0;
+    let m = /^([+-])?\s*(?:(\d+)\s*d\s*)?(\d+):(\d{2})(?::(\d{2}))?$/.exec(s);
+    if (m) { const v = (+m[2] || 0) * 1440 + +m[3] * 60 + +m[4] + (+m[5] || 0) / 60; return m[1] === "-" ? -v : v; }
+    m = /^([+-])?\s*(?:(\d+(?:\.\d+)?)\s*d)?\s*(?:(\d+(?:\.\d+)?)\s*h)?\s*(?:(\d+(?:\.\d+)?)\s*m(?:in)?)?\s*(?:(\d+(?:\.\d+)?)\s*s)?$/i.exec(s);
+    if (!m || !(m[2] || m[3] || m[4] || m[5])) return null;
+    const v = (+m[2] || 0) * 1440 + (+m[3] || 0) * 60 + (+m[4] || 0) + (+m[5] || 0) / 60;
+    return m[1] === "-" ? -v : v;
+  }
+
+  /** Viewer and F5 (standalone): the photo the viewer shows lives in the URL hash ("#photo=<encoded path>"), so a
+   *  reload opens the same photo again. ``photoFromHash`` reads it (null when absent or unreadable); ``photoHash``
+   *  writes it ("" clears it). */
+  function photoFromHash(hash) {
+    const m = /(?:^#|&)photo=([^&]*)/.exec(String(hash || ""));
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]) || null; } catch (e) { return null; }
+  }
+  function folderFromHash(hash) {
+    const m = /(?:^#|&)folder=([^&]*)/.exec(String(hash || ""));
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]) || null; } catch (e) { return null; }
+  }
+  // Standalone F5 memory: "#folder=<path>&photo=<path>"; the folder survives a server restart (n-lifecycle)
+  function photoHash(path, folder) {
+    const parts = [];
+    if (folder) parts.push("folder=" + encodeURIComponent(folder));
+    if (path) parts.push("photo=" + encodeURIComponent(path));
+    return parts.length ? "#" + parts.join("&") : "";
+  }
+
+  /** One position from the photos' own GPS ([lat, lon] or [lat, lon, elev] each, others skipped): the median of each
+   *  part, so one stray fix does not move it. {lat, lon, elev (null when none had it), count}, or null. */
+  function medianGps(list) {
+    const pts = (Array.isArray(list) ? list : []).filter(function (g) {
+      return Array.isArray(g) && g.length >= 2 && num(g[0]) && num(g[1]) && Math.abs(g[0]) <= 90 && Math.abs(g[1]) <= 180;
+    });
+    if (!pts.length) return null;
+    const med = function (xs) {
+      const s = xs.slice().sort(function (a, b) { return a - b; }), h = Math.floor(s.length / 2);
+      return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
+    };
+    const el = pts.map(function (g) { return g[2]; }).filter(num);
+    return {lat: med(pts.map(function (g) { return g[0]; })), lon: med(pts.map(function (g) { return g[1]; })),
+            elev: el.length ? med(el) : null, count: pts.length};
+  }
+
+  return {V: V, MAP_SITES: MAP_SITES, readNonce: readNonce, offsetFromClocks: offsetFromClocks, zeroOffset: zeroOffset, offsetMinutes: offsetMinutes, photoFromHash: photoFromHash, folderFromHash: folderFromHash, photoHash: photoHash, medianGps: medianGps, constEq: constEq, sanitizeContext: sanitizeContext, themeOf: themeOf, albumWhat: albumWhat, healLoad: healLoad, UNNAMED_ALBUM: UNNAMED_ALBUM,
           scopeRequest: scopeRequest, scopeKey: scopeKey, createBridge: createBridge, makeApi: makeApi,
-          sanitizeView: sanitizeView, compareVersions: compareVersions, makePoller: makePoller, STALE: STALE, folderOfPath: folderOfPath, facetTarget: facetTarget, albumOf: albumOf,
+          sanitizeView: sanitizeView, compareVersions: compareVersions, makePoller: makePoller, STALE: STALE, STALE_LOCAL: STALE_LOCAL, folderOfPath: folderOfPath, facetTarget: facetTarget, albumOf: albumOf,
           nextLastAlbum: nextLastAlbum, loadState: loadState, restoredLoad: restoredLoad, updatePlan: updatePlan, restartRefused: restartRefused,
           waitForBoot: waitForBoot, reloadUrl: reloadUrl, UPDATE_NOTE: UPDATE_NOTE, UPDATE_MANUAL: UPDATE_MANUAL,
           UPDATE_REOPEN: UPDATE_REOPEN, UPDATE_WAIT: UPDATE_WAIT, UPDATE_FAILED: UPDATE_FAILED,
-          UPDATE_BROKEN: UPDATE_BROKEN, UPDATE_LOST: UPDATE_LOST};
+          UPDATE_BROKEN: UPDATE_BROKEN, UPDATE_LOST: UPDATE_LOST, versionLabel: versionLabel, buildLabel: buildLabel};
 });

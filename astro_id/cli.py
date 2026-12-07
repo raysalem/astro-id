@@ -1,4 +1,4 @@
-"""Command line: `astro-id label|solve|site|setup|check|session|cull` (contract v1.1, see CONTRACT.md) and `astro-id facet ...`."""
+"""Command line: `astro-id label|solve|site|setup|check|session|cull|serve` (contract v1.1, see CONTRACT.md) and `astro-id facet ...`."""
 from __future__ import annotations
 
 import argparse
@@ -78,6 +78,22 @@ def build_parser() -> argparse.ArgumentParser:
     from .facet.cli import add_parser as _add_facet
 
     _add_facet(sub)
+    sv = sub.add_parser("serve", help="the session panel in a browser on folders on disk (no Facet needed), "
+                                      "127.0.0.1 only, secret URL", formatter_class=argparse.RawDescriptionHelpFormatter,
+                        description="Serve the astro session panel on this computer only (127.0.0.1, a new secret "
+                                    "URL every start) and open it in a browser. With --source local (the default) "
+                                    "photos come from folders on disk: object tags and sky labels are saved in a "
+                                    "<photo>.astro-id.json file beside each photo. Only the FOLDERs given here and "
+                                    "the ones you choose in the page are read or written. --source facet is "
+                                    "`astro-id facet serve` (Facet from $FACET_URL / $FACET_TOKEN).",
+                        epilog=VOCAB + "\n\n" + exit_epilog("serve"))
+    sv.add_argument("folders", nargs="*", metavar="FOLDER", help="folders (or single photos) to open; more can be "
+                                                                 "chosen in the page")
+    sv.add_argument("--source", choices=["local", "facet"], default="local",
+                    help="where photos come from: local folders (default) or a Facet library")
+    sv.add_argument("--port", type=int, default=0, help="port (default: a free one)")
+    sv.add_argument("--no-browser", action="store_true", help="do not open the page in a browser")
+    sv.add_argument("-v", "--verbose", action="store_true")
     t = sub.add_parser("site", help="pick the observing site on Google Maps -> astro-id.json", formatter_class=argparse.RawDescriptionHelpFormatter,
                        epilog=exit_epilog("site"))
     t.add_argument("folder")
@@ -125,6 +141,8 @@ def main(argv: list[str] | None = None) -> int:
         from .facet.cli import run as run_facet
 
         return run_facet(args)
+    if args.cmd == "serve":
+        return cmd_serve(args)
     return cmd_solve(args)
 
 
@@ -248,6 +266,25 @@ def policy_flags(args) -> dict:
             "max_catalog_mag": args.max_catalog_mag, "tag_style": args.tag_style}
 
 
+def cmd_serve(args) -> int:
+    """``astro-id serve``: local folders (sources/serve_local.py), or ``--source facet`` = ``astro-id facet serve``."""
+    if args.source == "facet":
+        if args.folders:
+            log.error("FOLDER arguments are for --source local; a Facet library chooses its photos in the page")
+            return 2
+        from .facet.client import FacetError
+        from .facet.serve import serve
+
+        try:
+            return serve(args)
+        except (FacetError, ValueError) as exc:
+            log.error("%s", exc)
+            return 2
+    from .sources.serve_local import serve_local
+
+    return serve_local(args)
+
+
 def cmd_setup() -> int:
     from . import data
     from .solve import available_databases, find_astap
@@ -334,11 +371,13 @@ def cmd_solve(args) -> int:
 def write_results_files(results: list[dict], overlay_dir: Path | None) -> list[Path]:
     """One ``astro-id-results.json`` per output folder, beside ``astro-id-report.csv`` (CLI ``solve`` only: the
     session / Facet add-on callers use ``solve_files`` directly and so never get this file)."""
+    from . import config as cfgmod
     from .pipeline import RESULTS_NAME, default_overlay_dir, write_results
 
     by_dir: dict = {}
     for fr in results:
-        od = overlay_dir or default_overlay_dir(Path(fr["file"]).parent)
+        od = (cfgmod.report_dir(Path(fr["file"]).parent) or overlay_dir
+              or default_overlay_dir(Path(fr["file"]).parent))
         by_dir.setdefault(od, []).append(fr)
     written = []
     for od, frames in by_dir.items():
@@ -354,6 +393,7 @@ def solve_files(files: list[Path], args, stack_cfg, on_frame=None) -> list[dict]
     """Solve ``files`` with the parsed ``solve`` flags ``args``; returns the frame results in ``files`` order.
 
     ``on_frame(result)`` (optional) is called as each frame finishes (sequence representatives first)."""
+    from . import config as cfgmod
     from .pipeline import CSV_NAME, default_overlay_dir, process, reset_warnings, write_csv
 
     reset_warnings()
@@ -400,9 +440,12 @@ def solve_files(files: list[Path], args, stack_cfg, on_frame=None) -> list[dict]
     results, rows_by_dir = [], {}
     for f in files:
         results.append(by_file[f])
-        od = overlay_dir or default_overlay_dir(f.parent)
+        # add-on mode (a data home): the report goes to the folder's home entry, never beside the photos
+        od = cfgmod.report_dir(f.parent) or overlay_dir or default_overlay_dir(f.parent)
         rows_by_dir.setdefault(od, []).extend(rows_by_file[f])
     for od, rows in rows_by_dir.items():
+        if getattr(args, "no_report", False):     # the standalone panel: no report folder until an export (W01)
+            break
         try:
             p = write_csv(od / CSV_NAME, rows)
             log.info("report: %s", p)

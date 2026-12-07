@@ -31,6 +31,13 @@ astro-id names in a photo (Facet's search and filters find them; an older Facet 
 **sky labels** = names Facet draws over the photo (the
 annotation payload); **labeled copies** = separate JPG files with the labels burned in (was "overlay images").
 Facet's own reject / cull flags are never written.
+
+**Local folders** (``astro-id serve --source local``, ``sources/serve_local.py``): the same standalone server and
+``App`` over a ``LocalSource`` (no Facet). The source only reads and writes inside granted folders; a folder is
+granted by a command-line argument or an explicit user action in the page (``api/pick/use``, an album "load", a
+recent "load again"), never by a listing (``api/pick`` lists folder names only, ``api/photos`` never grants). Routes
+only such a source has (``LOCAL_ROUTES``: ``api/pick``, ``api/pick/use``, ``api/local/albums``, ``api/recent``,
+``api/recent/load``) answer 404 for a Facet source.
 """
 from __future__ import annotations
 
@@ -42,10 +49,12 @@ import re
 import secrets
 import sys
 import threading
+import time
 import webbrowser
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, parse_qsl, unquote, urlparse
 
 from .. import config as cfgmod
@@ -57,6 +66,9 @@ from .ledger import Ledger
 from .sync import (ANNOTATION_SOURCE, TAG_REVIEW, SyncContext, apply_results, facet_hints, gps_source,
                    parse_path_map, to_local, undo as undo_saved)
 
+if TYPE_CHECKING:
+    from ..sources.base import PhotoSource
+
 log = logging.getLogger("astro_id.facet")
 STATIC = Path(__file__).with_name("static")
 LAST_SITE = "last_site"
@@ -67,7 +79,7 @@ EXPORT_KEYS = ("lines", "scores", "legend")   # Export's plain-language options 
 # an add-on process running while the page is read from disk on every load, so after an update the page can be newer
 # than its server. The panel then asks the server to restart itself on the new code (api/restart, keeper.py); only
 # a server too old for that gets the one-line "click Stop, then Open". Bump both together.
-PAGE_VERSION = "2026-11-15.5"
+PAGE_VERSION = "2026-12-05.4"
 PACKAGE = Path(__file__).resolve().parents[1]    # the astro_id package: its .py files are what a restart reloads
 UPDATING = "Astro is updating: try again in a moment"
 BUSY_WORDS = {"solve": "a plate solve is running: try again when it ends",
@@ -82,6 +94,46 @@ def code_stamp(root: Path = PACKAGE) -> str:
 
 
 START_STAMP = code_stamp()   # taken when this module loaded, i.e. on the code this process runs
+
+
+def build_info(root: Path = PACKAGE) -> dict:
+    """What the page shows as its version: the package version, plus the git branch and short commit when the code
+    runs from a checkout ("+" = uncommitted changes). Not at import: git would slow every add-on start and probe."""
+    import subprocess
+
+    from .. import __release__, __version__
+
+    out: dict = {"version": __version__, "date": __release__, "branch": None, "commit": None}
+    repo = root.parent
+    if not (repo / ".git").exists():
+        return out
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    def git(*a: str) -> str | None:
+        try:
+            r = subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, timeout=5,
+                               creationflags=flags, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})   # never takes index.lock
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    out["branch"] = git("rev-parse", "--abbrev-ref", "HEAD")
+    commit = git("rev-parse", "--short", "HEAD")
+    if commit and git("status", "--porcelain", "--untracked-files=no", "--", "astro_id"):
+        commit += "+"
+    out["commit"] = commit
+    return out
+
+
+_BUILD: dict | None = None
+
+
+def build_badge() -> dict:
+    """build_info() once per process, on the first api/state (``build`` is the server builder below)."""
+    global _BUILD
+    if _BUILD is None:
+        _BUILD = build_info()
+    return _BUILD
 
 
 def disk_page_version(path: Path | None = None) -> str | None:
@@ -226,12 +278,36 @@ def time_fit(results: dict, offset) -> dict:
     return out
 
 
+def _offset_key(offset) -> str:
+    """An offset in one spelling ("+00m" for none), to tell whether the clock changed since a warning."""
+    from ..timeutil import format_offset, parse_offset
+
+    try:
+        return format_offset(parse_offset(offset if offset not in (None, "") else None))
+    except ValueError:
+        return str(offset)
+
+
 def labeled_copies(d: dict) -> dict | None:
     """The labeled-copies settings of a folder / album setup; an older ``astro-id.json`` has them as ``overlay``."""
     v = d.get("labeled_copies")
     if not isinstance(v, dict):
         v = d.get("overlay")
     return {k: bool(v.get(k)) for k in COPY_KEYS if k in v} if isinstance(v, dict) else None
+
+
+def skip_choice(v) -> dict | None:
+    """The owner's per-photo solve choices for a folder (0.4.0): ``{"skip": [file names], "solve": [file names]}``
+    ("skip" = never plate solve it; "solve" = solve it although it looks like a daytime photo)."""
+    if not isinstance(v, dict):
+        return None
+    out = {}
+    for k in ("skip", "solve"):
+        names = v.get(k)
+        if isinstance(names, list):
+            out[k] = sorted({n for n in names if isinstance(n, str) and n and "/" not in n and "\\" not in n
+                             and len(n) <= 255})[:5000]
+    return out
 
 
 def sky_view(v) -> dict | None:
@@ -252,7 +328,25 @@ def sky_view(v) -> dict | None:
     for k in ("show_scores", "show_members"):
         if isinstance(v.get(k), bool):
             out[k] = v[k]
+    sm = v.get("star_mag")
+    if isinstance(sm, (int, float)) and not isinstance(sm, bool) and -2 <= sm <= 6.5:
+        out["star_mag"] = sm
     return out
+
+
+def plain_error(exc: BaseException) -> str:
+    """A program error in plain words for the page (bug hunt 2, R2-14): never a Python class name or a raw
+    library message. ValueError and FacetError keep their own (already plain) text."""
+    name = type(exc).__name__
+    if name.startswith("LibRaw"):
+        return "This RAW file cannot be read: its camera format is not supported."
+    if isinstance(exc, PermissionError):
+        return "astro-id is not allowed to read this folder or file (access denied)."
+    if isinstance(exc, FileNotFoundError):
+        return "This folder or file is not there any more (moved or deleted?)."
+    if isinstance(exc, (ValueError, FacetError)):
+        return str(exc)
+    return f"Something went wrong ({name}): {exc}" if str(exc) else f"Something went wrong ({name})."
 
 
 def review_rows(paths: list[str], results: dict) -> list[dict]:
@@ -305,6 +399,7 @@ BRIDGE_MARKER = "<!--ASTRO_BRIDGE-->"
 MAX_SCOPE_PHOTOS = 2000
 MAX_SELECTION = 500
 MAX_QUERY = 2048
+MAX_PICK_DIRS = 2000                  # api/pick lists at most this many sub folders of one folder
 # Gallery keys the sidecar overrides: it wants every frame of every set, in its own order and page size.
 SCOPE_DROP = {"page", "per_page", "sort", "dir", "nonce"} | set(ALL_FRAMES)
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
@@ -318,11 +413,14 @@ ADDON_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsa
              "form-action 'none'")
 
 
-def page_html() -> bytes:
+def page_html(local: bool = False) -> bytes:
     """The page with the bridge script inlined (no second script request, so it does not depend on whether
-    ``script-src 'self'`` resolves inside an opaque-origin sandbox)."""
+    ``script-src 'self'`` resolves inside an opaque-origin sandbox). ``local`` (``--source local``): the body carries
+    its mode from the first byte, so the standalone page never paints Facet's layout before api/state answers."""
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     bridge = (STATIC / "bridge.js").read_text(encoding="utf-8")
+    if local:
+        html = html.replace("<body>", '<body class="local">', 1)
     return html.replace(BRIDGE_MARKER, "<script>\n" + bridge + "\n</script>", 1).encode("utf-8")
 
 
@@ -345,6 +443,31 @@ def safe_rel_path(raw_path: str) -> str | None:
     return p
 
 
+class StopSolve(BaseException):
+    """Raised from the standalone solve's ``emit`` when the user asked to stop (a BaseException, so the engine's own
+    ``except Exception`` handlers do not swallow it)."""
+
+
+def sky_summary(payload, cut: int | None = 65, tags: list[str] | None = None) -> dict | None:
+    """One photo's saved sky labels in a line: ``found`` items, ``names`` at or above ``cut``, the frame's grade and
+    the legend (date, time, solve); with ``tags`` (what is saved on the photo) also ``tags``, its object tags, and
+    ``status``, its status tags, so every line of the page counts the same thing (finding N01). None without a
+    payload."""
+    if not isinstance(payload, dict):
+        return None
+    items = [it for it in payload.get("items") or [] if isinstance(it, dict)]
+    cut = 65 if cut is None else cut
+    q = payload.get("quality") if isinstance(payload.get("quality"), dict) else {}
+    out = {"found": len(items), "names": sum(1 for it in items if (it.get("score") or 0) >= cut),
+           "grade": q.get("grade"), "legend": payload.get("legend")}
+    if tags is not None:
+        from .sync import STATUS_TAGS
+
+        out["tags"] = sum(1 for t in tags if t not in STATUS_TAGS)
+        out["status"] = sum(1 for t in tags if t in STATUS_TAGS)
+    return out
+
+
 class Job:
     """The one solve run of this server (a new solve replaces a finished one)."""
 
@@ -358,6 +481,9 @@ class Job:
         self.saved = False                 # "Save to Facet" ran for these results
         self.saved_paths: set[str] = set() # the photos it wrote (culling's review tag goes only on these)
         self.min_confidence = 65
+        self.stop = False                  # standalone: Stop was asked for (the run ends after the current photo)
+        self.paths: list[str] = []         # the photos of this run, in order (a page reloaded mid-solve rejoins it)
+        self.label = ""                    # what was loaded when it started (named when another load is refused)
         self.lock = threading.Lock()
 
     def emit(self, ev: dict) -> None:
@@ -367,16 +493,31 @@ class Job:
     def snapshot(self, after: int) -> dict:
         with self.lock:
             return {"running": self.running, "events": self.events[after:], "next": len(self.events),
-                    "done": self.done, "reports": self.reports, "error": self.error, "saved": self.saved}
+                    "done": self.done, "reports": self.reports, "error": self.error, "saved": self.saved,
+                    "paths": self.paths, "label": self.label, "stopping": self.stop}
 
 
 class App:
     def __init__(self, client: FacetClient, ledger: Ledger, ctx: SyncContext, path_map, addon_id: str | None = None):
         self.client, self.ledger, self.ctx, self.path_map = client, ledger, ctx, path_map
+        self.source = client                # the photo source (sources/base.py); ``client`` kept for the old code
+        # a source that grants folders (LocalSource): the local routes (LOCAL_ROUTES) are on only for it
+        self.grants = callable(getattr(client, "allow_root", None))
         self.addon_id = addon_id
+        # standalone: the newest load the page asked for (its ``seq``); an older one that finishes later must not replace it
+        self._load_lock = threading.Lock()
+        self._last_load_seq = 0
         self.mount: str | None = None       # X-Forwarded-Prefix from Facet's proxy (informational)
         self.notes: list[str] = []          # start-up notes shown in the page (credential mode etc.)
         self.job = Job()
+        # standalone F5 memory (owner 2026-12-05: the address is just the port, so it is not in the URL): where the
+        # page was (its folder and open photo, an opaque "#folder=..&photo=.." string), kept in ``at_file`` beside
+        # the ledger so a page refreshed after a restart finds it. Set by ``api/local/at``; shown in ``state.at``.
+        self.at_file: Path | None = None
+        self.runs_dir: Path | None = None   # standalone: the last run of each folder (R2-07), beside the ledger
+        self.holder: dict | None = None     # standalone: {tab, seen} of the tab holding astro-id (R2-02)
+        self._tab_lock = threading.Lock()
+        self.at = ""
         self.photos: dict[str, dict] = {}   # last listing, by Facet path
         self.loaded: dict | None = None     # what that listing is (loaded_meta), for a panel opened later
         self.elevation = _elevation         # (lat, lon) -> metres or None; replaced in tests
@@ -400,20 +541,77 @@ class App:
                 "time_tolerance_min": d.get("time_tolerance_min"), "timezone": d.get("timezone"),
                 "solve_source": d.get("solve_source"), "site": d.get("site"), "cull": d.get("cull"),
                 "labeled_copies": labeled_copies(d), "sky_labels": sky_view(d.get("sky_labels")),
-                "min_confidence": _confidence(d.get("min_confidence")), "export": export_options(d.get("export"))}
+                "min_confidence": _confidence(d.get("min_confidence")), "export": export_options(d.get("export")),
+                "clock_warning": d.get("clock_warning") if isinstance(d.get("clock_warning"), dict) else None,
+                "skip": skip_choice(d.get("skip"))}
 
     def photo_row(self, p: dict, fcfg: dict) -> dict:
         src = gps_source(p)
         site = fcfg.get("site") if isinstance(fcfg.get("site"), dict) else None
+        if self.grants and src != "none":
+            src = "folder-config"           # a local row's position is the folder's astro-id.json site
         led = self.ledger.get(self.ctx.library, p["path"])
         return {"path": p["path"], "filename": p.get("filename") or p["path"].replace("\\", "/").rsplit("/", 1)[-1],
                 "date_taken": p.get("date_taken"), "date_manually_set": bool(p.get("date_manually_set")),
                 "category": p.get("category"), "gps": [p.get("gps_latitude"), p.get("gps_longitude")],
                 "gps_source": src if src != "none" else ("folder-config" if site else "none"),
                 "raw_companion": p.get("raw_companion") if "raw_companion" in p else None,
-                "facet_link": self.client.photo_page_url(p["path"]),
+                **({"photo_gps": p["photo_gps"]} if p.get("photo_gps") else {}),
+                **({"exposure_s": p["exposure_s"]} if p.get("exposure_s") else {}),
+                **{k: p[k] for k in ("iso", "focal_mm", "f") if p.get(k)},
+                # None when the source has no page for a photo (local folders): the panel hides the link
+                "facet_link": self._page_url(p["path"]),
                 "ledger": {"status": led["status"], "tags": len(led["tags"]), "annotation": led["annotation_via"]}
-                if led else None}
+                if led else None,
+                # a local photo whose sidecar file cannot be used (only then present): the panel marks the row
+                **({"sidecar_problem": p["sidecar_problem"]} if p.get("sidecar_problem") else {}),
+                # standalone: the sky labels saved beside the photo, in a line (the results table and the viewer)
+                **({"sky": self._saved_sky(p["path"], fcfg)} if self.grants else {})}
+
+    def _saved_sky(self, path: str, fcfg: dict) -> dict | None:
+        store = getattr(self._src(), "store", None)
+        if store is None:
+            return None
+        try:
+            rows = store.annotations(path)
+        except Exception:      # a summary is a nicety: never fail a listing over it
+            return None
+        mine = next((r.get("payload") for r in rows if r.get("source") == ANNOTATION_SOURCE), None)
+        return sky_summary(mine, fcfg.get("min_confidence"), store.tags(path))
+
+    def _page_url(self, path: str) -> str | None:
+        fn = getattr(self.client, "photo_page_url", None)
+        try:
+            link = fn(path) if callable(fn) else None
+        except Exception:     # a link is a nicety: never fail a listing over it
+            return None
+        return link if isinstance(link, str) and link else None
+
+    def source_info(self) -> dict:
+        """``state.source``: what the photos come from ({kind, name, features}; a local source adds its granted
+        folders as ``roots``). The panel gates its controls on ``features`` (subtask 5)."""
+        try:
+            feats = self.client.features()
+        except Exception:
+            feats = {}
+        out: dict = {"kind": getattr(self.client, "kind", "facet"), "name": getattr(self.client, "name", "Facet"),
+                     "features": feats}
+        if self.grants:
+            out["roots"] = self._src().root_keys()
+            start = getattr(self._src(), "start_folder", None)
+            if start:
+                out["start"] = start
+        return out
+
+    def _can_write(self) -> bool:
+        """The source's ``can_write`` (protocol core); an older client without it: ``can_login``."""
+        if hasattr(self.client, "can_write"):
+            return bool(self.client.can_write)
+        return bool(getattr(self.client, "can_login", False))
+
+    def _src(self) -> Any:
+        """The source, untyped: the local-only methods (allow_root, album edits, recents) are not in the protocol."""
+        return self.client
 
     def listing(self, photos: list[dict], **extra) -> dict:
         self.photos = {p["path"]: p for p in photos}
@@ -447,7 +645,10 @@ class App:
                               hints=hints, cull=body.get("cull") or None, overlay_dir=body.get("overlay_dir") or None,
                               no_overlay=not copies.get("on"), include_results=False,
                               overlay_scores=bool(copies.get("scores")),
-                              overlay_lines=copies.get("lines", True) is not False)
+                              overlay_lines=copies.get("lines", True) is not False,
+                              # standalone: nothing is written beside the photos by a solve but its own sidecars
+                              # (no report folder until an export, finding W01)
+                              no_report=bool(self.grants))
         opts.validate()
         return opts
 
@@ -455,18 +656,23 @@ class App:
     def state(self, _q, _b):
         self.ctx.refresh()
         r = self.update.readiness()
-        return {"facet": self.client.url, "version": self.ctx.version, "annotations": self.ctx.mode,
-                "warnings": self.ctx.warnings + self.notes, "can_write": self.client.can_login,
+        return {"facet": self.client.url, "source": self.source_info(),
+                "version": self.ctx.version, "annotations": self.ctx.mode,
+                "warnings": self.ctx.warnings + self.notes, "can_write": self._can_write(),
                 "ledger": str(self.ledger.path), "default_rule": DEFAULT_RULE, "review_tag": TAG_REVIEW,
                 "addon": self.addon_id, "mount": self.mount, "tags_via": self.ctx.tags_via,
                 # 'searchable': names become Facet detections (model D); 'tags': names become tags (older Facet)
                 "names_as": "searchable" if self.ctx.model_d else "tags",
                 "transport": getattr(self.client, "mode", "api"), "last_site": self.last_site(),
                 "sky_vocab": self.sky_vocab(), "page_version": PAGE_VERSION,
+                # astro-id's own version for the header badge (the "version" key above is Facet's)
+                "build": build_badge(),
                 # minimums (requirements.py): {ok, problems} for the panel's one calm line
                 "requirements": requirements_block(self.client),
                 # the set this add-on holds (B-P9): a panel opened now starts with "Loaded: <label> · N photos"
                 "loaded": self.loaded_summary(),
+                # standalone: where the page was (api/local/at), for F5 after a restart; never in the address
+                "at": self.at if self.grants else None,
                 # self-update (keeper.py): the panel restarts an add-on whose code on disk changed
                 # code_changed = new code on disk that started and answered in a probe (B-P10); pending = new code
                 # still settling or being tried; update_failed = {reason, at}: the code on disk did not start, so
@@ -600,7 +806,201 @@ class App:
             extra["album_config"] = self.album_config(b["album_id"])
         out = self.listing(photos, scope={"kind": "manual"}, **extra)
         self.loaded = loaded_meta(b, "photos")
+        self._folder_extras(b.get("path_prefix"), out)
+        if self.grants:
+            self._remember(b, len(photos))
+            lr = self._last_run([ph.get("path") for ph in out.get("photos") or []])
+            if lr:
+                out["last_run"] = lr
         return out
+
+    def _run_file(self, paths) -> Path | None:
+        """Standalone: where the last run of the folder holding ``paths`` is kept (beside the ledger, never in the
+        photo folder: W01)."""
+        import hashlib
+
+        if self.runs_dir is None or not paths:
+            return None
+        folder = Path(str(paths[0])).parent.as_posix()
+        return self.runs_dir / (hashlib.sha1(folder.encode("utf-8")).hexdigest()[:20] + ".json")
+
+    def _keep_run(self, job: Job, paths: list[str]) -> None:
+        """Standalone (bug hunt 2, R2-07, R2-15): keep the finished or stopped run of this folder (its done summary,
+        the row words and the results Apply tag needs), so a reload or a restart shows the same culling and rows."""
+        f = self._run_file(paths)
+        if f is None or not job.done:
+            return
+        self._merge_earlier_run(job, paths, f)
+        with job.lock:
+            doc = {"paths": list(paths), "done": job.done, "results": job.results, "min_confidence": job.min_confidence,
+                   "rows": [e for e in job.events if e.get("event") == "row"]}
+            text = json.dumps(doc, default=_plain)
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_name(f.name + ".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, f)
+        except OSError:
+            log.warning("could not keep the last run in %s", f)
+
+    def _merge_earlier_run(self, job: Job, paths: list[str], f: Path) -> None:
+        """A run of only the photos left (after a Stop, R2-05) adds to the folder's earlier run instead of replacing
+        it: the earlier photos keep their rows, culling and results (and Apply tag sees them as saved), and the Done
+        counts cover the whole folder (review finding 2)."""
+        from ..sources.localstore import sidecar_path
+
+        try:
+            old = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+        except (OSError, ValueError):
+            old = None
+        if not isinstance(old, dict) or not isinstance(old.get("done"), dict):
+            return
+        now = set(paths)
+        prev = {p: r for p, r in (old.get("results") or {}).items()
+                if p not in now and (not (r or {}).get("solved") or sidecar_path(Path(self.local(p))).is_file())}
+        if not any((r or {}).get("solved") for r in prev.values()):
+            return
+        od = old["done"]
+        with job.lock:
+            job.results = {**prev, **job.results}
+            job.saved_paths |= {p for p, r in prev.items() if (r or {}).get("solved")}
+            job.saved = bool(job.saved_paths)
+            job.events = [e for e in old.get("rows") or [] if (e.get("row") or {}).get("path") in prev] + job.events
+            d = job.done
+            cull = d.setdefault("cull", {})
+            cull["frames"] = {**{p: v for p, v in ((od.get("cull") or {}).get("frames") or {}).items() if p in prev},
+                              **(cull.get("frames") or {})}
+            for k in ("quality", "solved_by_path"):
+                d[k] = {**{p: v for p, v in (od.get(k) or {}).items() if p in prev}, **(d.get(k) or {})}
+            d["review"] = [r for r in od.get("review") or [] if r.get("path") in prev] + list(d.get("review") or [])
+            res = job.results.values()
+            d["total"] = len(job.results)
+            d["solved"] = sum(1 for r in res if r.get("solved") and r.get("solver") != "stack-copy")
+            d["stack_copies"] = sum(1 for r in res if r.get("solver") == "stack-copy")
+            d["failed"] = sum(1 for r in res if not r.get("solved"))
+
+    def _last_run(self, photo_paths: list) -> dict | None:
+        """Standalone: the last run of the folder just loaded, as far as its photos still have their label files
+        (an Undo or a deleted photo drops them): ``{done, rows}``. The server's job is set to it, so Apply tag and
+        Export work after a reload or a restart (R2-07); None when there is none or a solve runs."""
+        from ..sources.localstore import sidecar_path
+
+        mine = {p for p in photo_paths if isinstance(p, str)}
+        if not mine or self.job.running:
+            return None
+        job = self.job
+        if not (job.done and set(job.results) & mine):
+            f = self._run_file(sorted(mine))
+            try:
+                doc = json.loads(f.read_text(encoding="utf-8")) if f is not None and f.is_file() else None
+            except (OSError, ValueError):
+                doc = None
+            if not isinstance(doc, dict) or not isinstance(doc.get("done"), dict):
+                return None
+            job = Job()
+            job.done, job.paths = doc["done"], list(doc.get("paths") or [])
+            job.results = dict(doc.get("results") or {})
+            job.events = list(doc.get("rows") or [])
+            job.min_confidence = int(doc.get("min_confidence") or 65)
+        keep = set()
+        for p in mine & set(job.results):
+            solved = bool((job.results.get(p) or {}).get("solved"))
+            if not solved or sidecar_path(Path(self.local(p))).is_file():
+                keep.add(p)
+        if not any((job.results.get(p) or {}).get("solved") for p in keep):
+            return None      # nothing of the run is saved any more (an Undo): no old run to show (review finding 3)
+        job.results = {p: r for p, r in job.results.items() if p in keep}
+        job.saved_paths = {p for p in keep if (job.results[p] or {}).get("solved")}
+        job.saved = bool(job.saved_paths)
+        self.job = job
+        done = dict(job.done)
+        cull = dict(done.get("cull") or {})
+        cull["frames"] = {p: v for p, v in (cull.get("frames") or {}).items() if p in keep}
+        done["cull"] = cull
+        done["review"] = [r for r in done.get("review") or [] if r.get("path") in keep]
+        rows = [e for e in job.events if e.get("event") == "row" and (e.get("row") or {}).get("path") in keep]
+        return {"done": done, "rows": rows}
+
+    # Bug hunt 2, R2-02 (owner default 2026-12-05): one tab holds astro-id. The page names its tab (X-Astro-Tab, kept
+    # in window.name, so F5 keeps it); a load from another tab while the holder was seen within TAB_LIVE seconds is
+    # refused, and a write from a tab that lost the hold changes nothing. Requests without the header are not checked.
+    TAB_LIVE = 180.0   # Chrome runs a hidden tab's timers about once a minute
+    TAB_WRITES = frozenset({"location", "save_config", "solve", "review_tags", "save", "export", "undo", "stop",
+                            "recent_remove", "local_at", "local_sites", "restart"})
+    TAB_BUSY = ("astro-id is open in another browser tab, and only one tab can use it at a time. Use that tab, or "
+                "close it and press F5 here.")
+    TAB_LOST = "astro-id is open in another tab now: use that tab. Nothing was changed here."
+
+    def tab_refusal(self, name: str, b: dict, tab: str | None) -> str | None:
+        if not self.grants or not tab:
+            return None
+        with self._tab_lock:
+            return self._tab_refusal(name, b, tab)
+
+    def _tab_refusal(self, name: str, b: dict, tab: str) -> str | None:
+        now = time.monotonic()
+        h = self.holder
+        if h and h["tab"] == tab:
+            h["seen"] = now
+            return None
+        if self.is_load(name, b):
+            if h and now - h["seen"] < self.TAB_LIVE:
+                return self.TAB_BUSY
+            self.holder = {"tab": tab, "seen": now}
+            return None
+        if h is None and name in self.TAB_WRITES:
+            self.holder = {"tab": tab, "seen": now}   # a fresh server: the first tab that writes holds it
+            return None
+        return self.TAB_LOST if name in self.TAB_WRITES else None
+
+    def local_geocode(self, _q, b):
+        """``POST api/local/geocode {text}`` (owner 2026-12-06, "type grand palisades"): places with that name, from
+        OpenStreetMap; the page lists them and a pick fills the location box. Nothing is saved."""
+        from ..site import geocode
+
+        text = b.get("text") if isinstance(b, dict) else None
+        if not isinstance(text, str):
+            raise ValueError("type a place name first")
+        n = b.get("near")
+        near = None
+        if isinstance(n, list) and len(n) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in n)                 and -90 <= n[0] <= 90 and -180 <= n[1] <= 180:
+            near = (float(n[0]), float(n[1]))
+        return {"places": geocode(text, near=near)}
+
+    def local_tab(self, _q, b):
+        """``POST api/local/tab``: the holding tab's heartbeat (R2-02); answers whether this tab holds astro-id.
+        ``{"release": <tab>}`` (sent as the tab closes, 0.3.3): that tab lets go at once, so another tab can load
+        without waiting TAB_LIVE."""
+        gone = b.get("release") if isinstance(b, dict) else None
+        if gone:
+            with self._tab_lock:
+                if self.holder and self.holder["tab"] == gone:
+                    self.holder = None
+        return {"ok": True}
+
+    def is_load(self, name: str, b: dict) -> bool:
+        """Does this route replace the held photo set (standalone loads: typed or chosen folder, Load again, an album)?"""
+        return (name in ("list_photos", "pick_native", "recent_load")
+                or (name == "pick_use" and b.get("load") is True)
+                or (name == "local_albums" and b.get("action") == "load"))
+
+    def running_words(self) -> str:
+        """Standalone: the running solve in words, e.g. "night A is still solving (7 / 12): Stop it or wait"
+        (finding S04)."""
+        done = sum(1 for e in self.job.events if e.get("event") == "photo")
+        return (f"{self.job.label or 'a folder'} is still solving ({done} / {len(self.job.paths) or '?'}): "
+                "Stop it (step 3) or wait for it to end")
+
+    def seq_load(self, seq: int, run) -> dict:
+        """Run one load numbered ``seq`` by the page. The last click wins on the server too: a load whose number is
+        lower than the newest one taken is dropped (``{"stale": true}``), and loads run one at a time, so the held set
+        and the number are committed in one locked step and the server always holds what the newest answer shows."""
+        with self._load_lock:
+            if seq < self._last_load_seq:
+                return {"stale": True}
+            out = run()
+            self._last_load_seq = seq
+            return out
 
     def loaded_summary(self) -> dict | None:
         """``api/state.loaded``: the held set's key, label, album and photo count, or None."""
@@ -608,6 +1008,20 @@ class App:
             return None
         return {"key": self.loaded["key"], "label": self.loaded["label"], "album": self.loaded.get("album"),
                 "count": len(self.photos)}
+
+    def _folder_extras(self, prefix, out: dict) -> None:
+        """Standalone: one folder at a time: its subfolders are never loaded, but the page names those with photos or
+        their own setup, each one click away (findings H01, H02); an export folder says what it is (j4). Used by a
+        load and by api/loaded (F5), so a parent folder keeps its subfolder list after a reload (0.4.0 check)."""
+        if not (self.grants and prefix not in (None, "") and callable(getattr(self.client, "subfolders", None))):
+            return
+        from ..sources.local import is_export_folder
+
+        folder = Path(self._norm_key(str(prefix)))
+        if folder.is_dir():
+            out["subfolders"] = self._src().subfolders(folder)
+            if is_export_folder(folder):
+                out["export_folder"] = True
 
     def loaded_set(self, _q, _b):
         """``GET api/loaded``: the set this add-on holds, as api/photos returned it (rows from the held photos, no
@@ -620,6 +1034,7 @@ class App:
         if album:
             extra["album_config"] = self.album_config(album["id"])
         out = self.listing(list(self.photos.values()), scope={"kind": "restored"}, **extra)
+        self._folder_extras((self.loaded.get("body") or {}).get("path_prefix"), out)
         return {**out, "loaded": self.loaded}
 
     # ------------------------------------------------------ album setup store ---
@@ -630,7 +1045,15 @@ class App:
         return ALBUM_SETUP + str(int(album_id))
 
     def album_config(self, album_id) -> dict | None:
-        """The setup saved for one album (ledger meta table, this Facet library), or None."""
+        """The setup saved for one album, or None: the source's own store when it keeps album setups (local
+        folders: ``album_setup``), else the ledger meta table of this Facet library."""
+        if callable(getattr(self.client, "album_setup", None)):
+            self._album_key(album_id)            # a number, or ValueError
+            try:
+                d = self._src().album_setup(int(album_id))
+            except FacetError:
+                return None
+            return d if isinstance(d, dict) and d else None
         raw = self.ledger.get_meta(self.ctx.library, self._album_key(album_id))
         try:
             d = json.loads(raw) if raw else None
@@ -644,6 +1067,9 @@ class App:
         new = {**cur, **{k: v for k, v in setup.items() if v is not None}}
         if new == cur:
             return False
+        if callable(getattr(self.client, "save_album_setup", None)):
+            self._src().save_album_setup(int(album_id), new)     # 404 FacetError for an album that is gone
+            return True
         self.ledger.set_meta(self.ctx.library, self._album_key(album_id), json.dumps(new, sort_keys=True))
         return True
 
@@ -708,7 +1134,8 @@ class App:
         if path not in self.photos:
             raise KeyError("not in the current photo set")
         size = (q.get("size") or [""])[0]
-        return self.client.thumbnail(path, int(size) if size.isdigit() and 16 <= int(size) <= 640 else None)
+        top = 1600 if self.grants else 640        # standalone: the viewer shows a photo large
+        return self.client.thumbnail(path, int(size) if size.isdigit() and 16 <= int(size) <= top else None)
 
     # ------------------------------------------------------- location (R-LOC) ---
     def _folders_in_set(self) -> dict[str, int]:
@@ -761,37 +1188,47 @@ class App:
         if elev is None:
             elev = self.elevation(lat, lon)
         confirm = bool(b.get("confirm"))
+        # Standalone: a folder whose photos all keep their own site (the preview's "keep theirs") is left out of the
+        # site file below, unless "also replace" is set; the source reports those folders.
         r = self.client.set_location(lat, lon, overwrite=bool(b.get("overwrite")), dry_run=not confirm, **kw)
+        own = set(r.get("kept_folders") or []) if confirm and self.grants and not b.get("overwrite") else set()
         out = {"lat": lat, "lon": lon, "elev": elev, "scope": scope_out, "overwrite": bool(b.get("overwrite")),
                "changed": r.get("changed", 0), "skipped": r.get("skipped", 0), "confirmed": confirm}
         out["photos"] = out["changed"] + out["skipped"]
         if confirm:
             site = {"name": str(b.get("name") or name)[:120], "lat": lat, "lon": lon, "elev_m": elev}
             self.ledger.set_meta(self.ctx.library, LAST_SITE, json.dumps(site))
-            out["saved"] = self._save_site(kw, site)
+            out["saved"] = self._save_site(kw, site, own)
+            if self.grants:                 # standalone: keep the named site in the saved locations list
+                self._src().store.save_site(site["name"] or name, lat, lon, elev)
+            if album is not None:           # an album spans folders: its own setup keeps the site too
+                self.save_album_config(album, {"site": site})
             for p in list(self.photos):     # re-read what changed, so the table shows the new source
                 if folder is None or p.replace("\\", "/").rsplit("/", 1)[0] == folder:
                     self.photos[p] = self.client.photo(p) or self.photos[p]
         return out
 
-    def _save_site(self, kw: dict, site: dict) -> list[str]:
-        """Write ``site`` into ``astro-id.json`` of every local folder of the scope (existing keys kept)."""
-        from ..config import CONFIG_NAME, Site
+    def _scope_folders(self, kw: dict) -> set[str]:
+        if "path_prefix" in kw:
+            return {kw["path_prefix"]}
+        return {p["path"].replace("\\", "/").rsplit("/", 1)[0]
+                for p in self.client.list_photos(album_id=kw["album_id"], limit=MAX_SCOPE_PHOTOS)}
+
+    def _save_site(self, kw: dict, site: dict, keep: set[str] = frozenset()) -> list[str]:
+        """Write ``site`` into ``astro-id.json`` of every local folder of the scope (existing keys kept), except the
+        ``keep`` folders (they keep the site they have). Add-on mode writes the folder's data-home entry instead
+        (``config.config_target``), seeded from a file beside the photos, which stays as it is."""
+        from ..config import Site
         from ..site import merge_config
 
-        if "path_prefix" in kw:
-            facet_folders = {kw["path_prefix"]}
-        else:
-            facet_folders = {p["path"].replace("\\", "/").rsplit("/", 1)[0]
-                             for p in self.client.list_photos(album_id=kw["album_id"], limit=MAX_SCOPE_PHOTOS)}
         written = []
-        for ff in sorted(facet_folders):
+        for ff in sorted(self._scope_folders(kw) - set(keep)):
             local = Path(self.local(ff + "/x")).parent
             if not local.is_dir():
                 continue
-            path = local / CONFIG_NAME
+            path = cfgmod.config_target(local)
             try:
-                existing = cfgmod.load_config(path) if path.exists() else {}
+                existing = cfgmod.load_config(cfgmod.find_config(local))
             except (OSError, ValueError):
                 existing = {}
             merged = merge_config(existing, Site(site["lat"], site["lon"], site["elev_m"], site["name"]))
@@ -831,6 +1268,14 @@ class App:
         exp = export_options(b.get("export"))
         if exp is not None:
             extra["export"] = exp                    # Export's options (panel step 6)
+        sk = skip_choice(b.get("skip"))
+        if sk is not None and self.grants:
+            extra["skip"] = sk                       # standalone: photos marked "skip" / "solve anyway" (0.4.0)
+        if self.grants and paths:
+            # standalone: a clock warning holds for the offset it was found with; another offset clears it (T02)
+            cw = (self.folder_config(paths[0]) or {}).get("clock_warning")
+            if isinstance(cw, dict) and cw.get("offset") != _offset_key(opts.offset):
+                extra["clock_warning"] = None
         out = {"written": save_folder_config(sorted({str(Path(self.local(p)).parent) for p in paths}), opts, extra),
                "album": None}
         if b.get("album_id") not in (None, ""):
@@ -855,20 +1300,113 @@ class App:
             if self.restarting:
                 raise ValueError(UPDATING)
             if self.job.running:
-                raise ValueError("a solve is already running")
+                raise ValueError(self.running_words() if self.grants else "a solve is already running")
             self.job = job = Job()
+            job.paths = list(paths)
+            job.label = (self.loaded or {}).get("label") or ""
             job.min_confidence = opts.min_confidence
             job.running = True
         threading.Thread(target=self._run, args=(job, paths, opts), name="astro-solve", daemon=True).start()
         return {"started": len(paths), "write": False}
 
+    def _row_saver(self, job: Job, back: dict, opts):
+        """Standalone (folders on disk): the solve's ``emit``. Each finished photo is saved at once (its sidecar:
+        object tags at the folder's cut, the status tag, the sky labels) and reported as a ``row`` event the page draws
+        in its table; a failed frame is not written. A Stop asked for (``job.stop``) ends the run here, between two
+        photos. Facet mode never uses it: there the user reviews, then ``api/save`` writes."""
+        def emit(ev: dict) -> None:
+            fr = ev.pop("result", None) if ev.get("event") == "photo" else None
+            job.emit(ev)
+            if fr is None:
+                if job.stop:
+                    raise StopSolve()
+                return
+            fp = back.get(ev.get("path"), ev.get("path"))
+            row = review_rows([fp], {fp: fr})[0]
+            saved, err = False, None
+            if row["status"] != "failed":
+                try:
+                    rep = apply_results(self._ctx_for(job), {fp: fr})
+                    err = next((r.get("error") for r in rep if r.get("error")), None)
+                    saved = err is None
+                except Exception as exc:     # one photo that cannot be written never stops the run
+                    err = str(exc) or type(exc).__name__
+            store = getattr(self._src(), "store", None)
+            tags = store.tags(fp) if saved and store is not None else None
+            row["sky"] = sky_summary(fr.get("annotations"), job.min_confidence, tags) if fr.get("solved") else None
+            with job.lock:
+                job.results[fp] = fr
+                if saved:
+                    job.saved_paths.add(fp)
+                    job.saved = True
+            job.emit({"event": "row", "row": row, "saved": saved, "save_error": err})
+            if job.stop:
+                raise StopSolve()
+        return emit
+
+    def _keep_clock_warning(self, paths: list[str], tf: dict, offset) -> None:
+        """Standalone: "the sky was below the horizon at the camera's time" stays with the folder (its astro-id.json
+        ``clock_warning``) until the offset changes, so a reload or a restart still shows it (findings T01, T02)."""
+        from ..session import SessionOptions, save_folder_config
+
+        warn = ({"sky_below": int(tf["sky_below"]), "files": tf.get("sky_below_files") or [], "offset": _offset_key(offset)}
+                if tf and tf.get("sky_below") else None)
+        folders = sorted({str(Path(self.local(p)).parent) for p in paths})
+        try:
+            save_folder_config(folders, SessionOptions(), {"clock_warning": warn})
+        except (OSError, ValueError) as exc:     # a warning that cannot be kept is no failure of the solve
+            log.warning("clock warning not kept: %s", exc)
+
+    def stop(self, _q, _b):
+        """``POST api/stop`` (standalone): end the running solve after the photo being solved; photos done stay saved."""
+        if not self.job.running:
+            return {"stopping": False}
+        self.job.stop = True
+        return {"stopping": True}
+
+    def _finish_stopped(self, job: Job, paths: list[str], opts, t0: float) -> None:
+        """The done summary of a solve stopped by the user, from the photos it finished."""
+        from ..cull import cull_session
+
+        res = dict(job.results)
+        frames = [res[p] for p in paths if p in res]
+        cull = cull_session({p: (res.get(p) or {}).get("quality") for p in res}, opts.cull,
+                            {p: bool((res.get(p) or {}).get("solved")) for p in res})
+        job.done = {"event": "done", "stopped": True, "total": len(paths),
+                    "solved": sum(1 for r in frames if r.get("solved") and r.get("solver") != "stack-copy"),
+                    "stack_copies": sum(1 for r in frames if r.get("solver") == "stack-copy"),
+                    "failed": sum(1 for r in frames if not r.get("solved")),
+                    "elapsed_s": round(time.monotonic() - t0, 1),
+                    "cull": {"reference": cull["reference"], "rule": cull["rule"],
+                             "frames": {p: {"decision": v["decision"], "reasons": v["reasons"]}
+                                        for p, v in cull["frames"].items()}},
+                    "quality": {fp: fr.get("quality") for fp, fr in res.items()},
+                    "solved_by_path": {fp: bool(fr.get("solved")) for fp, fr in res.items()},
+                    "review": review_rows([p for p in paths if p in res], res),
+                    "time_fit": time_fit(res, opts.offset)}
+        if self.grants:   # bug hunt 2, R2-04: a stopped run keeps its clock warning as a finished one does (T02)
+            self._keep_clock_warning(paths, job.done["time_fit"], opts.offset)
+            self._keep_run(job, paths)
+        job.emit({"event": "stopped", "done": len(frames), "total": len(paths)})
+
     def _run(self, job: Job, paths: list[str], opts) -> None:
-        """Solve only. Nothing goes to Facet here: the user reviews the results, then ``api/save`` writes them."""
+        """Solve only. Nothing goes to Facet here: the user reviews the results, then ``api/save`` writes them.
+        Standalone: each photo is saved as it finishes (``_row_saver``)."""
         from ..session import run_session
 
+        t0 = time.monotonic()
         try:
             back = {self.local(p): p for p in paths}
-            done = run_session(list(back), opts, job.emit)
+            if self.grants:
+                opts.include_results = True
+                emit = self._row_saver(job, back, opts)
+            else:
+                emit = job.emit
+            try:
+                done = run_session(list(back), opts, emit)
+            except StopSolve:
+                self._finish_stopped(job, paths, opts, t0)
+                return
             job.results = {back[lp]: fr for lp, fr in (done.get("results") or {}).items() if lp in back}
             job.done = {k: v for k, v in done.items() if k != "results"}
             job.done["cull"]["frames"] = {back.get(k, k): v for k, v in job.done["cull"]["frames"].items()}
@@ -876,9 +1414,12 @@ class App:
             job.done["solved_by_path"] = {fp: bool(fr.get("solved")) for fp, fr in job.results.items()}
             job.done["review"] = review_rows(paths, job.results)
             job.done["time_fit"] = time_fit(job.results, opts.offset)
+            if self.grants:
+                self._keep_clock_warning(paths, job.done["time_fit"], opts.offset)
+                self._keep_run(job, paths)
         except Exception as exc:   # surfaced to the page
             log.exception("solve job failed")
-            job.error = f"{type(exc).__name__}: {exc}"
+            job.error = plain_error(exc)
         finally:
             job.running = False
 
@@ -980,6 +1521,8 @@ class App:
                 raise ValueError("no such album")
             out = {"count": a.get("photo_count"), "name": a.get("name"), "smart": bool(a.get("is_smart")),
                    "setup": self.album_config(aid) is not None}
+            if self.grants:      # a local album's items may be folders: count its photos inside granted folders
+                out["count"] = len(self.client.list_photos(album_id=aid, limit=MAX_SCOPE_PHOTOS))
             path = b.get("path")
             if isinstance(path, str) and path and not out["smart"]:
                 # a photo opened from an album: Facet's context names the photo, not the album; is it in this one?
@@ -996,7 +1539,9 @@ class App:
     def _export_source(self, path: str):
         """(payload, local image) for one photo: the last solve's result when it has the photo, else the sky labels
         stored in Facet. Raises ValueError with a plain reason when there is nothing to draw."""
-        fr = self.job.results.get(path) if not self.job.running else None
+        # standalone: the labels saved beside the photo are the only source (every solved photo is saved as it
+        # finishes; after an Undo there is nothing to draw, finding U02)
+        fr = self.job.results.get(path) if not self.job.running and not self.grants else None
         if isinstance(fr, dict) and fr.get("solved") and isinstance(fr.get("annotations"), dict):
             return fr["annotations"], fr.get("file") or self.local(path)
         if not self.client.features().get("annotations_read"):
@@ -1010,7 +1555,8 @@ class App:
         mine = next((r.get("payload") for r in rows if r.get("source") in (ANNOTATION_SOURCE, self.addon_id)
                      and isinstance(r.get("payload"), dict)), None)
         if not mine or not mine.get("items"):
-            raise ValueError("no sky labels: plate solve it, then Save to Facet")
+            raise ValueError("no sky labels saved for this photo: plate solve it first" if self.grants
+                             else "no sky labels: plate solve it, then Save to Facet")
         return mine, self.local(path)
 
     def export(self, _q, b):
@@ -1033,7 +1579,7 @@ class App:
             opts = {"lines": o.get("lines", True), "scores": o.get("scores", False), "legend": o.get("legend", True)}
             view = b.get("view") if isinstance(b.get("view"), dict) else {}
             job = {"running": True, "total": len(paths), "done": 0, "current": None, "written": [], "errors": [],
-                   "folders": []}
+                   "folders": [], "replaced": 0}
             self.export_job = job
             threading.Thread(target=self._export_run, args=(job, paths, view, opts), name="astro-export",
                              daemon=True).start()
@@ -1064,14 +1610,16 @@ class App:
                     payload, src = self._export_source(p)
                     src = Path(src)
                     od = default_overlay_dir(src.parent)
-                    r = render(src, od / self._export_name(src), payload, view, **opts)
+                    dest = od / self._export_name(src)
+                    if dest.exists():
+                        job["replaced"] += 1       # an older copy is overwritten: the page says so (finding E01)
+                    r = render(src, dest, payload, view, **opts)
                     job["written"].append({"path": p, "out": r["out"], "items": r["items"]})
                     f = str(od).replace(chr(92), "/")
                     if f not in job["folders"]:
                         job["folders"].append(f)
                 except Exception as exc:   # one photo never stops the export
-                    job["errors"].append({"path": p, "error": str(exc) if isinstance(exc, ValueError)
-                                          else f"{type(exc).__name__}: {exc}"})
+                    job["errors"].append({"path": p, "error": plain_error(exc)})
                 job["done"] += 1
         finally:
             job["current"] = None
@@ -1147,6 +1695,331 @@ class App:
         out["annotations"] = self.ctx.mode
         return out
 
+    # ------------------------------------------------- local folders (LOCAL_ROUTES) ---
+    @staticmethod
+    def _norm_key(text: str) -> str:
+        from ..sources.local import normalize_path
+
+        p = Path(normalize_path(text))
+        try:
+            p = p.resolve()
+        except OSError:
+            pass
+        return p.as_posix()
+
+    @staticmethod
+    def _paths_arg(b: dict, key: str = "paths", required: bool = True) -> list[str]:
+        v = b.get(key)
+        if v is None and not required:
+            return []
+        if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v) or (required and not v):
+            raise ValueError(f"{key} must be a list of paths")
+        if len(v) > MAX_SELECTION:
+            raise ValueError(f"at most {MAX_SELECTION} paths at a time")
+        return v
+
+    def _remember(self, b: dict, count: int) -> None:
+        """Record a successful local load in the recent list (``path_prefix`` or ``album_id`` loads only).
+        The path is one the guarded listing just accepted, so a recent entry never names a folder the user did
+        not choose."""
+        meta = b.get("loaded")
+        label = meta.get("label") if isinstance(meta, dict) else None
+        label = label if isinstance(label, str) and label else None
+        if count <= 0:          # an empty folder is not worth coming back to
+            return
+        try:
+            if b.get("path_prefix") not in (None, ""):
+                key = self._norm_key(str(b["path_prefix"]))
+                self._src().add_recent((label or key.rsplit("/", 1)[-1] or key)[:300], "folder",
+                                       {"path_prefix": key}, count)
+            elif b.get("album_id") not in (None, ""):
+                aid = int(b["album_id"])
+                name = next((a.get("name") for a in self._src().albums() if a.get("id") == aid), None)
+                self._src().add_recent((label or name or f"album {aid}")[:300], "album", {"album_id": aid}, count)
+        except (ValueError, TypeError, FacetError) as exc:     # the load worked; a lost recent entry is no failure
+            log.warning("recent loads: not recorded (%s)", exc)
+
+    def _local_load(self, scope: dict, label: str | None = None) -> dict:
+        """Load a folder or an album after the user asked for it (album load, recent "load again", "use this
+        folder"): grant its folders first (``allow_root`` / ``grant_album``), then list, remember and hold the set
+        as api/photos does."""
+        src = self._src()
+        note = None
+        if scope.get("album_id") not in (None, ""):
+            self._album_key(scope["album_id"])
+            aid = int(scope["album_id"])
+            g = src.grant_album(aid)
+            if g["missing"]:
+                note = f"{len(g['missing'])} album item(s) no longer exist and were skipped"
+            name = next((a.get("name") for a in src.albums() if a.get("id") == aid), None) or f"album {aid}"
+            body: dict = {"album_id": aid}
+            label = label or name
+            album = {"id": aid, "name": name}
+        elif isinstance(scope.get("path_prefix"), str) and scope["path_prefix"]:
+            root = src.allow_root(scope["path_prefix"])
+            body = {"path_prefix": root.as_posix()}
+            label = label or root.name or root.as_posix()
+            album = None
+        else:
+            raise ValueError("a load is a folder (path_prefix) or an album (album_id)")
+        b = {**body, "loaded": {"key": "local:" + json.dumps(body, sort_keys=True), "label": label, "album": album}}
+        out = self.list_photos({}, b)
+        out["loaded"] = self.loaded
+        if note:
+            out["note"] = note
+        return out
+
+    def recent(self, _q, _b):
+        """``GET api/recent``: the newest 20 loads (folder or album), newest first; a folder entry also says how many
+        of its photos have sky labels saved (``solved``, from the index of the sidecars)."""
+        out = []
+        store = getattr(self._src(), "store", None)
+        state = getattr(self._src(), "folder_state", None)
+        for r in self._src().recent_loads():
+            pp = (r.get("scope") or {}).get("path_prefix") if isinstance(r.get("scope"), dict) else None
+            if r.get("kind") == "folder" and isinstance(pp, str) and callable(state):
+                # recounted now: an entry recorded under an older rule (subfolders loaded too) shows what a load
+                # gives today, and a folder with no photos left is not offered (findings H01, P01)
+                st = state(pp)
+                if st is not None and st["count"] == 0:
+                    continue
+                r = {**r, "missing": st is None}
+                from ..sources.local import IMAGE_EXT
+                if st is None and Path(pp).suffix.lower() in IMAGE_EXT:
+                    r["photo"] = True     # a single photo loaded by itself (P01: not called a folder)
+                if st is not None:
+                    r.update(count=st["count"], site=st["site"], time=st["time"])
+                if st is not None and not st.get("photo"):
+                    # the label files beside photos that still exist (R2-10, P01): the folder's own count
+                    from ..sources.local import _sidecars_beside_photos, is_export_folder
+                    if is_export_folder(Path(pp)):
+                        continue      # an Export folder is not a night (R2-16)
+                    r["solved"] = _sidecars_beside_photos(Path(pp))
+                elif store is not None and hasattr(store, "labeled_count"):
+                    r["solved"] = store.labeled_count(pp, ANNOTATION_SOURCE)
+            out.append(r)
+        return {"recent": out}
+
+    def local_view(self, _q, b):
+        """``POST api/local/view {path, width, view?, lines?, scores?}`` (standalone viewer): the sky labels saved for
+        one photo of the held folder, laid out for a display ``width`` CSS pixels wide (``export.screen_layout``: the
+        Export filter and collision pass at screen size), plus the photo's legend and grade. Reads the sidecar only;
+        nothing is solved or written."""
+        from ..export import screen_layout
+
+        path = b.get("path")
+        if not isinstance(path, str) or path not in self.photos:
+            raise ValueError("that photo is not in the loaded folder")
+        try:
+            width = int(b.get("width") or 0)
+        except (TypeError, ValueError):
+            raise ValueError("width must be a number") from None
+        rows = self.client.annotations(path)
+        mine = next((r.get("payload") for r in rows if r.get("source") in (ANNOTATION_SOURCE, self.addon_id)
+                     and isinstance(r.get("payload"), dict)), None)
+        if not mine or not mine.get("items"):
+            return {"path": path, "labels": None}
+        view = sky_view(b.get("view")) or {}
+        lay = screen_layout(mine, view, width, lines=b.get("lines") is not False, scores=b.get("scores") is True)
+        img = mine.get("image") if isinstance(mine.get("image"), dict) else {}
+        return {"path": path, "labels": lay, "legend": mine.get("legend"),
+                "grade": (mine.get("quality") or {}).get("grade") if isinstance(mine.get("quality"), dict) else None,
+                "image": {"width": img.get("width"), "height": img.get("height")},
+                "groups": [{k: g.get(k) for k in ("id", "label", "default") if k in g}
+                           for g in mine.get("groups") or [] if isinstance(g, dict)],
+                "score": mine.get("score")}
+
+    def behind(self, paths) -> bool:
+        """Standalone: ``paths`` (from a page) name a photo that is not in the held folder, while one is held: the page
+        is behind (another tab or window loaded another folder)."""
+        return bool(self.photos) and isinstance(paths, list) and any(
+            isinstance(p, str) and p not in self.photos for p in paths)
+
+    def behind_words(self) -> str:
+        label = (self.loaded or {}).get("label") or "another folder"
+        return (f"This page is behind: astro-id now holds {label} (loaded in another tab or window). "
+                "Refresh this page (F5) to work on it; nothing was changed.")
+
+    def local_at(self, _q, b):
+        """``POST api/local/at {at}``: remember where the page is (the folder and the open photo, as the page encodes
+        them) so F5, also after a restart, opens the same place while the address stays the bare port. Opens and
+        grants nothing: a reload sends the folder back through ``api/pick/use`` like a typed path."""
+        at = b.get("at")
+        if not isinstance(at, str) or len(at) > 8192:
+            raise ValueError("at must be a short text")
+        self.at = at
+        if self.at_file is not None:
+            try:
+                self.at_file.parent.mkdir(parents=True, exist_ok=True)
+                self.at_file.write_text(json.dumps({"at": at}), encoding="utf-8")
+            except OSError:
+                pass   # memory only: F5 still works until a restart
+        return {"ok": True}
+
+    def recent_remove(self, _q, b):
+        """``POST api/recent/remove {id}``: take one entry off Previous runs (finding P01: a folder that moved).
+        Nothing on disk changes."""
+        rid = b.get("id")
+        if isinstance(rid, bool) or not str(rid).isdigit():
+            raise ValueError("id must be a number")
+        if not self._src().remove_recent(int(rid)):
+            raise ValueError("no such entry in Previous runs")
+        return self.recent(None, {})
+
+    def recent_load(self, _q, b):
+        """``POST api/recent/load {id}``: load a recent entry again. A user click: it re-grants that folder (or the
+        album's folders) after a restart, as a command-line folder would."""
+        rid = b.get("id")
+        if isinstance(rid, bool) or not str(rid).isdigit():
+            raise ValueError("id must be a number")
+        r = next((x for x in self._src().recent_loads() if x["id"] == int(rid)), None)
+        if r is None:
+            raise ValueError("no such recent load")
+        scope = r.get("scope") if isinstance(r.get("scope"), dict) else {}
+        return self._local_load(scope, r.get("label"))
+
+    def local_sites(self, _q, b):
+        """``GET api/local/sites`` -> ``{sites}`` (saved locations, newest first); ``POST {action: "remove", name}``.
+        A site is added by a confirmed ``api/location`` (Save location), never here."""
+        store = self._src().store
+        if b is None or not b:
+            return {"sites": store.sites()}
+        if b.get("action") != "remove" or not isinstance(b.get("name"), str):
+            raise ValueError('action must be "remove", with the name of a saved location')
+        return {"sites": store.remove_site(b["name"])}
+
+    def local_albums(self, _q, b):
+        """``POST api/local/albums {action, ...}``: the local source's own albums.
+
+        ``list``; ``create {name, paths?}``; ``rename {id, name}``; ``delete {id}``; ``add {id, paths}``;
+        ``remove {id, paths}``; ``setup {id}`` (the saved album setup); ``load {id}`` (grant the album's folders,
+        then load it: a user action, see ``_local_load``). Paths to add must lie inside granted folders (403)."""
+        src = self._src()
+        act = b.get("action") or "list"
+        if act == "list":
+            return {"albums": src.albums()}
+        if act == "create":
+            name = b.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("an album needs a name")
+            aid = src.create_album(name.strip()[:200], self._paths_arg(b, required=False) or None)
+            return {"id": aid, "albums": src.albums()}
+        raw = b.get("id")
+        self._album_key(raw)                       # a number, or ValueError
+        aid = int(str(raw))
+        if act == "rename":
+            name = b.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("an album needs a name")
+            if not src.rename_album(aid, name.strip()[:200]):
+                raise FacetError("no such album", 404)
+            return {"id": aid, "albums": src.albums()}
+        if act == "delete":
+            if not src.delete_album(aid):
+                raise FacetError("no such album", 404)
+            return {"id": aid, "albums": src.albums()}
+        if act == "add":
+            return {"id": aid, "added": src.add_to_album(aid, self._paths_arg(b)), "albums": src.albums()}
+        if act == "remove":
+            return {"id": aid, "removed": src.remove_from_album(aid, self._paths_arg(b)), "albums": src.albums()}
+        if act == "setup":
+            return {"id": aid, "setup": self.album_config(aid)}
+        if act == "load":
+            return self._local_load({"album_id": aid})
+        raise ValueError("action must be list, create, rename, delete, add, remove, setup or load")
+
+    @staticmethod
+    def _pick_tops() -> list[dict]:
+        """Where the folder lister starts: the drives (Windows) or ``/``, and the home folder."""
+        tops: list[dict] = []
+        if os.name == "nt":
+            lister = getattr(os, "listdrives", None)
+            found = lister() if callable(lister) else None
+            if isinstance(found, list):
+                drives = [str(d) for d in found]
+            else:
+                drives = [f"{c}:\\" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if os.path.exists(f"{c}:\\")]
+            tops += [{"name": d.rstrip("\\/"), "path": d.replace("\\", "/")} for d in drives]
+        else:
+            tops.append({"name": "/", "path": "/"})
+        try:
+            tops.append({"name": "Home", "path": Path.home().as_posix()})
+        except (OSError, RuntimeError):
+            pass
+        return tops
+
+    def pick(self, _q, b):
+        """``POST api/pick {path?}``: the in-page folder lister. No ``path``: where to start (drives, home). With a
+        folder: its sub folders (names and paths; links and hidden ones left out) and how many photos it holds
+        directly. Never file names or contents, and it never grants: only ``api/pick/use`` does."""
+        from ..sources.local import IMAGE_EXT
+
+        roots = [r for r in self._src().root_keys() if Path(r).is_dir()]   # folders only: a single-photo root is no folder
+        path = b.get("path")
+        if path in (None, ""):
+            return {"path": None, "parent": None, "dirs": self._pick_tops(), "images": 0, "roots": roots}
+        if not isinstance(path, str):
+            raise ValueError("path must be a string")
+        key = self._norm_key(path)
+        p = Path(key)
+        if not p.is_dir():
+            raise ValueError("not a folder")
+        dirs: list[dict] = []
+        images = 0
+        try:
+            entries = sorted(os.scandir(p), key=lambda e: e.name.lower())
+        except OSError:
+            raise ValueError("this folder cannot be listed (no permission, or it is gone)") from None
+        for e in entries:
+            if e.name.startswith("."):
+                continue
+            try:
+                if e.is_symlink() or e.is_junction():
+                    continue
+                if e.is_dir(follow_symlinks=False):
+                    dirs.append({"name": e.name, "path": (p / e.name).as_posix()})
+                elif e.is_file(follow_symlinks=False) and Path(e.name).suffix.lower() in IMAGE_EXT:
+                    images += 1
+            except OSError:
+                continue
+        parent = p.parent.as_posix() if p.parent != p else None
+        return {"path": key, "parent": parent, "dirs": dirs[:MAX_PICK_DIRS], "truncated": len(dirs) > MAX_PICK_DIRS,
+                "images": images, "granted": any(key == r or key.startswith(r.rstrip("/") + "/") for r in roots),
+                "roots": roots}
+
+    def pick_use(self, _q, b):
+        """``POST api/pick/use {path, load?}``: "use this folder", the user's explicit choice. Grants the folder (or
+        one photo) to the source (``allow_root``); with ``load: true`` it is loaded at once, as api/photos would."""
+        from ..sources.local import IMAGE_EXT
+
+        path = b.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError("path required")
+        p = Path(self._norm_key(path))
+        if p.is_file() and p.suffix.lower() not in IMAGE_EXT:
+            raise ValueError("choose a folder or a photo")
+        root = self._src().allow_root(str(p))
+        out: dict = {"root": root.as_posix(), "roots": self._src().root_keys()}
+        if b.get("load") is True:
+            out.update(self._local_load({"path_prefix": root.as_posix()}))
+        return out
+
+    def pick_native(self, _q, b):
+        """``POST api/pick/native {start?}``: opens the system folder dialog (File Explorer on Windows) on this
+        computer, then grants and loads the chosen folder as "use this folder" with ``load`` would. Cancel:
+        ``{"cancelled": true}``, nothing granted."""
+        from ..sources import native_pick
+
+        start = b.get("start")
+        start = start if isinstance(start, str) and start and Path(start).is_dir() else None
+        try:
+            path = native_pick.choose_folder("Choose a folder of photos", start)
+        except RuntimeError as exc:
+            raise ValueError(f"{exc}; type a folder path instead (bottom of the box)") from None
+        if not path:
+            return {"cancelled": True}
+        return self.pick_use(_q, {"path": path, "load": True})
+
     ROUTES = {("GET", "api/state"): "state", ("GET", "api/albums"): "albums", ("GET", "api/job"): "job_state",
               ("POST", "api/photos"): "list_photos", ("POST", "api/scope"): "scope", ("POST", "api/location"): "location",
               ("POST", "api/preview"): "preview", ("POST", "api/save-config"): "save_config",
@@ -1157,10 +2030,23 @@ class App:
               ("POST", "api/restart"): "restart", ("GET", "api/loaded"): "loaded_set",
               ("POST", "api/undo"): "undo"}
     BINARY = {("GET", "api/thumb"): "thumb"}
+    # only for a source that grants folders (``App.grants``, local folders); 404 for a Facet source
+    LOCAL_ROUTES = {("POST", "api/pick"): "pick", ("POST", "api/pick/use"): "pick_use",
+                    ("POST", "api/pick/native"): "pick_native",
+                    ("POST", "api/local/albums"): "local_albums", ("GET", "api/recent"): "recent",
+                    ("GET", "api/local/sites"): "local_sites", ("POST", "api/local/sites"): "local_sites",
+                    ("POST", "api/recent/load"): "recent_load", ("POST", "api/local/view"): "local_view",
+                    ("POST", "api/stop"): "stop", ("POST", "api/recent/remove"): "recent_remove",
+                    ("POST", "api/local/at"): "local_at", ("POST", "api/local/tab"): "local_tab",
+                    ("POST", "api/local/geocode"): "local_geocode"}
+
+
+class _QuietThreadingServer(keeper.QuietServerMixin, ThreadingHTTPServer):
+    """ThreadingHTTPServer that drops a client's hang-up quietly (keeper.QuietServerMixin)."""
 
 
 class _Base(BaseHTTPRequestHandler):
-    """Shared transport: JSON helpers, POST body parsing, route dispatch. No cookies anywhere."""
+    """Shared transport: JSON helpers, POST body parsing, route dispatch. The standalone handler sets one cookie (the access secret); the add-on handler none."""
 
     server_version = "astro-id"
     csp = STANDALONE_CSP
@@ -1209,12 +2095,28 @@ class _Base(BaseHTTPRequestHandler):
         q = parse_qs(urlparse(self.path).query)
         binary = App.BINARY.get((method, rel))
         name = App.ROUTES.get((method, rel))
+        if name is None and app.grants:
+            name = App.LOCAL_ROUTES.get((method, rel))
         if name is None and binary is None:
             return self._send(404, b"not found", "text/plain")
         try:
             if binary:
                 data, ctype = getattr(app, binary)(q, body)
                 return self._send(200, data, ctype)
+            seq = body.get("seq") if isinstance(body, dict) else None
+            if method == "POST" and app.grants:
+                why = app.tab_refusal(name or "", body if isinstance(body, dict) else {}, self.headers.get("X-Astro-Tab"))
+                if why:
+                    return self._json(409, {"error": why, "tab": True})
+            if app.grants and app.is_load(name, body if isinstance(body, dict) else {}) and app.job.running:
+                # one folder at a time: a solve running on the held folder is not left behind by a load (S04)
+                return self._json(409, {"error": app.running_words(), "solving": True})
+            if (app.grants and isinstance(body, dict) and name != "local_albums" and body.get("album_id") in (None, "")
+                    and not app.is_load(name, body) and app.behind(body.get("paths"))):
+                # bug hunt 2, R2-01: a tab still showing another folder must not mix its photos into the held one
+                return self._json(409, {"error": app.behind_words(), "behind": True})
+            if app.grants and isinstance(seq, int) and not isinstance(seq, bool) and app.is_load(name, body):
+                return self._json(200, app.seq_load(seq, lambda: getattr(app, name)(q, body)))
             self._json(200, getattr(app, name)(q, body))
         except KeyError as exc:
             if binary:
@@ -1223,10 +2125,14 @@ class _Base(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._json(400, {"error": str(exc)})
         except FacetError as exc:
-            self._json(502, {"error": str(exc), "status": exc.status})
+            # a local source's own refusals (403 outside the chosen folders, 404, 409, 415) keep their code; a
+            # Facet's answer stays a 502 (the upstream failed) as before
+            st = exc.status
+            code = st if app.grants and isinstance(st, int) and 400 <= st < 500 else 502
+            self._json(code, {"error": str(exc), "status": exc.status})
         except Exception as exc:   # pragma: no cover - surfaced to the page
             log.exception("serve: %s failed", rel)
-            self._json(500, {"error": f"{type(exc).__name__}: {exc}"})
+            self._json(500, {"error": plain_error(exc)})
 
     def _loopback_host(self) -> bool:
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
@@ -1236,42 +2142,140 @@ class _Base(BaseHTTPRequestHandler):
         return True
 
 
+COOKIE = "astro_id"
+
+
+def _cookie_secret(header: str | None) -> str | None:
+    """The ``astro_id`` value of a Cookie header, or None."""
+    for part in (header or "").split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == COOKIE and v:
+            return v
+    return None
+
+
+def _plain_page(title: str, text: str) -> bytes:
+    """A small HTML page for a refusal the user sees in the address bar (never a bare "not found", finding D02)."""
+    return ("<!doctype html><meta charset=utf-8><title>astro-id</title><body style=\"font:15px/1.5 system-ui,sans-serif;"
+            f"max-width:40em;margin:3em auto;padding:0 1em\"><h1 style=\"font-size:18px\">{title}</h1><p>{text}</p>"
+            ).encode("utf-8")
+
+
 def make_handler(app: App, secret: str):
-    """Standalone mode: the per-start secret path prefix, loopback Host, no foreign Origin on writes."""
+    """Standalone mode: the address is the bare port (``http://127.0.0.1:<port>/``). The secret is an HttpOnly,
+    SameSite=Strict cookie, set only on a top-level load the user typed or bookmarked (``Sec-Fetch-Site: none``),
+    Jupyter style; every other request needs the cookie. Loopback Host, and no foreign Origin on writes, as before.
+    The older ``/<secret>/`` address still works and forwards to the bare one with the cookie set."""
     prefix = f"/{secret}/"
+    set_cookie = f"{COOKIE}={secret}; Path=/; HttpOnly; SameSite=Strict"
 
     class Handler(_Base):
         app_box = {"app": app}
 
+        def _port_url(self) -> str:
+            return f"http://127.0.0.1:{self.server.server_address[1]}/"
+
         def _guard(self) -> str | None:
+            """The route under the site root ("" = the page), or None when the request was answered here."""
             if not self._loopback_host():
                 return None
             u = urlparse(self.path)
-            if not u.path.startswith(prefix) and u.path != prefix.rstrip("/"):
-                self._send(404, b"not found", "text/plain")
+            if u.path == "/favicon.ico" and self.command in ("GET", "HEAD"):   # browsers ask for it: no icon, no 404
+                self._send(204, b"", "text/plain")
                 return None
-            return u.path[len(prefix):] if u.path.startswith(prefix) else ""
+            if u.path.startswith(prefix) or u.path == prefix.rstrip("/"):
+                rel = u.path[len(prefix):] if u.path.startswith(prefix) else ""
+                if rel in ("", "index.html") and self.command == "GET":
+                    # an address printed by an older version: the bare port, with the cookie, from now on
+                    self._send(302, b"", "text/plain", {"Location": "/", "Set-Cookie": set_cookie})
+                    return None
+                return rel
+            got = _cookie_secret(self.headers.get("Cookie"))
+            ok = got is not None and hmac.compare_digest(got.encode("utf-8"), secret.encode("utf-8"))
+            rel = u.path[1:]
+            if ok:
+                return rel
+            if self.command == "GET" and rel in ("", "index.html") and self._typed_navigation():
+                # the user typed or bookmarked the address (or refreshed it): the page, and the cookie that opens the
+                # rest. Another site's link, frame or fetch is not "none" and never gets it.
+                self._cookie_now = True
+                return rel
+            if self.command == "GET" and self.headers.get("Sec-Fetch-Mode") in (None, "navigate") and not rel.startswith("api/"):
+                url = self._port_url()
+                self._send(403, _plain_page("Open astro-id from the address bar",
+                                            f'Type <b>{url}</b> in the address bar (or refresh this page) to open '
+                                            f'astro-id. If it does not open, start <code>astro-id serve</code> again.'),
+                           "text/html; charset=utf-8")
+                return None
+            self._send(403, json.dumps({"error": "astro-id needs the page opened from its address: "
+                                                 f"type {self._port_url()} in the address bar"}).encode("utf-8"),
+                       "application/json")
+            return None
+
+        def _typed_navigation(self) -> bool:
+            """A top-level page load the user started: typed, bookmarked or refreshed (``Sec-Fetch-Site: none``), or a
+            link clicked on a page of this same computer (``same-site``/``same-origin``: localhost on another port,
+            such as the Mission Control dev page). A page of another site never qualifies, nor a frame or a fetch."""
+            return (self.headers.get("Sec-Fetch-Site") in ("none", "same-site", "same-origin")
+                    and self.headers.get("Sec-Fetch-Mode") == "navigate"
+                    and self.headers.get("Sec-Fetch-Dest") == "document")
 
         def do_GET(self):
+            self._cookie_now = False
             rel = self._guard()
             if rel is None:
                 return
             if rel in ("", "index.html"):
-                return self._send(200, page_html(), "text/html; charset=utf-8")
+                extra = {"Set-Cookie": set_cookie} if self._cookie_now else None
+                return self._send(200, page_html(local=bool(app.grants)), "text/html; charset=utf-8", extra)
+            if self.command == "GET" and not rel.startswith("api/") and self.headers.get("Sec-Fetch-Mode") == "navigate":
+                # an address left from somewhere else (an old tab, a typo): the page, never a bare "not found" (D02)
+                return self._send(302, b"", "text/plain", {"Location": "/"})
             self._dispatch("GET", rel, {})
 
         def do_POST(self):
+            self._cookie_now = False
             rel = self._guard()
             if rel is None:
                 return
             origin = self.headers.get("Origin")
-            if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost", "::1"):
-                return self._send(403, b"forbidden origin", "text/plain")
+            if origin:
+                # the page itself only: a loopback host on this server's port. SameSite=Strict counts every port on
+                # localhost as the same site, so the port is checked too (review 2026-12-05: another local app's page
+                # must not write here with the cookie)
+                o = urlparse(origin)
+                try:
+                    oport = o.port or (443 if o.scheme == "https" else 80)
+                except ValueError:
+                    oport = -1
+                if o.hostname not in ("127.0.0.1", "localhost", "::1") or oport != self.server.server_address[1]:
+                    return self._send(403, b"forbidden origin", "text/plain")
             body = self._read_json()
             if body is not None:
                 self._dispatch("POST", rel, body)
 
     return Handler
+
+
+def panel_secret(folder: Path | None) -> str:
+    """The standalone server's secret, kept in ``folder`` (the app's data folder) so a restart keeps it and a page
+    refreshed after a restart still opens (finding D02). A new one when it cannot be read or written."""
+    if folder is None:
+        return secrets.token_urlsafe(18)
+    f = Path(folder) / "panel-secret"
+    try:
+        old = f.read_text(encoding="utf-8").strip()
+        if re.fullmatch(r"[A-Za-z0-9_-]{20,64}", old):
+            return old
+    except OSError:
+        pass
+    new = secrets.token_urlsafe(18)
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(new, encoding="utf-8")
+    except OSError:
+        pass
+    return new
 
 
 def make_addon_handler(app_box: dict, addon_id: str, launch_secret: str):
@@ -1345,18 +2349,28 @@ def make_addon_handler(app_box: dict, addon_id: str, launch_secret: str):
     return Handler
 
 
-def build(args, client: FacetClient | None = None, ledger: Ledger | None = None, secret: str | None = None):
-    """Standalone: (server, url, app); the caller runs ``server.serve_forever()``."""
+def build(args, client: PhotoSource | None = None, ledger: Ledger | None = None, secret: str | None = None):
+    """Standalone: (server, url, app); the caller runs ``server.serve_forever()``. ``client`` is any photo source
+    (astro_id/sources/base.py); none given = the Facet client from the environment."""
     client = client or client_from_env(getattr(args, "facet_url", None))
     ledger = ledger or Ledger(getattr(args, "ledger", None))
     ctx = SyncContext(client=client, ledger=ledger, legacy_db=getattr(args, "legacy_db", None),
                       facet_dir=getattr(args, "facet_dir", None),
                       annotations=not getattr(args, "no_annotations", False)).prepare()
     app = App(client, ledger, ctx, parse_path_map(getattr(args, "path_map", None)))
-    secret = secret or secrets.token_urlsafe(18)
-    server = ThreadingHTTPServer(("127.0.0.1", int(getattr(args, "port", 0) or 0)), make_handler(app, secret))
+    home = Path(str(ledger.path)).parent if getattr(ledger, "path", None) else None
+    secret = secret or panel_secret(home)
+    if home is not None and app.grants:
+        app.at_file = home / "panel-at.json"
+        app.runs_dir = home / "runs"
+        try:
+            at = json.loads(app.at_file.read_text(encoding="utf-8")).get("at")
+            app.at = at if isinstance(at, str) else ""
+        except (OSError, ValueError, AttributeError):
+            pass
+    server = _QuietThreadingServer(("127.0.0.1", int(getattr(args, "port", 0) or 0)), make_handler(app, secret))
     server.daemon_threads = True
-    url = f"http://127.0.0.1:{server.server_address[1]}/{secret}/"
+    url = f"http://127.0.0.1:{server.server_address[1]}/"   # the address is the port; the secret is a cookie
     return server, url, app
 
 
@@ -1394,9 +2408,9 @@ def build_addon(args, env: dict | None = None, client: FacetClient | None = None
     box: dict = {"client": client, "ledger": ledger}
     handler = make_addon_handler(box, aenv.addon_id, aenv.secret)
     if sock is None:
-        server = ThreadingHTTPServer(("127.0.0.1", aenv.port), handler)
+        server = _QuietThreadingServer(("127.0.0.1", aenv.port), handler)
     else:
-        server = ThreadingHTTPServer(("127.0.0.1", 0), handler, bind_and_activate=False)
+        server = _QuietThreadingServer(("127.0.0.1", 0), handler, bind_and_activate=False)
         server.socket.close()
         server.socket = sock
         server.server_address = sock.getsockname()
@@ -1409,6 +2423,9 @@ def finish_addon(args, box: dict, aenv: AddonEnv, update: SelfUpdate | None = No
     keeper's worker (it can restart itself; it takes over the session its predecessor left)."""
     client = box.get("client") or connect(aenv.url, **aenv.credentials)
     ledger = box.get("ledger") or Ledger(getattr(args, "ledger", None))
+    # Add-on mode keeps each folder's setup and report in its own data folder (beside the ledger), never beside
+    # the photos (owner decision 2026-12-05; docs/DETAILS.md "Add-on data home").
+    cfgmod.set_data_home(Path(ledger.path).parent)
     ctx = SyncContext(client=client, ledger=ledger, addon=True, addon_id=aenv.addon_id,
                       annotations=not getattr(args, "no_annotations", False)).prepare()
     app = App(client, ledger, ctx, parse_path_map(getattr(args, "path_map", None)), addon_id=aenv.addon_id)

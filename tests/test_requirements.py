@@ -98,6 +98,9 @@ def test_check_facet_rows_with_injected_probe(monkeypatch):
     assert rows["facet_api"]["state"] == R.OK and "object tags" in rows["facet_mode"]["text"]
     old = lambda u: ("0.9", {}, {"annotations_put": True, "tags": True}, True)
     rows = {r["key"]: r for r in R.run_checks(offline=True, facet_url="http://f", facet_probe=old)}
+    assert rows["facet_api"]["state"] == R.WARN          # not reported: unknown, not too old
+    low = lambda u: ("0.9", {"facet_api": 0}, {"annotations_put": True, "tags": True}, True)
+    rows = {r["key"]: r for r in R.run_checks(offline=True, facet_url="http://f", facet_probe=low)}
     assert rows["facet_api"]["state"] == R.FAIL
 
     def down(u):
@@ -116,11 +119,12 @@ def test_feature_mapping_against_fake_facet():
         a = R.facet_assessment(c.status(), c.features())
         assert a["facet_api_ok"] and a["tags"] == "object tags" and a["sky_labels"]
         assert R.requirements_block(c)["ok"] is True or all("Facet" not in p for p in R.requirements_block(c)["problems"])
-    with _fake(OLD_TOOLS) as f:      # annotations but no model D: plain tags, and no facet_api reported
+    with _fake(OLD_TOOLS) as f:      # annotations but no model D: plain tags, and no facet_api reported (unknown, no warning)
         c = connect(f.url, token=TOKEN)
         a = R.facet_assessment(c.status(), c.features())
-        assert a["tags"] == "plain tags" and a["sky_labels"] and a["facet_api_ok"] is False
-        assert "older than Astro needs" in R.facet_problems(c.status(), c.features())[0]
+        assert a["tags"] == "plain tags" and a["sky_labels"] and a["facet_api_ok"] is None
+        assert R.facet_problems(c.status(), c.features()) == []
+        assert "older than Astro needs" in R.facet_problems({"facet_api": 0}, c.features())[0]
     with _fake(ASTRO_TOOLS) as f:    # no annotation tools: plain tags, no sky labels
         c = connect(f.url, token=TOKEN)
         a = R.facet_assessment(c.status(), c.features())

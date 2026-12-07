@@ -9,9 +9,10 @@ Public surface:
 |---|---|---|
 | `bridge.test.js` | test | bridge messages, nonce handling, update plan |
 | `panel.test.js` | test | panel wording, buttons, undo, save lines |
+| `panel-local.test.js` | test | standalone (local folders) controls: picker, albums, recent, errors; Facet mode unchanged |
 
 Depends on: Node 22+, `astro_id/facet/static/`. Used by: CI.
 
 ## Tests
-- Run: `node --test tests/js/bridge.test.js` and `node --test tests/js/panel.test.js`.
+- Run: `node --test tests/js/bridge.test.js` `node --test tests/js/panel.test.js` and `node --test tests/js/panel-local.test.js`.
 - Gaps: no real browser run in CI.
