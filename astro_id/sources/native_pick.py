@@ -16,9 +16,22 @@ _SCRIPT = r"""
 import sys, tkinter as tk
 from tkinter import filedialog
 root = tk.Tk()
-root.withdraw()
+# 0.5.1 (owner: "Browse with File Explorer does not work"): the dialog opened behind the browser. A withdrawn owner
+# cannot keep it on top, and Windows lets only the app in front raise a window. So the owner is a visible, invisible
+# (alpha 0) topmost 1x1 window, and a tap of Alt lifts the foreground lock for this process before it comes forward.
+root.overrideredirect(True)
+root.attributes("-alpha", 0.0)
 root.attributes("-topmost", True)
+root.geometry("1x1+%d+%d" % (root.winfo_screenwidth() // 2, root.winfo_screenheight() // 3))
 root.update()
+try:
+    import ctypes
+    u = ctypes.windll.user32
+    u.keybd_event(0x12, 0, 0, 0)
+    u.keybd_event(0x12, 0, 2, 0)
+    u.SetForegroundWindow(int(root.wm_frame(), 16))
+except Exception:
+    pass
 root.lift()
 root.focus_force()
 p = filedialog.askdirectory(parent=root, title=sys.argv[1], initialdir=sys.argv[2] or None, mustexist=True)
