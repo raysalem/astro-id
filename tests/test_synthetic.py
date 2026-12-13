@@ -149,7 +149,7 @@ def _check_contract(doc: dict):
         if not fr["solved"]:
             assert fr["objects"] == [] and fr["error"]
         for o in fr["objects"]:
-            assert set(o.keys()) == obj_keys
+            assert set(o.keys()) - {"placed"} == obj_keys  # "placed" only on a planet put on its disc
             assert isinstance(o["confidence"], int) and 0 <= o["confidence"] <= 100
             exp = "high" if o["confidence"] >= 80 else "likely" if o["confidence"] >= 65 else "candidate"
             assert o["tier"] == exp

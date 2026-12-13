@@ -192,7 +192,27 @@ def annotation_payload(result: dict):
     if not (isinstance(a, dict) and a.get("version") == 1):
         return _UNSET
     q = result.get("quality")
-    return {**a, "quality": q} if isinstance(q, dict) else dict(a)
+    out = {**a, "quality": q} if isinstance(q, dict) else dict(a)
+    cal = calibration(result)
+    if cal:
+        out["calibration"] = cal
+    return out
+
+
+CALIBRATION_KEYS = ("solver", "solve_source", "grade", "stars", "rms_px", "fov_deg", "center_ra_deg", "center_dec_deg",
+                    "true_time", "time_source", "time_tolerance_min", "best_fit_time", "best_fit_delta_min",
+                    "time_flag", "time_hint", "planet_fit")
+
+
+def calibration(result: dict) -> dict:
+    """0.7.0 owner "share your calibration notes in the viewer for future debug": how the photo was solved and
+    timed (solver, grade, catalog stars, fit error, field, time source and any fitted clock offset) plus the
+    frame's warnings, saved with its labels so the viewer can show them later."""
+    cal = {k: result[k] for k in CALIBRATION_KEYS if result.get(k) not in (None, "", [])}
+    w = [str(x)[:300] for x in (result.get("warnings") or []) if x][:12]
+    if w:
+        cal["warnings"] = w
+    return cal
 
 
 def payload_hash(payload: dict) -> str:

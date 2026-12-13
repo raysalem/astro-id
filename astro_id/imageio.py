@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -59,6 +59,7 @@ class ExifInfo:
     height: int
     exposure_s: float | None
     lens: str | None = None
+    utc_offset: timedelta | None = None  # EXIF OffsetTimeOriginal (36881) or OffsetTime (36880)
 
 
 def _rational(v) -> float | None:
@@ -66,6 +67,21 @@ def _rational(v) -> float | None:
         return float(v)
     except (TypeError, ValueError, ZeroDivisionError):
         return None
+
+
+def _exif_offset(sub) -> timedelta | None:
+    """The camera clock's UTC offset, from OffsetTimeOriginal (36881) or OffsetTime (36880): "+03:00"."""
+    for tag in (36881, 36880):
+        v = sub.get(tag) if sub else None
+        txt = str(v).strip("\x00 ") if v else ""
+        if len(txt) >= 6 and txt[0] in "+-" and txt[3] == ":":
+            try:
+                h, m = int(txt[1:3]), int(txt[4:6])
+            except ValueError:
+                continue
+            if h <= 14 and m < 60:
+                return (1 if txt[0] == "+" else -1) * timedelta(hours=h, minutes=m)
+    return None
 
 
 def read_exif(path: Path) -> ExifInfo:
@@ -84,7 +100,8 @@ def read_exif(path: Path) -> ExifInfo:
             dt = None
     lens = sub.get(42036)
     lens = str(lens).strip("\x00 ") or None if lens else None
-    return ExifInfo(dt, _rational(sub.get(37386)), _rational(sub.get(41989)), w, h, _rational(sub.get(33434)), lens)
+    return ExifInfo(dt, _rational(sub.get(37386)), _rational(sub.get(41989)), w, h, _rational(sub.get(33434)), lens,
+                    _exif_offset(sub))
 
 
 def _read_exif_raw(path: Path) -> ExifInfo:
@@ -96,13 +113,14 @@ def _read_exif_raw(path: Path) -> ExifInfo:
             dto = sub.get(36867)
             dt = datetime.strptime(str(dto), "%Y:%m:%d %H:%M:%S") if dto else None
             fl, f35, et = _rational(sub.get(37386)), _rational(sub.get(41989)), _rational(sub.get(33434))
+            uo = _exif_offset(sub)
     except Exception:
-        dt = fl = f35 = et = None
+        dt = fl = f35 = et = uo = None
     import rawpy
 
     with rawpy.imread(str(path)) as r:
         w, h = r.sizes.iwidth, r.sizes.iheight
-    return ExifInfo(dt, fl, f35, w, h, et)
+    return ExifInfo(dt, fl, f35, w, h, et, utc_offset=uo)
 
 
 def raw_twin(jpg: Path) -> Path | None:

@@ -148,7 +148,8 @@ def preview_one(path: str, opts: SessionOptions) -> dict:
             t = cfgmod.parse_time_flag(hint["time"], out["timezone"])
             out["time_source"] = "facet"
         elif exif.datetime_original is not None:
-            t = true_time(exif.datetime_original, off, out["timezone"])
+            t = true_time(exif.datetime_original, off, out["timezone"], exif.utc_offset,
+                          out["tz_source"] in ("session", "config"))
             out["time_source"] = "config" if out["offset_source"] else "exif"
             if not out["offset_source"]:
                 out["warnings"].append("no clock offset: EXIF time used as is (Sun, Moon, planets capped at candidate)")

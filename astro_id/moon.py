@@ -821,7 +821,8 @@ def _frame_time(path: Path, args):
     if ex.datetime_original is None:
         return None, site, False
     # an EXIF time with no clock_offset stated anywhere is unconfirmed (as for the Sun, Moon and planets in solve)
-    return true_time(ex.datetime_original, cfg.offset, cfg.timezone), site, cfg.time_source != "exif"
+    return (true_time(ex.datetime_original, cfg.offset, cfg.timezone, ex.utc_offset, cfg.timezone_set), site,
+            cfg.time_source != "exif")
 
 
 def run(args) -> int:

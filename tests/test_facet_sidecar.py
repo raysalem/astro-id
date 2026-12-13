@@ -842,3 +842,16 @@ def test_f9_a_raw_and_its_jpg_export_to_different_files(ui, monkeypatch, tmp_pat
     job = {"running": True, "total": 3, "done": 0, "current": None, "written": [], "errors": [], "folders": []}
     app._export_run(job, ["IMG_1.CR2", "IMG_1.JPG", "IMG_2.JPG"], {}, {})
     assert outs == ["IMG_1_cr2_astro.jpg", "IMG_1_jpg_astro.jpg", "IMG_2_astro.jpg"] and not job["errors"]
+
+
+def test_owner_2026_12_13_calibration_notes_are_saved_with_the_labels():
+    """0.7.0 owner "share your calibration notes in the viewer for future debug": the solve and time facts and the
+    frame's warnings travel with the payload (empty values left out); a frame without them adds nothing."""
+    f = frame(quality={"grade": "C"})
+    f.update(solver="astap", grade="C", stars=6, rms_px=9.5, fov_deg=1.56, true_time="2019-06-23T23:30:01-07:00",
+             time_source="exif", best_fit_delta_min=-600, time_flag=None,
+             warnings=["narrow field: the plate solution was checked against only 6 catalog stars (grade C)"])
+    cal = S.annotation_payload(f)["calibration"]
+    assert cal["solver"] == "astap" and cal["stars"] == 6 and cal["best_fit_delta_min"] == -600
+    assert "time_flag" not in cal and cal["warnings"][0].startswith("narrow field")
+    assert "calibration" not in S.annotation_payload(frame(quality={"grade": "A"}))

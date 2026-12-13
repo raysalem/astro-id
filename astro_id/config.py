@@ -46,6 +46,7 @@ class FrameConfig:
     time_override: datetime | None = None  # --time: true local time of this frame (Facet's date)
     policy: TagPolicy | None = None
     solve_source: str = "jpg"  # jpg | raw | auto (see imageio.raw_twin)
+    timezone_set: bool = False  # the zone came from --timezone or the folder's astro-id.json, not a guess
 
 
 @dataclass
@@ -253,4 +254,5 @@ def resolve(folder: Path, offset_flag: str | None, tol_flag: str | None, site_fl
         time_override=t_over,
         policy=policy,
         solve_source=parse_solve_source(solve_source_flag or cfg.get("solve_source")),
+        timezone_set=bool(tz_flag or cfg.get("timezone")),
     )

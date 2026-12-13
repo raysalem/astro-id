@@ -46,6 +46,7 @@ class Obj:
     taggable: bool = True
     style: str = "plain"
     hips: tuple[int, ...] = ()  # star: its HIP id; asterism: member HIP ids
+    placed: str | None = None  # "photo": a planet put on its detected disc by a clear time fit
 
     @property
     def tier(self) -> str:
@@ -65,6 +66,7 @@ class Obj:
             "magnitude": None if self.mag is None or self.level == TP.LEVEL_CONSTELLATION
             else round(float(self.mag), 2),
             "parent": self.parent, "member_of": self.member_of, "taggable": bool(self.taggable),
+            **({"placed": self.placed} if self.placed else {}),
         }
 
 
@@ -78,6 +80,22 @@ class Identification:
     time_flag: str | None = None
     checks: dict = field(default_factory=dict)
     sky: dict | None = None  # sky_check(): does the solved field agree with the time and site? None without a site
+    planet_fit: "PlanetFit | None" = None  # the time a planet pins (planet_best_fit), None without one
+
+
+@dataclass
+class PlanetFit:
+    """The time at which a planet's ephemeris position lands on a bright source next to it."""
+    body: str
+    best_fit_time: datetime
+    delta_min: float  # best_fit_time - photo time
+    uncertainty_min: float  # the fit's position error expressed as time along the planet's track
+    rate_px_h: float  # how fast the planet moves across the frame
+    src_x: float
+    src_y: float
+    clear: bool = False  # one source, far brighter than the frame's stars: safe to place the planet on it
+    outside: bool = False  # off by more than its own uncertainty and the time tolerance (set by identify)
+    applied: bool = False  # the planet was placed on the source and the other bodies use best_fit_time
 
 
 # The solved frame is its own proof that the stars the fit matched were above the horizon when it was taken. When a
@@ -267,56 +285,86 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
                             ra=o.ra, dec=o.dec))
 
     # ---- Sun, Moon, planets (time-dependent)
-    bx, by, _ = bright_sources(sol)
-    checks: dict = {}
-    best_fit = None
+    bx, by, bflux = bright_sources(sol)
     # unconfirmed clock, or a clock the photo itself contradicts: bodies are at most "candidate"
     cap = C.EXIF_TIME_CAP if (time_source not in ("config", "facet") or sky_wrong) else None
-    mid = len(times) // 2
-    for name, key, kind, mag_fb in PLANETS:
-        ra, dec, alt = body_positions(key, times, site)
-        if not trust_horizon:
-            alt = None  # topocentric position kept; no horizon verdict at a time we cannot trust
-        x, y = project(sol, ra, dec)
-        if not in_frame(sol, x[mid:mid + 1], y[mid:mid + 1])[0]:
-            continue
-        if alt is not None and alt.max() < 0:
-            continue
-        mag = body_magnitude(key, t_true, mag_fb)
-        spread = float(np.nanmax(np.hypot(x - x[mid], y - y[mid]))) if np.isfinite(x).all() else 0.0
-        err = math.hypot(sol.local_error(x[mid], y[mid]), spread)
-        sc = local_scale_deg(sol, x[mid], y[mid])
-        bright = mag <= BRIGHT_BODY_MAG
-        if bright:  # Moon, Venus, Jupiter...: must be one of the brightest sources, within 0.5 deg
-            cx_, cy_ = bx, by
-            search = max(3 * err, 0.5 / sc)
-        else:  # Uranus, Neptune, faint Mercury: any detection, but only within the fit error
-            cx_, cy_ = sol.det.x, sol.det.y
-            search = max(3 * err, 2 * psf)
-        sep_deg = None
-        found = False
-        dist_j = None
-        if len(cx_):
-            dist = np.hypot(cx_ - x[mid], cy_ - y[mid])
-            j = int(np.argmin(dist))
-            dist_j = float(dist[j])
-            sep_deg = dist_j * sc
-            found = dist_j <= search
-            checks[name] = {"pred_x": float(x[mid]), "pred_y": float(y[mid]), "src_x": float(cx_[j]),
-                            "src_y": float(cy_[j]), "sep_deg": round(sep_deg, 3), "found": bool(found),
-                            "bright": bright}
-        size = max(psf, spread, (0.25 / sc) if key == "moon" else 0.0)
-        p = C.position_certainty(err if not found else min(err, dist_j), size)
-        dd = 1.0 if found else 0.5 * C.detectability(mag, lim)
-        bonus = 1.1 if (found and bright) else 1.0
-        m = C.horizon_margin(None if alt is None else float(alt.min()))
-        site_cap = None if site is not None else (C.NO_SITE_MOON_CAP if key == "moon" else C.NO_SITE_CAP)
-        caps = [c for c in (cap, site_cap) if c is not None]
-        conf = C.combine(q, p, dd, m, bonus, min(caps) if caps else None)
-        objs.append(Obj(name, kind, conf, float(x[mid]), float(y[mid]), alt_min=None if alt is None else float(alt.min()),
-                        sep_deg=sep_deg, mag=mag, level=TP.LEVEL_BODY, ra=float(ra[mid]), dec=float(dec[mid])))
-        if key == "moon" and found:
-            best_fit = moon_best_fit_time(sol, cx_[j], cy_[j], t_true, site)
+
+    def bodies(t_b: datetime):
+        """Sun, Moon and planets at time ``t_b``: (objects, checks, Moon best fit, planet fits)."""
+        times_b = window(t_b, tol_min)
+        objs_b: list[Obj] = []
+        checks: dict = {}
+        best_fit = None
+        mid = len(times_b) // 2
+        planet_fits: list[PlanetFit] = []
+        for name, key, kind, mag_fb in PLANETS:
+            ra, dec, alt = body_positions(key, times_b, site)
+            if not trust_horizon:
+                alt = None  # topocentric position kept; no horizon verdict at a time we cannot trust
+            x, y = project(sol, ra, dec)
+            if not in_frame(sol, x[mid:mid + 1], y[mid:mid + 1])[0]:
+                continue
+            if alt is not None and alt.max() < 0:
+                continue
+            mag = body_magnitude(key, t_b, mag_fb)
+            spread = float(np.nanmax(np.hypot(x - x[mid], y - y[mid]))) if np.isfinite(x).all() else 0.0
+            err = math.hypot(sol.local_error(x[mid], y[mid]), spread)
+            sc = local_scale_deg(sol, x[mid], y[mid])
+            bright = mag <= BRIGHT_BODY_MAG
+            if bright:  # Moon, Venus, Jupiter...: must be one of the brightest sources, within 0.5 deg
+                cx_, cy_ = bx, by
+                search = max(3 * err, 0.5 / sc)
+            else:  # Uranus, Neptune, faint Mercury: any detection, but only within the fit error
+                cx_, cy_ = sol.det.x, sol.det.y
+                search = max(3 * err, 2 * psf)
+            sep_deg = None
+            found = False
+            dist_j = None
+            if len(cx_):
+                dist = np.hypot(cx_ - x[mid], cy_ - y[mid])
+                j = int(np.argmin(dist))
+                dist_j = float(dist[j])
+                sep_deg = dist_j * sc
+                found = dist_j <= search
+                checks[name] = {"pred_x": float(x[mid]), "pred_y": float(y[mid]), "src_x": float(cx_[j]),
+                                "src_y": float(cy_[j]), "sep_deg": round(sep_deg, 3), "found": bool(found),
+                                "bright": bright}
+            size = max(psf, spread, (0.25 / sc) if key == "moon" else 0.0)
+            p = C.position_certainty(err if not found else min(err, dist_j), size)
+            dd = 1.0 if found else 0.5 * C.detectability(mag, lim)
+            bonus = 1.1 if (found and bright) else 1.0
+            m = C.horizon_margin(None if alt is None else float(alt.min()))
+            site_cap = None if site is not None else (C.NO_SITE_MOON_CAP if key == "moon" else C.NO_SITE_CAP)
+            caps = [c for c in (cap, site_cap) if c is not None]
+            conf = C.combine(q, p, dd, m, bonus, min(caps) if caps else None)
+            objs_b.append(Obj(name, kind, conf, float(x[mid]), float(y[mid]), alt_min=None if alt is None else float(alt.min()),
+                            sep_deg=sep_deg, mag=mag, level=TP.LEVEL_BODY, ra=float(ra[mid]), dec=float(dec[mid])))
+            if key == "moon" and found:
+                best_fit = moon_best_fit_time(sol, cx_[j], cy_[j], t_b, site)
+            if key not in ("moon", "sun"):
+                pf = planet_best_fit(sol, name, key, float(x[mid]), float(y[mid]), t_b, site, bx, by, bflux,
+                                     planet_mag=mag)
+                if pf is not None:
+                    planet_fits.append(pf)
+        return objs_b, checks, best_fit, planet_fits
+
+    body_objs, checks, best_fit, planet_fits = bodies(t_true)
+    # the planet that moves fastest across the frame pins the time best (slow planets give coarse fits)
+    planet_fit = max(planet_fits, key=lambda f: f.rate_px_h) if planet_fits else None
+    if planet_fit is not None:
+        planet_fit.outside = abs(planet_fit.delta_min) > max(planet_fit.uncertainty_min, tol_min)
+    # Lock on the strongest object, then do the rest (owner 2026-12-13): a clear fit that disagrees with the
+    # clock puts that planet on its disc, and every other moving body is computed at the fitted time. Stars
+    # and deep-sky objects do not depend on the time. An ambiguous fit changes nothing (warning only).
+    # Only an unconfirmed (EXIF) clock is overruled: an offset the user set, Facet's date or --time is kept and the
+    # fit only warns (review 2026-12-13).
+    if planet_fit is not None and planet_fit.clear and planet_fit.outside and time_source == "exif":
+        planet_fit.applied = True
+        body_objs, checks, best_fit, _ = bodies(planet_fit.best_fit_time)
+        for o in body_objs:
+            if o.name == planet_fit.body:
+                o.x, o.y, o.placed, o.sep_deg = planet_fit.src_x, planet_fit.src_y, "photo", 0.0
+    objs.extend(body_objs)
 
     # ---- constellations
     lines = data.constellation_lines()
@@ -387,7 +435,7 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
     if best_fit is not None and abs((best_fit - t_true).total_seconds()) > tol_min * 60:
         time_flag = "best_fit_outside_tolerance"
     objs.sort(key=lambda o: (-o.confidence, o.name))
-    return Identification(objs, best_fit, time_flag, checks, sky)
+    return Identification(objs, best_fit, time_flag, checks, sky, planet_fit)
 
 
 def _hierarchy(objs: list[Obj], cra, cdec, hip_index, policy: TP.TagPolicy, min_confidence: int) -> None:
@@ -427,6 +475,123 @@ def _star_seen(sol: Solution, hip: int, matched: set[int], x: float, y: float, b
         return False
     r = max(3 * sol.local_error(x, y), 2 * sol.psf_px)
     return bool(np.min(np.hypot(bx - x, by - y)) <= r)
+
+
+PLANET_FIT_RADIUS_DEG = 0.25  # a source this close to the predicted planet may be the planet
+PLANET_FIT_SPAN_H = 14.0  # search +-14 h (a camera on another zone's time, or AM/PM)
+PLANET_FIT_STEP_MIN = 5.0
+PLANET_CLEAR_RATIO = 5.0  # a clear fit: the source is this many times the flux of the frame's bright stars
+PLANET_STARS_N = 20  # ... measured as the median of the 20 brightest other sources
+PLANET_RIVAL_RATIO = 0.25  # ... and no other source in the search radius has this share of its flux
+PLANET_TRACK_ERRS = 4.0  # ... and the +-14 h track is at least this many fit errors long (slow planets: coarse)
+PLANET_MAG_BRIGHTER, PLANET_MAG_FAINTER = 1.5, 5.0  # ... and the source's magnitude (from the matched stars'
+#   flux-magnitude zero point) is at most this much brighter / fainter than the planet. Bright planets clip in
+#   8 bits: a V -2.6 Jupiter disc measured V 1.7 (4.3 fainter) on a JPEG. Stars to V 8 are excluded by position,
+#   so the faint side only has to reject uncatalogued sources: planet moons (~8 fainter), hot pixels, galaxies.
+PLANET_MOON_DEG = 0.5  # sources this close to the Moon's predicted spot are never a planet; a Moon whose track
+#   comes within the search radius + this of the source makes the fit ambiguous
+PLANET_STAR_MAG = 8.0  # sources on a catalog star this bright (matched or not) are never a planet
+PLANET_MIN_ZP_STARS = 3  # matched stars needed for the zero point; fewer: never clear
+
+
+def solve_catalog_in_view(sol: Solution, mag_max: float):
+    """Hipparcos stars to ``mag_max`` inside the solved frame: (index, x, y)."""
+    from .solve import _catalog_in_view
+
+    return _catalog_in_view(sol.wcs, sol.width, sol.height, mag_max, 2026.0)
+
+
+def _zero_point(sol: Solution) -> float | None:
+    """Median V + 2.5 log10(flux) over the matched catalog stars (their detections' flux), or None."""
+    if len(sol.match_xy) < PLANET_MIN_ZP_STARS or sol.det is None or len(sol.det) == 0:
+        return None
+    from scipy.spatial import cKDTree
+
+    d, i = cKDTree(np.c_[sol.det.x, sol.det.y]).query(sol.match_xy)
+    cat = data.hipparcos()
+    idx = cat.index_of()
+    mags = np.array([cat.vmag[idx[int(h)]] if int(h) in idx else np.nan for h in sol.match_hip], float)
+    flux = sol.det.flux[i]
+    ok = (d <= 2.0) & np.isfinite(mags) & (flux > 0)
+    if ok.sum() < PLANET_MIN_ZP_STARS:
+        return None
+    return float(np.median(mags[ok] + 2.5 * np.log10(flux[ok])))
+
+
+def planet_best_fit(sol: Solution, name: str, key: str, px: float, py: float, t: datetime, site: Site | None,
+                    bx, by, bflux=None, radius_deg: float = PLANET_FIT_RADIUS_DEG, span_h: float = PLANET_FIT_SPAN_H,
+                    step_min: float = PLANET_FIT_STEP_MIN, planet_mag: float | None = None) -> PlanetFit | None:
+    """Time at which planet ``key`` lands on the brightest source within ``radius_deg`` of its predicted
+    spot (``px``, ``py`` at time ``t``), like ``moon_best_fit_time`` for the Moon.
+
+    Sources on catalog stars (matched, or Hipparcos to V 8 at the solved position) and next to the Moon's
+    predicted spot are skipped. The planet's track over +-``span_h`` must pass through the source (within 3x
+    the fit error), and the best time must not sit at the window's edge; otherwise None.
+
+    ``clear`` (safe to place the planet on the source) needs all of: no rival source in the radius, far
+    brighter than the frame's bright stars, a magnitude consistent with the planet's against the matched
+    stars' zero point, a track at least PLANET_TRACK_ERRS fit errors long, and no Moon near the track."""
+    if t is None or len(bx) == 0:
+        return None
+    bx, by = np.asarray(bx, float), np.asarray(by, float)
+    sc = local_scale_deg(sol, px, py)
+    ok = np.hypot(bx - px, by - py) <= radius_deg / sc
+    star_r = max(3.0 * sol.local_error(px, py), 2.0 * sol.psf_px, 3.0)
+    from scipy.spatial import cKDTree
+
+    if len(sol.match_xy):
+        ok &= cKDTree(sol.match_xy).query(np.c_[bx, by])[0] > max(2.0 * sol.psf_px, 3.0)
+    _, sxy_x, sxy_y = solve_catalog_in_view(sol, PLANET_STAR_MAG)
+    if len(sxy_x):
+        ok &= cKDTree(np.c_[sxy_x, sxy_y]).query(np.c_[bx, by])[0] > star_r
+    n = int(2 * span_h * 60 / step_min) + 1
+    grid = [t + timedelta(minutes=-span_h * 60 + i * step_min) for i in range(n)]
+    mra, mdec, _ = body_positions("moon", grid, site)
+    mx, my = project(sol, mra, mdec)
+    mid_g = n // 2
+    if np.isfinite(mx[mid_g]) and np.isfinite(my[mid_g]):
+        ok &= np.hypot(bx - mx[mid_g], by - my[mid_g]) > PLANET_MOON_DEG / sc
+    if not ok.any():
+        return None
+    j = int(np.argmax(ok))  # bright_sources lists the brightest first
+    sx, sy = float(bx[j]), float(by[j])
+    clear = False
+    if bflux is not None and len(bflux) > 1:
+        bflux = np.asarray(bflux, float)
+        others = np.delete(bflux, j)
+        rivals = np.delete(ok, j) & (others >= PLANET_RIVAL_RATIO * bflux[j])
+        stars = float(np.median(np.sort(others)[::-1][:PLANET_STARS_N]))
+        clear = (not rivals.any()) and bflux[j] >= PLANET_CLEAR_RATIO * max(stars, 1e-9)
+        zp = _zero_point(sol)
+        if clear and planet_mag is not None and zp is not None and bflux[j] > 0:
+            est = zp - 2.5 * math.log10(bflux[j])
+            clear = planet_mag - PLANET_MAG_BRIGHTER <= est <= planet_mag + PLANET_MAG_FAINTER
+        elif planet_mag is not None:
+            clear = False  # no zero point: brightness cannot be checked
+    moon_d = np.hypot(mx - sx, my - sy)
+    if np.isfinite(moon_d).any() and np.nanmin(moon_d) <= (radius_deg + PLANET_MOON_DEG) / sc:
+        clear = False
+    ra, dec, _ = body_positions(key, grid, site)
+    gx, gy = project(sol, ra, dec)
+    d = np.hypot(gx - sx, gy - sy)
+    if not np.isfinite(d).any():
+        return None
+    k = int(np.nanargmin(d))
+    if k in (0, n - 1):
+        return None
+    rate = float(np.hypot(gx[-1] - gx[0], gy[-1] - gy[0])) / (2 * span_h)
+    err = max(sol.local_error(sx, sy), 1.0)
+    if rate <= 0 or d[k] > max(3.0 * err, 2.0 * sol.psf_px):
+        return None
+    if 2 * span_h * rate < PLANET_TRACK_ERRS * err:
+        clear = False  # a slow planet: any source within a few fit errors would fit as well
+    # sub-step refinement: parabola through the three distances around the minimum
+    d0, d1, d2 = float(d[k - 1]), float(d[k]), float(d[k + 1])
+    den = d0 - 2 * d1 + d2
+    frac = 0.5 * (d0 - d2) / den if den > 0 else 0.0
+    best = grid[k] + timedelta(minutes=max(-1.0, min(1.0, frac)) * step_min)
+    return PlanetFit(name, best, round((best - t).total_seconds() / 60, 1), round(60 * err / rate, 1),
+                     round(rate, 2), sx, sy, clear)
 
 
 def moon_best_fit_time(sol: Solution, sx: float, sy: float, t: datetime, site: Site | None,

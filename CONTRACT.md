@@ -131,7 +131,8 @@ The JSON document keeps `"contract": 1` (the major version; v1.1 only adds field
 
 - `quality`: per-frame metrics for culling, or `null` (`--no-quality`, or the image could not be read). Present on solved, unsolved and stack-copy frames. Measured on the frame's own pixels (the JPG, or a lone RAW), never on the solve source.
 - `best_fit_delta_min`: `best_fit_time - true_time` in minutes (1 decimal), `null` when there is no best fit (today only a Moon in the frame pins the time).
-- `--timezone` now also applies to the camera-local EXIF time + offset (before: only to a naive `--time`). Precedence: `--timezone` > `astro-id.json` `timezone` > inferred from the site > system zone.
+- `--timezone` now also applies to the camera-local EXIF time + offset (before: only to a naive `--time`). Precedence: `--timezone` > `astro-id.json` `timezone` > the camera's own EXIF OffsetTimeOriginal / OffsetTime (2026-12-13) > inferred from the site > system zone.
+- `planet_fit` (2026-12-13, non-breaking): `null`, or the time a planet pins when a bright source sits within 0.25 deg of its predicted spot (fastest-moving planet in the frame; searched over +-14 h): `{"body", "best_fit_time", "delta_min" (best fit - true_time), "uncertainty_min" (the fit's position error as time along the planet's track), "outside" (off by more than that and the tolerance), "clear" (one source in the radius, far brighter than the frame's stars, a magnitude consistent with the planet's against the matched stars, not on a catalog star or next to the Moon, a track long enough to time), "applied"}`. `applied` (clear and outside, and only on an unconfirmed EXIF clock: an offset, Facet's date or `--time` is never overruled): that planet's object is placed on the source and carries `"placed": "photo"`, and the Sun, Moon and other planets are computed at `best_fit_time`; stars and deep-sky objects never depend on the time. Not clear: labels stay at the clock's prediction. `null` without an EXIF or given time. `best_fit_delta_min` stays the Moon's.
 - New flag `--no-quality`.
 
 ```jsonc
@@ -371,6 +372,8 @@ Every frame result gains `warnings`: a list of strings (empty when there is noth
 - `no site (position): ...`: see the next section.
 - `no EXIF DateTimeOriginal: ...`: the current clock time is used (see below).
 - `this frame's sky was below the horizon at the recorded time (<time>, field centre <alt> deg): ...`: see `time_hint`.
+- `<Planet> sits where it was about N h earlier|later than the photo's clock says: ...` / `<Planet> was placed on its disc in the photo: the camera clock or its time zone looks about N h off ...`: see `planet_fit` (`outside`, `applied`).
+- `narrow field: the plate solution was checked against only N catalog stars (grade C)`: a telephoto or telescope field Hipparcos is too sparse for (B-E4).
 
 ### Frame `time_hint` (2026-11-15, non-breaking)
 

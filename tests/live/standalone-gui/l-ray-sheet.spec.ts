@@ -45,6 +45,13 @@ const STEPS: Record<string, (page: Page) => Promise<void>> = {
     await expect(page.locator('#rows tbody tr.click:not(.wait)')).toHaveCount(1);
     await expect(page.locator('#rows tbody tr.skip')).toHaveCount(3);
     await expect(page.locator('#rows tbody')).toContainText('saved');
+    // 0.7.0 owner "share your calibration notes in the viewer": the solve's details are kept with the labels
+    await page.locator('#rows tbody tr.click:not(.wait)').first().click();
+    await expect(page.locator('#vCal')).toBeVisible({ timeout: 30_000 });
+    await page.locator('#vCal summary').click();
+    await expect(page.locator('#vCalBody')).toContainText(/Solved by/);
+    await expect(page.locator('#vCalBody')).toContainText(/Grade/);
+    await page.keyboard.press('Escape');
   },
   // L3: Previous runs: one entry per folder, "parent › name", its state in words, one Open
   L3: async (page) => {

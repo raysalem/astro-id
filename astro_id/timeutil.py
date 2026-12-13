@@ -62,11 +62,16 @@ def get_tz(name: str | None) -> tzinfo | None:
         return None
 
 
-def true_time(exif_dt: datetime, offset: timedelta, tz_name: str | None) -> datetime:
+def true_time(exif_dt: datetime, offset: timedelta, tz_name: str | None, exif_utc_offset: timedelta | None = None,
+              tz_set: bool = False) -> datetime:
     """Camera-local EXIF time + offset, made timezone-aware.
 
-    With no timezone name the system's local zone is used for that date (DST-correct)."""
+    Zone, first that applies: a zone the user set (``tz_set``: --timezone or the folder's ``timezone``); the
+    camera's own UTC offset from EXIF OffsetTimeOriginal / OffsetTime (``exif_utc_offset``); ``tz_name``
+    (inferred from the site); the system's local zone for that date (DST-correct)."""
     naive = exif_dt + offset
+    if exif_utc_offset is not None and not tz_set:
+        return naive.replace(tzinfo=timezone(exif_utc_offset))
     tz = get_tz(tz_name)
     if tz is not None:
         return naive.replace(tzinfo=tz)

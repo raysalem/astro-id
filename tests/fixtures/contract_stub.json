@@ -133,6 +133,7 @@
    "best_fit_delta_min": null,
    "warnings": [],
    "time_hint": null,
+   "planet_fit": null,
    "quality": {
     "version": 1,
     "detected": 2400,
@@ -219,6 +220,7 @@
    "best_fit_delta_min": null,
    "warnings": [],
    "time_hint": null,
+   "planet_fit": null,
    "quality": {
     "version": 1,
     "detected": 2401,
@@ -259,6 +261,7 @@
    "best_fit_delta_min": null,
    "warnings": [],
    "time_hint": null,
+   "planet_fit": null,
    "quality": null
   }
  ]

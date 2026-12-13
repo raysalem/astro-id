@@ -131,6 +131,8 @@
   body.local #s4, body.local #photosBox, body.local #undoScopeRow, body.local #locOverwriteRow { display:none !important; }
   body:not(.local) #sv, body:not(.local) #rowsBox, body:not(.local) #stopBtn, body:not(.local) .local-inline { display:none !important; }
   #rows td { vertical-align:middle; }
+  table.cal th { text-align:left; font-weight:600; padding-right:.8em; white-space:nowrap; vertical-align:top; }
+  ul.cal { margin:.2em 0 0 1.1em; padding:0; }
   #rows th[data-sort] { cursor:pointer; user-select:none; white-space:nowrap; }
   #rows th[data-sort]:hover { color:var(--accent); }
   #rows th[data-dir="up"]::after { content:" B2"; font-size:.75em; }
@@ -466,6 +468,7 @@
           <button class="nav l" id="vL" aria-label="Previous photo">&lsaquo;</button>
           <button class="nav r" id="vR" aria-label="Next photo">&rsaquo;</button></div>
         <div id="vNote" class="small muted" role="status"></div>
+        <details id="vCal" class="sub small" hidden><summary>Calibration notes</summary><div id="vCalBody"></div></details>
         <div class="strip" id="vStrip"></div>
       </div>
       <div class="side">
@@ -2215,6 +2218,7 @@ async function drawLabels(seq) {
   if (!L) {
     svg.innerHTML = "";
     const st = rowState.get(p.path);
+    drawCalibration(null);
     $("vMeta").textContent = hhmm(p.date_taken) + (st && st.state === "done" && st.row.status === "failed" ? " · not solved" : "");
     $("vNote").textContent = st && st.state === "wait" ? "Solving: its labels appear when it is saved."
       : st && st.state === "done" && st.row.status === "failed" ? "This photo did not solve, so it has no sky labels."
@@ -2235,7 +2239,31 @@ async function drawLabels(seq) {
   const sc = (vView().view.score ?? 65);
   $("vMeta").textContent = [hhmm(p.date_taken), d.grade ? `grade ${d.grade}` : "", `${plural(L.shown, "name")} at ${sc}+`].filter(Boolean).join(" · ");
   $("vMeta").title = d.legend || "";
+  drawCalibration(d.calibration);
   drawGroups(d.groups, d.score);
+}
+/* 0.7.0 owner "share your calibration notes in the viewer for future debug": how this photo was solved and timed,
+ * saved with its labels (sync.calibration). Folded by default; one line per fact, warnings last. */
+function drawCalibration(c) {
+  const box = $("vCal");
+  if (!c || typeof c !== "object" || !Object.keys(c).length) { box.hidden = true; $("vCalBody").innerHTML = ""; return; }
+  const deg = (v) => typeof v === "number" ? `${+v.toFixed(v < 5 ? 2 : 1)}°` : "";
+  const hrs = (m) => { const h = Math.abs(m) / 60; return `${m < 0 ? "-" : "+"}${h >= 1 ? `${+h.toFixed(1)} h` : `${Math.round(Math.abs(m))} min`}`; };
+  const rows = [
+    ["Solved by", [c.solver, c.solve_source].filter(Boolean).join(", ")],
+    ["Grade", c.grade ? `${c.grade}${c.stars != null ? ` · ${c.stars} catalog stars matched` : ""}${c.rms_px != null ? ` · fit error ${c.rms_px} px` : ""}` : ""],
+    ["Field", c.fov_deg != null ? `${deg(c.fov_deg)} wide${c.center_ra_deg != null ? ` · centre RA ${deg(c.center_ra_deg)}, Dec ${deg(c.center_dec_deg)}` : ""}` : ""],
+    ["Photo time", c.true_time ? `${c.true_time}${c.time_source ? ` (from ${c.time_source})` : ""}${c.time_tolerance_min != null ? ` ±${c.time_tolerance_min} min` : ""}` : ""],
+    ["Fitted time", c.best_fit_time ? `${c.best_fit_time}${typeof c.best_fit_delta_min === "number" ? ` (${hrs(c.best_fit_delta_min)} from the photo time)` : ""}` : ""],
+    ["Time check", [c.time_flag, c.time_hint].filter(Boolean).join(" · ")],
+    ["Planet fit", (() => { const f = c.planet_fit; if (!f || typeof f !== "object" || typeof f.delta_min !== "number") return "";
+      return `${f.body || "planet"}: clock ${hrs(f.delta_min)}${typeof f.uncertainty_min === "number" ? ` ±${hrs(f.uncertainty_min).slice(1)}` : ""}`
+        + (f.applied ? " · labels placed at the fitted time" : f.clear === false ? " · not clear enough to apply" : ""); })()],
+  ].filter(([, v]) => v);
+  const warn = (c.warnings || []).map((w) => `<li>${esc(w)}</li>`).join("");
+  $("vCalBody").innerHTML = `<table class="cal">${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(String(v))}</td></tr>`).join("")}</table>`
+    + (warn ? `<div class="muted">Notes</div><ul class="cal">${warn}</ul>` : "");
+  box.hidden = false;
 }
 const GROUP_WORDS = {constellation: "Constellations", planet: "Planets & Moon", catalog: "Messier / NGC / IC", asterism: "Asterisms", star: "Stars"};
 function drawGroups(groups, score) {   // the payload's groups, in its order, with Stick figures under Constellations

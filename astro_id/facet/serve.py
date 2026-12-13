@@ -1823,6 +1823,7 @@ class App:
         lay = screen_layout(mine, view, width, lines=b.get("lines") is not False, scores=b.get("scores") is True)
         img = mine.get("image") if isinstance(mine.get("image"), dict) else {}
         return {"path": path, "labels": lay, "legend": mine.get("legend"),
+                "calibration": mine.get("calibration") if isinstance(mine.get("calibration"), dict) else None,
                 "grade": (mine.get("quality") or {}).get("grade") if isinstance(mine.get("quality"), dict) else None,
                 "image": {"width": img.get("width"), "height": img.get("height")},
                 "groups": [{k: g.get(k) for k in ("id", "label", "default") if k in g}

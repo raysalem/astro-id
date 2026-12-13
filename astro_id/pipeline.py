@@ -50,7 +50,7 @@ def empty_frame(path: Path) -> dict:
         "center_ra_deg": None, "center_dec_deg": None, "fov_deg": None, "true_time": None,
         "time_tolerance_min": None, "time_source": "exif", "best_fit_time": None, "time_flag": None,
         "overlay": None, "error": None, "stack_of": None, "objects": [], "annotations": None, "solve_source": None,
-        "best_fit_delta_min": None, "quality": None, "warnings": [], "time_hint": None,
+        "best_fit_delta_min": None, "quality": None, "warnings": [], "time_hint": None, "planet_fit": None,
     }
 
 
@@ -66,6 +66,20 @@ WARN_SKY_BELOW = ("this frame's sky was below the horizon at the recorded time (
                   "constellations and deep-sky objects come from the plate solve and are kept at full confidence; "
                   "Sun, Moon and planets are capped at candidate")
 _warned: set[str] = set()   # each distinct message is logged once per run; every frame still carries it
+
+
+def planet_fit_warning(body: str, delta_min: float, applied: bool = False) -> str:
+    """Plain words for a planet that sits where it was at another time than the photo's clock says.
+
+    ``applied``: the planet was placed on its disc and the other moving bodies use the fitted time."""
+    span = abs(delta_min)
+    amount = f"about {round(span / 60)} h" if span >= 90 else f"about {round(span)} min"
+    if applied:
+        return (f"{body} was placed on its disc in the photo: the camera clock or its time zone looks {amount} off "
+                f"(the other planets and the Moon use that time too); set the clock offset in step 2 to make it exact")
+    side = "earlier" if delta_min < 0 else "later"
+    return (f"{body} sits where it was {amount} {side} than the photo's clock says: the camera clock or its "
+            "time zone is probably off; set the clock offset in step 2")
 
 
 def reset_warnings() -> None:
@@ -145,6 +159,13 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
         if ident.best_fit_time and fr["true_time"]:
             fr["best_fit_delta_min"] = round((ident.best_fit_time - t_true).total_seconds() / 60, 1)
         fr["time_flag"] = ident.time_flag
+        pf = ident.planet_fit
+        if pf is not None and fr["true_time"]:
+            fr["planet_fit"] = {"body": pf.body, "best_fit_time": iso(pf.best_fit_time.astimezone(t_true.tzinfo)),
+                                "delta_min": pf.delta_min, "uncertainty_min": pf.uncertainty_min,
+                                "outside": bool(pf.outside), "clear": bool(pf.clear), "applied": bool(pf.applied)}
+            if pf.outside:
+                _warn(fr, planet_fit_warning(pf.body, pf.delta_min, pf.applied))
         if ident.sky and ident.sky["below_horizon"]:
             fr["time_hint"] = {"code": "sky_below_horizon", "time": iso(t_true),
                                "field_alt_deg": ident.sky["field_alt_deg"],
@@ -208,7 +229,7 @@ def _frame_time(path: Path, fr: dict, offset_flag, tol_flag, site_flag, time_fla
         t_true = fc.time_override
         fr["true_time"] = iso(t_true)
     elif exif.datetime_original is not None:
-        t_true = true_time(exif.datetime_original, fc.offset, fc.timezone)
+        t_true = true_time(exif.datetime_original, fc.offset, fc.timezone, exif.utc_offset, fc.timezone_set)
         fr["true_time"] = iso(t_true)
     log.info("%s: true time %s (offset %s, %s)", path.name, fr["true_time"], format_offset(fc.offset), fc.time_source)
     if fc.time_override is None and exif.datetime_original is None:
