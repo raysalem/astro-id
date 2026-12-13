@@ -131,6 +131,8 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
         fw, fh = sol.fov_deg()
         fr.update(solved=True, solver=sol.solver, grade=sol.grade, rms_px=sol.rms_px, center_ra_deg=round(ra, 3),
                   center_dec_deg=round(dec, 3), fov_deg=[round(fw, 1), round(fh, 1)])
+        for note in getattr(sol, "notes", []):
+            _warn(fr, note)
         if t_true is None:
             fr["error"] = "no EXIF DateTimeOriginal: Sun, Moon and planets computed for the current clock time"
             t_true = datetime.now().astimezone()

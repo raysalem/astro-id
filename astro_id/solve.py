@@ -23,6 +23,7 @@ from astropy.wcs import WCS, FITSFixedWarning
 from astropy.wcs.utils import fit_wcs_from_points
 from PIL import Image
 from scipy.spatial import cKDTree
+from scipy.stats import binom
 
 from . import data
 from .stars import Detections, detect, fwhm_estimate
@@ -112,6 +113,7 @@ class Solution:
     attempts: list[str] = field(default_factory=list)
     det_smooth: float = 1.0  # detection smoothing scale (reduced px) the fit used
     reduce: int = REDUCE  # downscale of the work image (1 = the photo's own pixels, see reduce_for)
+    notes: list[str] = field(default_factory=list)  # plain-language caveats for the frame's warnings
 
     @property
     def center(self) -> tuple[float, float] | None:
@@ -197,6 +199,19 @@ def wcs_to_full(sub_wcs: WCS, nx: int, ny: int, to_full) -> WCS:
 
 
 # ---------------------------------------------------------------- ASTAP
+WIDE_DB_FOV = 20.0  # field height (deg) from which the wide W08 database is used
+
+
+def pick_database(fov: float, dbs: set[str]) -> str | None:
+    """ASTAP database for a field-height guess. ``fov`` 0 is ASTAP's blind mode, which only searches
+    fields of 0.3-10 deg, so it gets the narrow database."""
+    if fov >= WIDE_DB_FOV and "w08" in dbs:
+        return "w08"
+    if fov < WIDE_DB_FOV:
+        return next((d for d in ("d50", "d20", "d05", "v50", "h18", "g05") if d in dbs), None)
+    return None
+
+
 def run_astap(fits_path: Path, fov: float, exe: Path, db: Path | None, timeout: int = 180,
               downsample: int | None = None, tolerance: float | None = None) -> dict | None:
     cmd = [str(exe), "-f", str(fits_path), "-fov", f"{fov:.3f}", "-r", "180"]
@@ -204,10 +219,7 @@ def run_astap(fits_path: Path, fov: float, exe: Path, db: Path | None, timeout: 
         cmd += ["-t", f"{tolerance:g}"]
     if db:
         cmd += ["-d", str(db)]
-        dbs = available_databases(db)
-        pick = "w08" if fov >= 20 and "w08" in dbs else None
-        if pick is None and fov < 20:
-            pick = next((d for d in ("d50", "d20", "d05", "v50", "h18", "g05") if d in dbs), None)
+        pick = pick_database(fov, available_databases(db))
         if pick:
             cmd += ["-D", pick]
     if downsample is not None:
@@ -312,17 +324,101 @@ def _astap_attempts(gray: np.ndarray, scale_full: float | None, full_w: int, ful
     yield make(cx, cy, s30, max(1, base_bin - 1), f"c30/b{max(1, base_bin - 1)}")
 
 
-def solve_with_astap(gray, scale_full, full_w, full_h, attempts_log: list[str]) -> WCS | None:
+# Field-height guesses (deg) for frames whose field is unknown or whose EXIF guess failed (B-E4). ASTAP's
+# blind mode (-fov 0) only searches 0.3-10 deg, so wide frames need a guess; ASTAP accepts a guess within
+# roughly 0.7-1.4x of the true height, hence a ~1.4x ladder. Measured: a 21.5 deg frame solves from 21 and
+# 15 (W08), a 14.7 deg frame from 21 (W08), a 1.49 deg frame from 1.7 and 1.2 (D50).
+FOV_LADDER = (60.0, 42.0, 30.0, 21.0, 15.0, 10.5, 7.4, 5.2, 3.6, 2.5, 1.8, 1.25, 0.9)
+LADDER_NARROWER, LADDER_WIDER = 4.0, 1.5  # with an EXIF guess, try fields this much narrower / wider only
+STAR_LIST_N = 300  # brightest detections drawn into the star-list image (ASTAP's own default uses 500)
+STAR_LIST_HEIGHT = 1400  # px; ASTAP solves best at 1000-3000 px image height
+LADDER_MIN_STARS = 30  # ASTAP needs ~30 stars; below this the ladder is not tried
+
+
+def fov_ladder(exif_fov: float | None) -> list[float]:
+    """Field heights to try when the first attempts failed. Without EXIF: the whole ladder, wide first
+    (wide guesses fail in under a second). With an EXIF guess: that guess first, then the ladder steps
+    between 1/4 and 1.5x of it, nearest first (cropped or resized copies and EXIF without a crop factor
+    make the real field narrower than the guess)."""
+    if not exif_fov:
+        return list(FOV_LADDER)
+    lo, hi = exif_fov / LADDER_NARROWER, exif_fov * LADDER_WIDER
+    near = sorted((f for f in FOV_LADDER if lo <= f <= hi), key=lambda f: abs(math.log(f / exif_fov)))
+    return [exif_fov] + near
+
+
+def star_list_image(det: Detections, work_w: int, work_h: int, n: int = STAR_LIST_N,
+                    height: int = STAR_LIST_HEIGHT):
+    """The ``n`` brightest detections drawn as clean round stars on a flat, noisy background.
+
+    Heavily processed frames (stretched Milky Way, a carpet of unresolved stars, nebula glow) leave ASTAP's
+    own star finder with 0 stars; the engine's detector, with its local background, still finds them. This
+    is the image form of a star list (astrometry.net solves from an x/y list the same way). Returns
+    (image, to_full) with ``to_full`` mapping image pixels to full-resolution pixels given the work
+    image's reduce factor via ``det``'s coordinates (work pixels)."""
+    k = height / work_h
+    w = max(64, round(work_w * k))
+    img = np.random.default_rng(0).normal(1000.0, 30.0, (height, w))
+    order = det.order_by_brightness()[:n]
+    if len(order):
+        flux = np.maximum(det.flux[order], 0.0)
+        amp = 300.0 + 30000.0 * np.sqrt(flux / max(float(flux.max()), 1e-9))
+        r = 4
+        yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+        for x, y, a in zip(det.x[order] * k, det.y[order] * k, amp):
+            x0, y0 = int(round(x)), int(round(y))
+            if r < x0 < w - r - 1 and r < y0 < height - r - 1:
+                img[y0 - r:y0 + r + 1, x0 - r:x0 + r + 1] += a * np.exp(-((xx + x0 - x) ** 2 + (yy + y0 - y) ** 2)
+                                                                        / (2 * 1.3 ** 2))
+    return np.clip(img, 0, 65000).astype(np.float32), k
+
+
+def _write_raw_fits(a: np.ndarray, path: Path) -> None:
+    fits.PrimaryHDU(np.clip(a, 0, 65000).astype(np.uint16)).writeto(path, overwrite=True)
+
+
+def ladder_attempts(det: Detections | None, gray_shape: tuple[int, int], scale_full: float | None,
+                    full_w: int, full_h: int):
+    """Yield (label, image, fov, to_full, writer) for the field-size ladder on the star-list image."""
+    if det is None or len(det) < LADDER_MIN_STARS:
+        return
+    rh, rw = gray_shape
+    R = full_w / rw
+    exif_fov = span_deg(full_h, scale_full) if scale_full else None
+    img, k = star_list_image(det, rw, rh)
+
+    def to_full(uu, vv, k=k):
+        return (np.asarray(uu) / k + 0.5) * R - 0.5, (np.asarray(vv) / k + 0.5) * R - 0.5
+
+    for fov in fov_ladder(exif_fov):
+        yield f"stars/fov{fov:g}", img, fov, to_full, _write_raw_fits
+
+
+def solve_with_astap(gray, scale_full, full_w, full_h, attempts_log: list[str],
+                     det: Detections | None = None) -> WCS | None:
+    """Try the prepared attempts (``astap_attempts``), then the field-size ladder (``ladder_attempts``).
+    Without EXIF the ladder goes first: the single blind attempt only covers fields of 0.3-10 deg and takes
+    about a minute to fail."""
     exe, db = find_astap()
     if exe is None:
         attempts_log.append("astap: not found")
         return None
-    with tempfile.TemporaryDirectory(prefix="astro-id-") as td:
+
+    def prepared():
         for label, img, fov, to_full, tol in astap_attempts(gray, scale_full, full_w, full_h):
+            yield label, img, fov, to_full, tol, _write_fits
+
+    def ladder():
+        for label, img, fov, to_full, writer in ladder_attempts(det, gray.shape, scale_full, full_w, full_h):
+            yield label, img, fov, to_full, None, writer
+
+    order = (ladder, prepared) if scale_full is None else (prepared, ladder)
+    with tempfile.TemporaryDirectory(prefix="astro-id-") as td:
+        for label, img, fov, to_full, tol, writer in (a for gen in order for a in gen()):
             fp = Path(td) / "crop.fits"
             for ext in (".ini", ".wcs"):
                 fp.with_suffix(ext).unlink(missing_ok=True)
-            _write_fits(img, fp)
+            writer(img, fp)
             t0 = time.time()
             h = run_astap(fp, fov, exe, db, tolerance=tol)
             attempts_log.append(f"astap {label} fov={fov:.1f}: {'ok' if h else 'fail'} ({time.time() - t0:.1f}s)")
@@ -755,6 +851,48 @@ def limiting_mag(w: WCS, det: Detections, width: int, height: int, epoch: float,
     return lim
 
 
+FEW_STARS = 300  # below this many detections a failed small image is told to use a larger copy
+NARROW_MAX_CAT = 12  # fewer Hipparcos stars (V <= 9) than this in view: the refit cannot verify the field
+NARROW_MIN_MATCH = 3  # ... then at least this many stars to V 11 must be in view and sit on a detection
+NARROW_BRIGHT_MIN = 50  # ... among the brightest max(50, 10 x catalog count) detections
+NARROW_MAX_FALSE = 0.01  # ... and a wrong solution may pass by chance at most this often (binomial tail)
+
+
+def narrow_field_check(w: WCS, det: Detections, width: int, height: int, epoch: float, psf_px: float,
+                       log_: list[str]):
+    """Check an ASTAP solution of a narrow field (telephoto, telescope) that Hipparcos is too sparse for.
+
+    Hipparcos has ~3 stars per square degree to V 9, so a 1.5 x 1.5 deg frame holds a handful and the
+    refit (which needs 6+ matches to V 7.5) rejects a correct solution (B-E4). ASTAP solved it against its
+    own deep database; here the Hipparcos stars that are in view, to V 11, must land on detections within a
+    tight radius. At least NARROW_MIN_MATCH such stars must be in view and matched, and the chance that a
+    wrong solution matches that many (binomial tail over the catalog stars) must stay under NARROW_MAX_FALSE.
+    Returns (catalog idx, detection idx, residuals) or None (field not narrow, or not checked)."""
+    n9 = len(_catalog_in_view(w, width, height, 9.0, epoch)[0])
+    if n9 >= NARROW_MAX_CAT:
+        return None
+    n11 = len(_catalog_in_view(w, width, height, 11.0, epoch)[0])
+    if n11 < NARROW_MIN_MATCH:  # too few catalog stars to check anything: never accept on ASTAP's word alone
+        log_.append(f"narrow field: {n11} Hipparcos stars to V11 in view, need {NARROW_MIN_MATCH} to check")
+        return None
+    radius = max(3.0 * psf_px, 5.0, 0.006 * max(width, height))
+    # In a field this narrow the V <= 11 stars are among the brightest sources, so only the brightest
+    # detections are offered: a dense list of faint detections would match anything by chance. Brightest
+    # by flux, not the star-list image's clip-aware peak order: on a processed telephoto frame (B-E4 F9)
+    # galaxy cores and noise peaks outrank the V 9-11 stars by peak (1 of 7 matched) but not by flux (7 of 7).
+    n_bright = min(max(NARROW_BRIGHT_MIN, 10 * n11), len(det))
+    p_star = 1.0 - math.exp(-n_bright * math.pi * radius ** 2 / (width * height))  # one catalog star hits by chance
+    false_rate = float(binom.sf(NARROW_MIN_MATCH - 1, n11, p_star))  # P(>= need chance hits) for a wrong solution
+    ci, dj, _ = match(w, det, width, height, 11.0, radius, epoch, max_det=n_bright)
+    log_.append(f"narrow field: {n9} Hipparcos stars to V9, {len(ci)} of {n11} to V11 on one of the "
+                f"{n_bright} brightest detections (radius {radius:.0f}px, false-accept {false_rate:.1e}, "
+                f"need {NARROW_MIN_MATCH})")
+    if len(ci) < NARROW_MIN_MATCH or false_rate > NARROW_MAX_FALSE:
+        return None
+    res = _residuals(w, det, ci, dj, epoch) if len(ci) else np.zeros(0)
+    return ci, dj, res
+
+
 # ---------------------------------------------------------------- main entry
 def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026.0, source: Path | None = None,
                 raw_crop: tuple[int, int, int, int] | None = None) -> Solution:
@@ -775,12 +913,21 @@ def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026
     scale = pixel_scale_deg(exif, full_w, full_h)
     sol = Solution(False, width=full_w, height=full_h, det=det_r.scaled(R), psf_px=fwhm_estimate(det_r) * R,
                    attempts=attempts, reduce=reduce)
-    if max(len(d) for d in dets.values()) < 8:
+    n_found = max(len(d) for d in dets.values())
+    if n_found < 8:
         sol.error = small_image_hint(full_w, full_h) or f"too few stars ({len(det_r)} sources)"
         return sol
 
+    def failed(default: str) -> str:
+        # "too few stars at this size" only when the stars really are few (B-E4: a 2382 px frame with
+        # ~3000 detections failed for another reason and was told to use a larger copy)
+        if n_found >= FEW_STARS:
+            return default
+        hint = small_image_hint(full_w, full_h)
+        return hint or default
+
     candidates: list[tuple[str, WCS]] = []
-    w0 = solve_with_astap(gray, scale, full_w, full_h, attempts)
+    w0 = solve_with_astap(gray, scale, full_w, full_h, attempts, det_r)
     if w0 is not None:
         candidates.append(("astap", w0))
     else:
@@ -793,7 +940,7 @@ def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026
         if not find_astap()[0]:
             sol.error = "no plate solution (ASTAP not installed)"
         else:
-            sol.error = small_image_hint(full_w, full_h) or "no plate solution"
+            sol.error = failed("no plate solution")
         return sol
 
     # Score each detection scale by its center agreement with the first solution, then fully
@@ -825,7 +972,25 @@ def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026
         sol.det, sol.psf_px, sol.det_smooth = det, fwhm_estimate(dets[sm]) * R, sm
         best = (solver, w, ci, dj, res)
     if best is None or len(best[2]) < 6:
-        sol.error = small_image_hint(full_w, full_h) or "solution did not verify against catalog"
+        narrow = None
+        if best is None:
+            for solver, wc in candidates:
+                narrow = narrow_field_check(wc, sol.det, full_w, full_h, epoch, sol.psf_px, attempts)
+                if narrow is not None:
+                    break
+        if narrow is None:
+            sol.error = failed("solution did not verify against catalog")
+            return sol
+        ci, dj, res = narrow
+        sol.solved, sol.solver, sol.wcs = True, solver, wc
+        sol.matched = len(ci)
+        sol.rms_px = round(float(np.sqrt(np.mean(res ** 2))), 2) if len(res) else None
+        sol.grade = "C"  # checked against only a few catalog stars
+        sol.notes.append(f"narrow field: the plate solution was checked against only {len(ci)} catalog stars "
+                         "(grade C)")
+        sol.match_xy = np.c_[sol.det.x[dj], sol.det.y[dj]]
+        sol.match_resid = res
+        sol.match_hip = data.hipparcos().hip[ci]
         return sol
     solver, w, ci, dj, res = best
     rms = float(np.sqrt(np.mean(res ** 2)))

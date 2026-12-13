@@ -82,7 +82,7 @@ def frame_dir(tmp_path_factory):
     return d
 
 
-def perturbed(_gray, _scale, _w, _h, log):
+def perturbed(_gray, _scale, _w, _h, log, *_det):
     w = true_wcs()
     w.wcs.crpix = [w.wcs.crpix[0] + 6.0, w.wcs.crpix[1] - 4.0]
     w.wcs.cd = w.wcs.cd * 1.004
