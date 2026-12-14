@@ -201,7 +201,7 @@ def annotation_payload(result: dict):
 
 CALIBRATION_KEYS = ("solver", "solve_source", "grade", "stars", "rms_px", "fov_deg", "center_ra_deg", "center_dec_deg",
                     "true_time", "time_source", "time_tolerance_min", "best_fit_time", "best_fit_delta_min",
-                    "time_flag", "time_hint", "planet_fit")
+                    "time_flag", "time_hint", "planet_fit", "steps")
 
 
 def calibration(result: dict) -> dict:
@@ -209,6 +209,8 @@ def calibration(result: dict) -> dict:
     timed (solver, grade, catalog stars, fit error, field, time source and any fitted clock offset) plus the
     frame's warnings, saved with its labels so the viewer can show them later."""
     cal = {k: result[k] for k in CALIBRATION_KEYS if result.get(k) not in (None, "", [])}
+    if isinstance(cal.get("steps"), list):   # 0.8.0 owner "a rationale for each photo ... debuggable": the engine's trail
+        cal["steps"] = [s for s in cal["steps"] if isinstance(s, dict) and s.get("text")][:12]
     w = [str(x)[:300] for x in (result.get("warnings") or []) if x][:12]
     if w:
         cal["warnings"] = w

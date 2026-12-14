@@ -12,7 +12,7 @@ Works standalone from the command line, or as an add-on inside the [Facet](https
 **No Facet needed for the panel either:** `uv run astro-id serve <folder>` opens the session panel (location, time, plate solve,
 a photo viewer with the labels, export) on one folder of photos at a time on your own computer, at `http://127.0.0.1:<port>/`
 only. Each solved photo is saved in a small `.astro-id.json` file beside it. It is not a photo organizer (Facet is); it
-works on one folder at a time. See [usage](docs/USAGE.md#the-panel-without-facet-astro-id-serve).
+works on one folder at a time. See [usage](docs/USAGE.md#the-panel-without-facet-astro-id-serve). Something wrong on a photo? [Debug it with an AI assistant](docs/DEBUG-WITH-AI.md).
 
 **Who it's for**
 

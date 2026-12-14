@@ -51,6 +51,9 @@ const STEPS: Record<string, (page: Page) => Promise<void>> = {
     await page.locator('#vCal summary').click();
     await expect(page.locator('#vCalBody')).toContainText(/Solved by/);
     await expect(page.locator('#vCalBody')).toContainText(/Grade/);
+    // 0.8.0 owner "a rationale for each photo ... debuggable": the steps in order, and Copy debug info
+    await expect(page.locator('#vCalBody ol.cal li').first()).toBeVisible();
+    await expect(page.locator('#vCalCopy')).toBeVisible();
     await page.keyboard.press('Escape');
   },
   // L3: Previous runs: one entry per folder, "parent › name", its state in words, one Open

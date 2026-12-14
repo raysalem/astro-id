@@ -96,6 +96,9 @@ class PlanetFit:
     clear: bool = False  # one source, far brighter than the frame's stars: safe to place the planet on it
     outside: bool = False  # off by more than its own uncertainty and the time tolerance (set by identify)
     applied: bool = False  # the planet was placed on the source and the other bodies use best_fit_time
+    pred_x: float | None = None  # the planet's predicted spot at the photo time
+    pred_y: float | None = None
+    guard: str | None = None  # the first ``clear`` guard that failed (None when clear)
 
 
 # The solved frame is its own proof that the stars the fit matched were above the horizon when it was taken. When a
@@ -277,7 +280,8 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
             r_px = (o.size_arcmin / 60 / 2) / sc
             err = sol.local_error(x[k], y[k])
             p = C.position_certainty(err, max(r_px, psf))
-            dd = C.detectability(C.extended_mag(o.vmag, o.size_arcmin, psf_arcmin), lim)
+            seen = _dso_seen(sol, x[k], y[k], r_px, err, psf)
+            dd = 1.0 if seen else C.detectability(C.extended_mag(o.vmag, o.size_arcmin, psf_arcmin), lim)
             m = C.frame_margin(fraction_inside(sol, x[k], y[k], r_px)) * C.horizon_margin(
                 None if amin is None else float(amin[k]))
             objs.append(Obj(o.name, o.kind, C.combine(q, p, dd, m), float(x[k]), float(y[k]), radius_px=r_px,
@@ -477,6 +481,55 @@ def _star_seen(sol: Solution, hip: int, matched: set[int], x: float, y: float, b
     return bool(np.min(np.hypot(bx - x, by - y)) <= r)
 
 
+DSO_RESOLVED_PSF = 3.0  # a deep-sky object counts as "seen" only when its radius is this many PSFs or more,
+DSO_EXT_VS_STARS = 3.0  # ... a detection at its centre has this many times the matched stars' median pixels,
+DSO_EXT_AREA = 0.02  # ... and covers at least this share of the object's catalogued disc (B-E5),
+DSO_MAX_AREA = 1.0  # ... but no more than its whole disc (a merged Milky Way blob is bigger than the object),
+DSO_CENTRED = 0.2  # ... its centroid within this share of the object's radius of the catalogue centre,
+DSO_STAR_MAG = 8.0  # ... and no matched star or Hipparcos star to this V on or next to it (a halo or glare)
+DSO_SEEN_MAX_FOV = 10.0  # only on narrow fields (deg) or where the zero-point limit was used (review 2026-12-14)
+ZP_LIMIT = "zero point of the matched stars"
+
+
+def _dso_seen(sol: Solution, x: float, y: float, r_px: float, err: float, psf: float) -> bool:
+    """True when a resolved deep-sky object on a narrow field sits on a compact, centred extended detection
+    that is not a star's halo: a galaxy or nebula the photo plainly shows (as a matched star counts as seen).
+
+    Only on narrow fields (at most DSO_SEEN_MAX_FOV, or the zero-point limit was used): on wide frames star
+    clouds, halos and glare make blobs everywhere. The detection must lie within max(3 x fit error, 2 PSF,
+    DSO_CENTRED x radius) of the catalogue centre, cover DSO_EXT_AREA to DSO_MAX_AREA of the disc and
+    DSO_EXT_VS_STARS times a matched star's pixels, and have no matched star or Hipparcos star to DSO_STAR_MAG
+    within its own radius + 2 PSF. No detection there gives False, so nothing is invented."""
+    d = sol.det
+    if d is None or len(d) == 0 or r_px < DSO_RESOLVED_PSF * psf or len(sol.match_xy) == 0:
+        return False
+    fov = sol.fov_deg()
+    if sol.lim_method != ZP_LIMIT and (fov is None or max(fov) > DSO_SEEN_MAX_FOV):
+        return False
+    from scipy.spatial import cKDTree
+
+    tree = cKDTree(np.c_[d.x, d.y])
+    _, mi = tree.query(sol.match_xy)
+    star_npix = float(np.median(d.npix[mi]))
+    reach = max(3.0 * err, 2.0 * psf, DSO_CENTRED * r_px)
+    stars = set(int(j) for j in np.atleast_1d(mi))
+    near = [j for j in tree.query_ball_point([x, y], reach) if j not in stars]
+    if not near:
+        return False
+    disc = math.pi * r_px ** 2
+    need = max(DSO_EXT_VS_STARS * star_npix, DSO_EXT_AREA * disc)
+    ok = [j for j in near if need <= d.npix[j] <= DSO_MAX_AREA * disc]
+    if not ok:
+        return False
+    _, cx, cy = solve_catalog_in_view(sol, DSO_STAR_MAG)
+    bright = np.r_[np.asarray(sol.match_xy, float).reshape(-1, 2), np.c_[cx, cy].reshape(-1, 2)]
+    for j in ok:
+        rb = math.sqrt(float(d.npix[j]) / math.pi) + 2.0 * psf
+        if not len(bright) or np.hypot(bright[:, 0] - d.x[j], bright[:, 1] - d.y[j]).min() > rb:
+            return True
+    return False
+
+
 PLANET_FIT_RADIUS_DEG = 0.25  # a source this close to the predicted planet may be the planet
 PLANET_FIT_SPAN_H = 14.0  # search +-14 h (a camera on another zone's time, or AM/PM)
 PLANET_FIT_STEP_MIN = 5.0
@@ -503,19 +556,10 @@ def solve_catalog_in_view(sol: Solution, mag_max: float):
 
 def _zero_point(sol: Solution) -> float | None:
     """Median V + 2.5 log10(flux) over the matched catalog stars (their detections' flux), or None."""
-    if len(sol.match_xy) < PLANET_MIN_ZP_STARS or sol.det is None or len(sol.det) == 0:
-        return None
-    from scipy.spatial import cKDTree
+    from .solve import zero_point
 
-    d, i = cKDTree(np.c_[sol.det.x, sol.det.y]).query(sol.match_xy)
-    cat = data.hipparcos()
-    idx = cat.index_of()
-    mags = np.array([cat.vmag[idx[int(h)]] if int(h) in idx else np.nan for h in sol.match_hip], float)
-    flux = sol.det.flux[i]
-    ok = (d <= 2.0) & np.isfinite(mags) & (flux > 0)
-    if ok.sum() < PLANET_MIN_ZP_STARS:
-        return None
-    return float(np.median(mags[ok] + 2.5 * np.log10(flux[ok])))
+    zp = zero_point(sol.det, sol.match_xy, sol.match_hip)
+    return None if zp is None else zp[0]
 
 
 def planet_best_fit(sol: Solution, name: str, key: str, px: float, py: float, t: datetime, site: Site | None,
@@ -555,21 +599,28 @@ def planet_best_fit(sol: Solution, name: str, key: str, px: float, py: float, t:
         return None
     j = int(np.argmax(ok))  # bright_sources lists the brightest first
     sx, sy = float(bx[j]), float(by[j])
-    clear = False
+    clear, guard = False, "no source fluxes"
     if bflux is not None and len(bflux) > 1:
         bflux = np.asarray(bflux, float)
         others = np.delete(bflux, j)
         rivals = np.delete(ok, j) & (others >= PLANET_RIVAL_RATIO * bflux[j])
         stars = float(np.median(np.sort(others)[::-1][:PLANET_STARS_N]))
-        clear = (not rivals.any()) and bflux[j] >= PLANET_CLEAR_RATIO * max(stars, 1e-9)
+        clear, guard = True, None
+        if rivals.any():
+            clear, guard = False, "a rival source in the radius"
+        elif bflux[j] < PLANET_CLEAR_RATIO * max(stars, 1e-9):
+            clear, guard = False, "not much brighter than the frame's stars"
         zp = _zero_point(sol)
         if clear and planet_mag is not None and zp is not None and bflux[j] > 0:
             est = zp - 2.5 * math.log10(bflux[j])
-            clear = planet_mag - PLANET_MAG_BRIGHTER <= est <= planet_mag + PLANET_MAG_FAINTER
-        elif planet_mag is not None:
-            clear = False  # no zero point: brightness cannot be checked
+            if not planet_mag - PLANET_MAG_BRIGHTER <= est <= planet_mag + PLANET_MAG_FAINTER:
+                clear, guard = False, f"brightness V {est:.1f} does not match the planet's {planet_mag:.1f}"
+        elif clear and planet_mag is not None:
+            clear, guard = False, "no zero point to check the brightness"  # brightness cannot be checked
     moon_d = np.hypot(mx - sx, my - sy)
     if np.isfinite(moon_d).any() and np.nanmin(moon_d) <= (radius_deg + PLANET_MOON_DEG) / sc:
+        if clear:
+            guard = "the Moon is near the track"
         clear = False
     ra, dec, _ = body_positions(key, grid, site)
     gx, gy = project(sol, ra, dec)
@@ -584,6 +635,8 @@ def planet_best_fit(sol: Solution, name: str, key: str, px: float, py: float, t:
     if rate <= 0 or d[k] > max(3.0 * err, 2.0 * sol.psf_px):
         return None
     if 2 * span_h * rate < PLANET_TRACK_ERRS * err:
+        if clear:
+            guard = "the planet moves too little to pin the time"
         clear = False  # a slow planet: any source within a few fit errors would fit as well
     # sub-step refinement: parabola through the three distances around the minimum
     d0, d1, d2 = float(d[k - 1]), float(d[k]), float(d[k + 1])
@@ -591,7 +644,7 @@ def planet_best_fit(sol: Solution, name: str, key: str, px: float, py: float, t:
     frac = 0.5 * (d0 - d2) / den if den > 0 else 0.0
     best = grid[k] + timedelta(minutes=max(-1.0, min(1.0, frac)) * step_min)
     return PlanetFit(name, best, round((best - t).total_seconds() / 60, 1), round(60 * err / rate, 1),
-                     round(rate, 2), sx, sy, clear)
+                     round(rate, 2), sx, sy, clear, pred_x=float(px), pred_y=float(py), guard=guard)
 
 
 def moon_best_fit_time(sol: Solution, sx: float, sy: float, t: datetime, site: Site | None,

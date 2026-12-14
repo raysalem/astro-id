@@ -363,6 +363,11 @@ def cmd_solve(args) -> int:
     results = solve_files(files, args, stack_cfg)
     if not getattr(args, "no_results_file", False):
         write_results_files(results, Path(args.overlay_dir) if args.overlay_dir else None)
+    from .session import folder_clock
+
+    clock = folder_clock(results)
+    if clock is not None:
+        log.info("folder clock: %s", clock["text"])
     if args.json:
         sys.stdout.write(json.dumps({"contract": CONTRACT_VERSION, "results": results}, indent=1) + "\n")
     return 0

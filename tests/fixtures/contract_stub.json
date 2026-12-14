@@ -134,6 +134,7 @@
    "warnings": [],
    "time_hint": null,
    "planet_fit": null,
+   "steps": [],
    "quality": {
     "version": 1,
     "detected": 2400,
@@ -221,6 +222,7 @@
    "warnings": [],
    "time_hint": null,
    "planet_fit": null,
+   "steps": [],
    "quality": {
     "version": 1,
     "detected": 2401,
@@ -262,6 +264,7 @@
    "warnings": [],
    "time_hint": null,
    "planet_fit": null,
+   "steps": [],
    "quality": null
   }
  ]

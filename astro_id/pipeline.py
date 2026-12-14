@@ -51,6 +51,7 @@ def empty_frame(path: Path) -> dict:
         "time_tolerance_min": None, "time_source": "exif", "best_fit_time": None, "time_flag": None,
         "overlay": None, "error": None, "stack_of": None, "objects": [], "annotations": None, "solve_source": None,
         "best_fit_delta_min": None, "quality": None, "warnings": [], "time_hint": None, "planet_fit": None,
+        "steps": [],
     }
 
 
@@ -138,6 +139,7 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
         _quality(path, fr, scale, int(sol.matched) if sol.solved else None, quality)
         if not sol.solved:
             fr["error"] = sol.error or "no plate solution"
+            fr["steps"] = _steps(path, sol, exif, fc, t_true, None, min_confidence, fr["error"])
             log.info("%s: not solved (%s)", path.name, fr["error"])
             rows.append(_row(fr, None, sol))
             return fr, rows
@@ -187,6 +189,7 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
             fr["overlay"] = posix(out)
         for o in ident.objects:
             rows.append(_row(fr, o, sol))
+        fr["steps"] = _steps(path, sol, exif, fc, t_true if fr["true_time"] else None, ident, min_confidence)
         log.info("%s: solved %s grade %s, %d stars, rms %.2f px, %d objects", path.name, sol.solver, sol.grade,
                  sol.matched, sol.rms_px, len(ident.objects))
         for name, c in ident.checks.items():
@@ -198,6 +201,20 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
         fr["error"] = f"{type(exc).__name__}: {exc}"[:200]
         rows.append(_row(fr, None, None))
     return fr, rows
+
+
+def _steps(path: Path, sol, exif, fc, t_true, ident, min_confidence: int, error: str | None = None) -> list[dict]:
+    """The frame's decision trail (``steps.build``), also logged at INFO; a failure here never costs the frame."""
+    from . import steps as stepsmod
+
+    try:
+        out = stepsmod.build(sol, exif, fc, t_true, ident, min_confidence, error)
+    except Exception as exc:
+        log.warning("%s: decision trail failed (%s)", path.name, exc)
+        log.debug(traceback.format_exc())
+        return []
+    stepsmod.log_steps(path.name, out)
+    return out
 
 
 def _parse_iso(v):
@@ -264,6 +281,12 @@ def process_copy(path: Path, rep_fr: dict, rep_sol, rep_ident: Identification, m
         _quality(path, fr, _center_scale_deg(rep_sol), int(m.pairs), quality)
         log.info("%s: stack-copy of %s (shift %.2f deg, %d pairs)", path.name, Path(rep_fr["file"]).name,
                  m.offset_deg, m.pairs)
+        from .steps import step
+
+        fr["steps"] = [step("solve", f"Same sky as {Path(rep_fr['file']).name}: matched {int(m.pairs)} stars to it "
+                                     f"(shift {m.offset_deg:.2f} deg, fit error {m.rms_px:.2f} px) and reused its "
+                                     "solution", stack_of=Path(rep_fr["file"]).name, pairs=int(m.pairs),
+                            shift_deg=round(float(m.offset_deg), 3), rms_px=round(float(m.rms_px), 2))]
         fr["annotations"] = _annotations(objs, rep_sol, rep_sol.width, rep_sol.height, legend_text(
             _parse_iso(fr["true_time"]), fr["time_tolerance_min"], "stack-copy", rep_fr["grade"], int(m.pairs)),
             xform=m.apply)

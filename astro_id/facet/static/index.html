@@ -132,7 +132,8 @@
   body:not(.local) #sv, body:not(.local) #rowsBox, body:not(.local) #stopBtn, body:not(.local) .local-inline { display:none !important; }
   #rows td { vertical-align:middle; }
   table.cal th { text-align:left; font-weight:600; padding-right:.8em; white-space:nowrap; vertical-align:top; }
-  ul.cal { margin:.2em 0 0 1.1em; padding:0; }
+  ul.cal, ol.cal { margin:.2em 0 0 1.1em; padding:0; }
+  ol.cal .stage { color:var(--muted, #888); font-size:.9em; }
   #rows th[data-sort] { cursor:pointer; user-select:none; white-space:nowrap; }
   #rows th[data-sort]:hover { color:var(--accent); }
   #rows th[data-dir="up"]::after { content:" B2"; font-size:.75em; }
@@ -468,7 +469,9 @@
           <button class="nav l" id="vL" aria-label="Previous photo">&lsaquo;</button>
           <button class="nav r" id="vR" aria-label="Next photo">&rsaquo;</button></div>
         <div id="vNote" class="small muted" role="status"></div>
-        <details id="vCal" class="sub small" hidden><summary>Calibration notes</summary><div id="vCalBody"></div></details>
+        <details id="vCal" class="sub small" hidden><summary>Calibration notes</summary><div id="vCalBody"></div>
+          <div class="row"><button type="button" id="vCalCopy" class="link">Copy debug info</button> <span id="vCalCopied" class="muted"></span></div>
+          <div class="muted">Paste it into an AI assistant to ask what went wrong: see <i>docs/DEBUG-WITH-AI.md</i>.</div></details>
         <div class="strip" id="vStrip"></div>
       </div>
       <div class="side">
@@ -1735,12 +1738,12 @@ function drawAuto() {
   const below = tf && tf.sky_below ? `<div class="warn">This photo's sky was below the horizon at the camera's time: the clock is probably wrong. Set the offset, or use Auto.`
     + (tf.sky_below > 1 ? ` (${plural(tf.sky_below, "photo")})` : "") + `</div>` : "";
   if (!tf) {
-    $("autoInfo").innerHTML = `Auto is offered after a plate solve, from frames that pin the time (today: the Moon). <button class="link" data-help="h-auto">How</button>`;
+    $("autoInfo").innerHTML = `Auto is offered after a plate solve, from frames that pin the time (the Moon, and a bright planet sitting on its disc). <button class="link" data-help="h-auto">How</button>`;
     return;
   }
   if (!tf.frames || !tf.offset) {
-    $("autoInfo").innerHTML = below + (below ? `No solved frame pins the time (only the Moon does today), so Auto cannot suggest an offset yet. <button class="link" data-help="h-auto">How</button>`
-      : `No solved frame pins the time (only the Moon does today; planets and the horizon do not yet), so the sky cannot check this clock. Keep your offset. <button class="link" data-help="h-auto">How</button>`);
+    $("autoInfo").innerHTML = below + (below ? `No solved frame pins the time (the Moon or a bright planet on its disc does), so Auto cannot suggest an offset yet. <button class="link" data-help="h-auto">How</button>`
+      : `No solved frame pins the time (the Moon or a bright planet on its disc does; the horizon does not), so the sky cannot check this clock. Keep your offset. <button class="link" data-help="h-auto">How</button>`);
     return;
   }
   const cur = $("offset").value.trim(), files = tf.files.slice(0, 3).join(", ") + (tf.files.length > 3 ? "..." : "");
@@ -2261,10 +2264,35 @@ function drawCalibration(c) {
         + (f.applied ? " · labels placed at the fitted time" : f.clear === false ? " · not clear enough to apply" : ""); })()],
   ].filter(([, v]) => v);
   const warn = (c.warnings || []).map((w) => `<li>${esc(w)}</li>`).join("");
-  $("vCalBody").innerHTML = `<table class="cal">${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(String(v))}</td></tr>`).join("")}</table>`
+  // 0.8.0 owner "a rationale for each photo: found 2 bright stars, then plating, then A, then B ...": the steps, in order
+  const steps = (Array.isArray(c.steps) ? c.steps : []).filter((s) => s && s.text)
+    .map((s) => `<li><span class="stage">${esc(s.stage || "")}</span> ${esc(s.text)}</li>`).join("");
+  $("vCalBody").innerHTML = (steps ? `<div class="muted">What astro-id did, step by step</div><ol class="cal">${steps}</ol>` : "")
+    + `<table class="cal">${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(String(v))}</td></tr>`).join("")}</table>`
     + (warn ? `<div class="muted">Notes</div><ul class="cal">${warn}</ul>` : "");
+  calCopy = c; $("vCalCopied").textContent = "";
   box.hidden = false;
 }
+/* 0.8.0 owner "these need to be debuggable" + "documentation for end users to debug using an LLM": the photo's
+ * calibration (steps with their numbers, solve, time, warnings) as JSON, headed by a note an AI assistant can read. */
+let calCopy = null;
+function debugInfo(c) {
+  return JSON.stringify({
+    about: "astro-id debug info for one photo. astro-id plate-solves night-sky photos (ASTAP) and names stars, constellations, deep-sky objects, the Moon and planets with a 0-100 confidence. 'steps' is its decision trail in order (stage: detect, solve, time, site, correct, limit), each with the numbers behind it. How to read every field and the usual fixes: docs/DEBUG-WITH-AI.md in the astro-id repository.",
+    version: $("appVersion").textContent || null, photo: (photos[vIdx] && base(photos[vIdx].path)) || null, calibration: c,
+  }, null, 2);
+}
+$("vCalCopy").onclick = async () => {
+  if (!calCopy) return;
+  const text = debugInfo(calCopy);
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+    const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select();
+    try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+    t.remove();
+  }
+  $("vCalCopied").textContent = ok ? "Copied." : "Could not copy: select the notes above instead.";
+};
 const GROUP_WORDS = {constellation: "Constellations", planet: "Planets & Moon", catalog: "Messier / NGC / IC", asterism: "Asterisms", star: "Stars"};
 function drawGroups(groups, score) {   // the payload's groups, in its order, with Stick figures under Constellations
   if (groups && groups.length) vGroupsDef = groups;

@@ -264,11 +264,24 @@ def time_fit(results: dict, offset) -> dict:
                    if isinstance(fr, dict) and fr.get("solved") and isinstance(fr.get("time_hint"), dict)
                    and fr["time_hint"].get("code") == "sky_below_horizon")
     out.update(sky_below=len(below), sky_below_files=below[:20])
-    if not pins:
-        return out
     try:
         base = parse_offset(offset if offset not in (None, "") else None)
     except ValueError:
+        return out
+    # 0.8.0 owner "for a set of the same date and location, express one time correction for all photos": when a
+    # bright planet pins the clock too, the folder clock (session.folder_clock: planets and the Moon, outliers
+    # rejected, weighted by each fit's uncertainty) is the suggestion; a Moon-only folder keeps the median below.
+    from ..session import folder_clock
+
+    fc = folder_clock([fr for fr in (results or {}).values() if isinstance(fr, dict)])
+    if fc and any(b != "Moon" for b in fc.get("sources") or {}):
+        names = [("the Moon" if b == "Moon" else b) for b in fc["sources"]]
+        out.update(frames=fc["n"], pinned_by=" and ".join(names), files=fc["files"], delta_min=round(fc["delta_min"], 1),
+                   spread_min=round(fc["uncertainty_min"], 1), text=fc["text"], rejected=fc.get("rejected") or [],
+                   offset=format_offset(base + timedelta(minutes=round(fc["delta_min"]))),
+                   tolerance_min=int(math.ceil(fc["uncertainty_min"] + 2)))
+        return out
+    if not pins:
         return out
     ds = [d for _, d in pins]
     med = median(ds)
@@ -1384,6 +1397,8 @@ class App:
                     "solved_by_path": {fp: bool(fr.get("solved")) for fp, fr in res.items()},
                     "review": review_rows([p for p in paths if p in res], res),
                     "time_fit": time_fit(res, opts.offset)}
+        from ..session import folder_clock
+        job.done["folder_clock"] = folder_clock(frames)   # a stopped run keeps the folder clock too (0.8.0)
         if self.grants:   # bug hunt 2, R2-04: a stopped run keeps its clock warning as a finished one does (T02)
             self._keep_clock_warning(paths, job.done["time_fit"], opts.offset)
             self._keep_run(job, paths)

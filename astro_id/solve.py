@@ -114,6 +114,8 @@ class Solution:
     det_smooth: float = 1.0  # detection smoothing scale (reduced px) the fit used
     reduce: int = REDUCE  # downscale of the work image (1 = the photo's own pixels, see reduce_for)
     notes: list[str] = field(default_factory=list)  # plain-language caveats for the frame's warnings
+    trail: list[dict] = field(default_factory=list)  # structured solve records for the frame's steps
+    lim_method: str | None = None  # how lim_mag was estimated
 
     @property
     def center(self) -> tuple[float, float] | None:
@@ -212,7 +214,10 @@ def pick_database(fov: float, dbs: set[str]) -> str | None:
     return None
 
 
-def run_astap(fits_path: Path, fov: float, exe: Path, db: Path | None, timeout: int = 180,
+ASTAP_TIMEOUT_S = 180
+
+
+def run_astap(fits_path: Path, fov: float, exe: Path, db: Path | None, timeout: int = ASTAP_TIMEOUT_S,
               downsample: int | None = None, tolerance: float | None = None) -> dict | None:
     cmd = [str(exe), "-f", str(fits_path), "-fov", f"{fov:.3f}", "-r", "180"]
     if tolerance is not None:
@@ -395,7 +400,7 @@ def ladder_attempts(det: Detections | None, gray_shape: tuple[int, int], scale_f
 
 
 def solve_with_astap(gray, scale_full, full_w, full_h, attempts_log: list[str],
-                     det: Detections | None = None) -> WCS | None:
+                     det: Detections | None = None, trail: list[dict] | None = None) -> WCS | None:
     """Try the prepared attempts (``astap_attempts``), then the field-size ladder (``ladder_attempts``).
     Without EXIF the ladder goes first: the single blind attempt only covers fields of 0.3-10 deg and takes
     about a minute to fail."""
@@ -421,7 +426,14 @@ def solve_with_astap(gray, scale_full, full_w, full_h, attempts_log: list[str],
             writer(img, fp)
             t0 = time.time()
             h = run_astap(fp, fov, exe, db, tolerance=tol)
-            attempts_log.append(f"astap {label} fov={fov:.1f}: {'ok' if h else 'fail'} ({time.time() - t0:.1f}s)")
+            dt = time.time() - t0
+            attempts_log.append(f"astap {label} fov={fov:.1f}: {'ok' if h else 'fail'} ({dt:.1f}s)")
+            if trail is not None:
+                trail.append({"kind": "astap", "label": label, "fov": round(float(fov), 2),
+                              "database": pick_database(fov, available_databases(db)), "radius_deg": 180,
+                              "downsample": None, "tolerance": tol, "image": [int(img.shape[1]), int(img.shape[0])],
+                              "elapsed_s": round(dt, 1),
+                              "result": "solved" if h else ("timeout" if dt >= ASTAP_TIMEOUT_S - 1 else "no solution")})
             if h:
                 sub = _wcs_from_header_dict(h, img.shape[1], img.shape[0])
                 return wcs_to_full(sub, img.shape[1], img.shape[0], to_full)
@@ -859,7 +871,7 @@ NARROW_MAX_FALSE = 0.01  # ... and a wrong solution may pass by chance at most t
 
 
 def narrow_field_check(w: WCS, det: Detections, width: int, height: int, epoch: float, psf_px: float,
-                       log_: list[str]):
+                       log_: list[str], trail: list[dict] | None = None):
     """Check an ASTAP solution of a narrow field (telephoto, telescope) that Hipparcos is too sparse for.
 
     Hipparcos has ~3 stars per square degree to V 9, so a 1.5 x 1.5 deg frame holds a handful and the
@@ -887,10 +899,53 @@ def narrow_field_check(w: WCS, det: Detections, width: int, height: int, epoch: 
     log_.append(f"narrow field: {n9} Hipparcos stars to V9, {len(ci)} of {n11} to V11 on one of the "
                 f"{n_bright} brightest detections (radius {radius:.0f}px, false-accept {false_rate:.1e}, "
                 f"need {NARROW_MIN_MATCH})")
+    if trail is not None:
+        trail.append({"kind": "narrow", "n9": n9, "n11": n11, "matched": len(ci), "n_bright": n_bright,
+                      "radius_px": round(radius, 1), "false_rate": float(f"{false_rate:.2e}"),
+                      "need": NARROW_MIN_MATCH, "max_false": NARROW_MAX_FALSE,
+                      "accepted": len(ci) >= NARROW_MIN_MATCH and false_rate <= NARROW_MAX_FALSE})
     if len(ci) < NARROW_MIN_MATCH or false_rate > NARROW_MAX_FALSE:
         return None
     res = _residuals(w, det, ci, dj, epoch) if len(ci) else np.zeros(0)
     return ci, dj, res
+
+
+ZP_MIN_STARS = 3  # matched catalog stars needed for a flux-magnitude zero point
+LIM_FAINT_PCT = 10  # the faint end of the detections: this percentile of their flux
+LIM_BEYOND_MATCHED = 2.0  # a zero-point limit is kept within the faintest matched star and this much fainter
+
+
+def zero_point(det: Detections | None, match_xy: np.ndarray, match_hip: np.ndarray) -> tuple[float, float] | None:
+    """(median V + 2.5 log10 flux, faintest V) over the matched catalog stars, or None with fewer than
+    ZP_MIN_STARS. ``match_xy`` must sit on detections of ``det``."""
+    if det is None or len(det) == 0 or len(match_xy) < ZP_MIN_STARS:
+        return None
+    d, i = cKDTree(np.c_[det.x, det.y]).query(match_xy)
+    cat = data.hipparcos()
+    idx = cat.index_of()
+    mags = np.array([cat.vmag[idx[int(h)]] if int(h) in idx else np.nan for h in match_hip], float)
+    flux = det.flux[i]
+    ok = (d <= 2.0) & np.isfinite(mags) & (flux > 0)
+    if ok.sum() < ZP_MIN_STARS:
+        return None
+    return float(np.median(mags[ok] + 2.5 * np.log10(flux[ok]))), float(mags[ok].max())
+
+
+def limiting_mag_from_zero_point(det: Detections | None, match_xy: np.ndarray,
+                                 match_hip: np.ndarray) -> float | None:
+    """Limiting magnitude when ``limiting_mag`` has too few catalog stars (narrow fields, B-E5): the matched
+    stars' zero point applied to the faint end of the detections, kept between the faintest matched star
+    and LIM_BEYOND_MATCHED fainter (8-bit clipping flattens bright stars' flux, which would push the zero
+    point too deep)."""
+    zp = zero_point(det, match_xy, match_hip)
+    if zp is None:
+        return None
+    zp_val, v_max = zp
+    f = det.flux[det.flux > 0]
+    if len(f) == 0:
+        return None
+    lim = zp_val - 2.5 * math.log10(float(np.percentile(f, LIM_FAINT_PCT)))
+    return float(min(max(lim, v_max), v_max + LIM_BEYOND_MATCHED))
 
 
 # ---------------------------------------------------------------- main entry
@@ -927,7 +982,7 @@ def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026
         return hint or default
 
     candidates: list[tuple[str, WCS]] = []
-    w0 = solve_with_astap(gray, scale, full_w, full_h, attempts, det_r)
+    w0 = solve_with_astap(gray, scale, full_w, full_h, attempts, det_r, sol.trail)
     if w0 is not None:
         candidates.append(("astap", w0))
     else:
@@ -975,7 +1030,7 @@ def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026
         narrow = None
         if best is None:
             for solver, wc in candidates:
-                narrow = narrow_field_check(wc, sol.det, full_w, full_h, epoch, sol.psf_px, attempts)
+                narrow = narrow_field_check(wc, sol.det, full_w, full_h, epoch, sol.psf_px, attempts, sol.trail)
                 if narrow is not None:
                     break
         if narrow is None:
@@ -991,6 +1046,8 @@ def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026
         sol.match_xy = np.c_[sol.det.x[dj], sol.det.y[dj]]
         sol.match_resid = res
         sol.match_hip = data.hipparcos().hip[ci]
+        sol.lim_mag = limiting_mag_from_zero_point(sol.det, sol.match_xy, sol.match_hip)
+        sol.lim_method = "zero point of the matched stars" if sol.lim_mag is not None else None
         return sol
     solver, w, ci, dj, res = best
     rms = float(np.sqrt(np.mean(res ** 2)))
@@ -1001,4 +1058,8 @@ def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026
     sol.match_resid = res
     sol.match_hip = data.hipparcos().hip[ci]
     sol.lim_mag = limiting_mag(w, sol.det, full_w, full_h, epoch, max(2.0, 2.5 * rms), sol.match_xy)
+    sol.lim_method = "catalog stars detected" if sol.lim_mag is not None else None
+    if sol.lim_mag is None:  # too few catalog stars for the completeness estimate
+        sol.lim_mag = limiting_mag_from_zero_point(sol.det, sol.match_xy, sol.match_hip)
+        sol.lim_method = "zero point of the matched stars" if sol.lim_mag is not None else None
     return sol

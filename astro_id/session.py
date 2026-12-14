@@ -327,6 +327,65 @@ def time_summary(results: list[dict], tolerance_min: float | None) -> dict:
     return out
 
 
+MOON_FIT_UNCERTAINTY_MIN = 2.0  # moon_best_fit_time: 1 min grid plus the disc centre's error
+FOLDER_CLOCK_FLOOR_MIN = 5.0  # an estimate this close to the centre is never an outlier
+FOLDER_CLOCK_K = 3.0  # ... beyond this many sigmas (its own, or the folder's scatter) it is
+
+
+def folder_clock(results: list[dict]) -> dict | None:
+    """One clock offset for a folder from every frame's clock evidence (owner 2026-12-14): photos of one folder
+    share a date and site, so their planet fits (``planet_fit``, clear ones only, with their own uncertainty) and
+    Moon best fits (``best_fit_delta_min``, MOON_FIT_UNCERTAINTY_MIN) estimate the same clock error. Like
+    ``facet.serve.time_fit`` (the median of the Moon fits) it centres on the median of the frames' fits; an estimate further than max(K sigma, K x the scaled MAD, FOLDER_CLOCK_FLOOR_MIN) is
+    rejected, and the rest are averaged by inverse variance. The uncertainty is at least FOLDER_CLOCK_FLOOR_MIN and
+    the smallest kept fit's own; ``confident`` needs 2 photos. ``delta_min`` is to be added to the offset the
+    solve used. None without evidence. Stack copies and photos with a set time (``facet``) are left out."""
+    est = []  # (delta, sigma, body, file)
+    for fr in results:
+        if not isinstance(fr, dict) or not fr.get("solved") or fr.get("solver") == "stack-copy" \
+                or fr.get("time_source") == "facet":
+            continue
+        name = Path(str(fr.get("file") or "")).name
+        pf = fr.get("planet_fit")
+        if isinstance(pf, dict) and pf.get("clear") and isinstance(pf.get("delta_min"), (int, float)):
+            est.append((float(pf["delta_min"]), max(float(pf.get("uncertainty_min") or 0), 1.0), pf.get("body"), name))
+        d = fr.get("best_fit_delta_min")
+        if isinstance(d, (int, float)):
+            est.append((float(d), MOON_FIT_UNCERTAINTY_MIN, "Moon", name))
+    if not est:
+        return None
+    import numpy as np
+
+    d = np.array([e[0] for e in est])
+    s = np.array([e[1] for e in est])
+    w = 1.0 / s ** 2
+    centre = float(np.median(d))  # unweighted: one confident wrong fit must not set the centre
+    mad = 1.4826 * float(np.median(np.abs(d - centre))) if len(d) > 2 else 0.0
+    keep = np.abs(d - centre) <= np.maximum(FOLDER_CLOCK_K * np.maximum(s, mad), FOLDER_CLOCK_FLOOR_MIN)
+    dk, wk = d[keep], w[keep]
+    mean = float(np.sum(wk * dk) / np.sum(wk))
+    formal = float(np.sqrt(1.0 / np.sum(wk)))
+    scatter = float(np.std(dk, ddof=1) / np.sqrt(len(dk))) if len(dk) > 1 else 0.0
+    kept_s = s[keep]
+    # one photo, or photos that agree too well, never claim better than the floor or a fit's own uncertainty
+    unc = max(formal, scatter, FOLDER_CLOCK_FLOOR_MIN, float(kept_s.min()))
+    kept = [e for e, k in zip(est, keep) if k]
+    counts: dict[str, int] = {}
+    for e in kept:
+        counts[e[2]] = counts.get(e[2], 0) + 1
+    by = ", ".join(f"{b} in {n}" for b, n in sorted(counts.items(), key=lambda kv: -kv[1]))
+    files = sorted({e[3] for e in kept})
+    h = mean / 60
+    val = f"{h:+.1f} h +/- {unc / 60:.1f} h" if abs(h) >= 1 else f"{mean:+.0f} min +/- {unc:.0f} min"
+    confident = len(files) >= 2
+    return {"delta_min": round(mean, 1), "uncertainty_min": round(unc, 1), "n": len(files), "confident": confident,
+            "estimates": len(kept), "rejected": [{"file": e[3], "body": e[2], "delta_min": round(e[0], 1)}
+                                                 for e, k in zip(est, keep) if not k][:10],
+            "sources": counts, "files": files[:20],
+            "text": f"the photos' clock looks {val} off (from {len(files)} photo{'s' if len(files) != 1 else ''}: {by}"
+                    f"{'' if confident else ', unconfirmed'})"}
+
+
 def run_session(paths: list[str], opts: SessionOptions, emit: Callable[[dict], None] | None = None,
                 save_config: bool = False, solve_files_fn=None) -> dict:
     """Solve ``paths`` with the session overrides. Emits start, (config_saved), photo per frame as it finishes,
@@ -396,6 +455,7 @@ def run_session(paths: list[str], opts: SessionOptions, emit: Callable[[dict], N
             "failed": sum(1 for r in ordered if not r.get("solved")) + (len(paths) - len(ordered)),
             "elapsed_s": round(time.time() - t0, 1),
             "time": time_summary(ordered, opts.tolerance_min),
+            "folder_clock": folder_clock(ordered),
             "cull": {"reference": cull["reference"], "rule": cull["rule"],
                      "frames": {p: {"decision": v["decision"], "reasons": v["reasons"]}
                                 for p, v in cull["frames"].items()}}}
