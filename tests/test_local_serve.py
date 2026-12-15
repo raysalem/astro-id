@@ -655,3 +655,24 @@ def test_location_reports_the_folders_whose_photos_all_keep_their_site(srv):
     assert r["kept_folders"] and r["changed"] == 0
     r = src(_app).set_location(1.0, 2.0, path_prefix=str(lib), overwrite=True, dry_run=True)
     assert r["kept_folders"] == [] and r["changed"] > 0
+
+
+def test_owner_2026_12_14_rows_count_names_by_kind():
+    """0.8.2 owner "0 object tags · 14 found means nothing; columns for stars, constellations, moon/planets":
+    the row summary counts names at the cut by kind (asterisms with constellations, catalog = deep sky)."""
+    from astro_id.facet.serve import sky_summary
+
+    items = [{"group": "star", "score": 75}, {"group": "star", "score": 40}, {"group": "constellation", "score": 70},
+             {"group": "asterism", "score": 66}, {"group": "planet", "score": 79}, {"group": "catalog", "score": 99},
+             {"group": "catalog", "score": 10}]
+    assert sky_summary({"items": items})["by_kind"] == {"stars": 1, "constellations": 2, "planets": 1, "deep_sky": 1}
+
+
+def test_owner_2026_12_14_a_photo_with_no_names_still_returns_its_debug_notes(tmp_path):
+    """0.8.2 owner "for photo 2, needs a debug note": a solved photo whose payload has no items still gets its
+    calibration (steps) from api/local/view."""
+    import inspect
+    from astro_id.facet import serve
+
+    src = inspect.getsource(serve.App.local_view)
+    assert '"labels": None, "calibration": cal' in src

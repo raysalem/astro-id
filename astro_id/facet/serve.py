@@ -473,6 +473,16 @@ def sky_summary(payload, cut: int | None = 65, tags: list[str] | None = None) ->
     q = payload.get("quality") if isinstance(payload.get("quality"), dict) else {}
     out = {"found": len(items), "names": sum(1 for it in items if (it.get("score") or 0) >= cut),
            "grade": q.get("grade"), "legend": payload.get("legend")}
+    # 0.8.2 owner "0 object tags · 14 found means nothing; columns for stars, constellations, moon/planets":
+    # names at or above the cut by kind (asterisms count with constellations, Messier/NGC/IC as deep-sky)
+    kinds = {"star": "stars", "constellation": "constellations", "asterism": "constellations",
+             "planet": "planets", "catalog": "deep_sky"}
+    by = {"stars": 0, "constellations": 0, "planets": 0, "deep_sky": 0}
+    for it in items:
+        k = kinds.get(it.get("group"))
+        if k and (it.get("score") or 0) >= cut:
+            by[k] += 1
+    out["by_kind"] = by
     if tags is not None:
         from .sync import STATUS_TAGS
 
@@ -1347,6 +1357,9 @@ class App:
             store = getattr(self._src(), "store", None)
             tags = store.tags(fp) if saved and store is not None else None
             row["sky"] = sky_summary(fr.get("annotations"), job.min_confidence, tags) if fr.get("solved") else None
+            if not fr.get("solved"):   # 0.8.2: a photo that did not solve still has its debug notes (not saved)
+                from .sync import calibration
+                row["calibration"] = calibration(fr) or None
             with job.lock:
                 job.results[fp] = fr
                 if saved:
@@ -1832,8 +1845,9 @@ class App:
         rows = self.client.annotations(path)
         mine = next((r.get("payload") for r in rows if r.get("source") in (ANNOTATION_SOURCE, self.addon_id)
                      and isinstance(r.get("payload"), dict)), None)
-        if not mine or not mine.get("items"):
-            return {"path": path, "labels": None}
+        cal = mine.get("calibration") if isinstance(mine, dict) and isinstance(mine.get("calibration"), dict) else None
+        if not mine or not mine.get("items"):   # 0.8.2 owner "photo 2 needs a debug note": no names, still the notes
+            return {"path": path, "labels": None, "calibration": cal}
         view = sky_view(b.get("view")) or {}
         lay = screen_layout(mine, view, width, lines=b.get("lines") is not False, scores=b.get("scores") is True)
         img = mine.get("image") if isinstance(mine.get("image"), dict) else {}

@@ -5,7 +5,7 @@ When astro-id names the wrong thing, misses something you can see, or does not s
 ## 1. Get the notes
 
 Pick one of these:
-- **In the page (`astro-id serve`):** click the photo's row to open it in the viewer, open **Calibration notes** under the photo, and click **Copy debug info**. The clipboard now holds the photo's notes as JSON, headed by a short note that tells the assistant what astro-id is.
+- **In the page (`astro-id serve`):** click the photo's row to open it in the viewer, click **Debug notes** beside the photo's name (or open the fold under the photo), and click **Copy debug info**. The clipboard now holds the photo's notes as JSON, headed by a short note that tells the assistant what astro-id is.
 - **On the command line:** `uv run astro-id solve <photo>` prints the same trail, one line per step (`<file>: step N <stage>: <text>`). Copy the lines.
 - **From the files:** each photo's sidecar `<photo>.astro-id.json` holds the labels and a `calibration` block; `astro-id-results.json` in the annotated folder holds the full result per photo (`steps`, `planet_fit`, `warnings` and more).
 

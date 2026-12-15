@@ -85,6 +85,7 @@
   fieldset { border:1px solid var(--line); border-radius:5px; margin:6px 0; padding:4px 8px; min-width:0; }
   legend { color:var(--muted); font-size:12px; padding:0 4px; }
   @media (max-width: 560px) { .wide { display:none; } }
+  @media (min-width: 561px) { .narrow { display:none; } }
   /* Never sideways: long names and the Objects button wrap inside the frame. */
   html, body { max-width:100%; }
   main { min-width:0; max-width:min(1100px, 100%); }   /* keeps the 1100 px content column (D8) */
@@ -460,7 +461,7 @@
 <details class="step" id="sv" open hidden>
   <summary>Viewer <span class="st" id="svSt"></span></summary>
   <div class="body">
-    <div class="vhead"><b id="vName" class="name"></b> <span id="vMeta" class="muted small"></span>
+    <div class="vhead"><b id="vName" class="name"></b> <span id="vMeta" class="muted small"></span> <button type="button" id="vDebugBtn" class="link" hidden title="what astro-id did with this photo, step by step">Debug notes</button>
       <span class="vnav"><button class="secondary" id="vPrev">&larr; Previous</button> <b id="vPos"></b>
         <button class="secondary" id="vNext">Next &rarr;</button> <button class="link" id="vBack">Back to the list</button></span></div>
     <div class="viewer">
@@ -469,7 +470,7 @@
           <button class="nav l" id="vL" aria-label="Previous photo">&lsaquo;</button>
           <button class="nav r" id="vR" aria-label="Next photo">&rsaquo;</button></div>
         <div id="vNote" class="small muted" role="status"></div>
-        <details id="vCal" class="sub small" hidden><summary>Calibration notes</summary><div id="vCalBody"></div>
+        <details id="vCal" class="sub small" hidden><summary>Debug notes</summary><div id="vCalBody"></div>
           <div class="row"><button type="button" id="vCalCopy" class="link">Copy debug info</button> <span id="vCalCopied" class="muted"></span></div>
           <div class="muted">Paste it into an AI assistant to ask what went wrong: see <i>docs/DEBUG-WITH-AI.md</i>.</div></details>
         <div class="strip" id="vStrip"></div>
@@ -556,7 +557,12 @@
         <th class="wide" data-sort="exp" title="exposure time: star fields take seconds, daytime shots a fraction">Exposure</th>
         <th class="wide" data-sort="iso">ISO</th><th class="wide" data-sort="lens" title="focal length and aperture">Lens</th>
         <th data-sort="solved">Solved</th><th class="wide" data-sort="grade">Grade</th>
-        <th data-sort="objects">Objects</th><th>Saved</th></tr></thead><tbody></tbody></table>
+        <th class="wide" data-sort="stars" title="named stars at confidence 65+">Stars</th>
+        <th class="wide" data-sort="constellations" title="constellations and asterisms at confidence 65+">Constellations</th>
+        <th class="wide" data-sort="planets" title="Sun, Moon and planets at confidence 65+">Moon &amp; planets</th>
+        <th class="wide" data-sort="deep_sky" title="Messier, NGC and IC objects (galaxies, clusters, nebulae) at confidence 65+">Deep sky</th>
+        <th class="narrow" data-sort="names" title="names at confidence 65+">Names</th>
+        <th>Saved</th></tr></thead><tbody></tbody></table>
     </div>
     <div id="s3undo"></div>
     <details class="sub"><summary>Log</summary><div id="log"></div></details>
@@ -1971,9 +1977,9 @@ function rowInfo(p) {   // what the table shows for one photo: {status, grade, n
   if (st && st.state === "wait") return {wait: true, solving: p.path === solvingNow};
   if (st && st.state === "done") {
     const r = st.row, sky = r.sky || {};
-    return {status: r.status, grade: r.grade, tags: sky.tags, found: sky.found, saved: st.saved, err: r.error || st.err};
+    return {status: r.status, grade: r.grade, tags: sky.tags, found: sky.found, by: sky.by_kind, saved: st.saved, err: r.error || st.err};
   }
-  if (p.sky) return {status: "solved", grade: p.sky.grade, tags: p.sky.tags, found: p.sky.found, saved: true, before: true};
+  if (p.sky) return {status: "solved", grade: p.sky.grade, tags: p.sky.tags, found: p.sky.found, by: p.sky.by_kind, saved: true, before: true};
   return null;
 }
 /* 0.5.0 owner "more metrics for sky identification, also able to sort": exposure, ISO and lens columns; a click
@@ -1984,6 +1990,9 @@ const SORT_KEYS = {
   exp: (p) => p.exposure_s ?? null, iso: (p) => p.iso ?? null, lens: (p) => p.focal_mm ?? null,
   solved: (p, i) => !i || i.wait ? null : i.status === "failed" ? 0 : 1, grade: (p, i) => i && i.grade ? i.grade : null,
   objects: (p, i) => i && i.found != null ? i.found : null,
+  stars: (p, i) => i && i.by ? i.by.stars : null, constellations: (p, i) => i && i.by ? i.by.constellations : null,
+  planets: (p, i) => i && i.by ? i.by.planets : null, deep_sky: (p, i) => i && i.by ? i.by.deep_sky : null,
+  names: (p, i) => i && i.by ? i.by.stars + i.by.constellations + i.by.planets + i.by.deep_sky : null,
 };
 function sortedRows(info) {   // [[p, info, n]]: n stays the photo's index (rows, thumbnails and the viewer use it)
   const rows = info.map(([p, i], n) => [p, i, n]);
@@ -2019,19 +2028,26 @@ function drawRows() {
     const name = esc(p.filename || base(p.path)), time = esc(hhmm(p.date_taken));
     const why = LOCAL ? skipWhy(p) : null;
     const pick = LOCAL ? (why ? `<button class="link" data-solveit="${n}">Solve it</button>` : `<button class="link" data-skip="${n}">Skip</button>`) : "&ndash;";
-    if (!i && why) return `<tr class="wait skip click${p.path === cur ? " cur" : ""}" data-view="${n}"><td><img class="th" alt="" data-th="${n}"></td><td class="fname" title="${esc(base(p.path))}">${name}</td><td class="wide n">${time}</td>${shotCells(p)}<td class="muted">skipped</td><td class="wide"></td><td class="small muted">${esc(why)}</td><td class="small">${pick}</td></tr>`;
-    if (!i) return `<tr class="wait click${p.path === cur ? " cur" : ""}" data-view="${n}"><td><img class="th" alt="" data-th="${n}"></td><td class="fname" title="${esc(base(p.path))}">${name}</td><td class="wide n">${time}</td>${shotCells(p)}<td>not solved</td><td class="wide"></td><td></td><td class="small">${pick}</td></tr>`;
+    if (!i && why) return `<tr class="wait skip click${p.path === cur ? " cur" : ""}" data-view="${n}"><td><img class="th" alt="" data-th="${n}"></td><td class="fname" title="${esc(base(p.path))}">${name}</td><td class="wide n">${time}</td>${shotCells(p)}<td class="muted">skipped</td><td class="wide"></td><td class="small muted wide" colspan="4">${esc(why)}</td><td class="small muted narrow">${esc(why)}</td><td class="small">${pick}</td></tr>`;
+    if (!i) return `<tr class="wait click${p.path === cur ? " cur" : ""}" data-view="${n}"><td><img class="th" alt="" data-th="${n}"></td><td class="fname" title="${esc(base(p.path))}">${name}</td><td class="wide n">${time}</td>${shotCells(p)}<td>not solved</td><td class="wide"></td><td class="wide" colspan="4"></td><td class="narrow"></td><td class="small">${pick}</td></tr>`;
     if (i.wait) return `<tr class="wait"><td><img class="th" alt="" data-th="${n}"></td><td class="fname" title="${esc(base(p.path))}">${name}</td><td class="wide n">${time}</td>${shotCells(p)}`
-      + `<td>${i.solving ? `<span class="spin" aria-hidden="true"></span> solving...` : "waiting"}</td><td class="wide"></td><td></td><td>&ndash;</td></tr>`;
+      + `<td>${i.solving ? `<span class="spin" aria-hidden="true"></span> solving...` : "waiting"}</td><td class="wide"></td><td class="wide" colspan="4"></td><td class="narrow"></td><td>&ndash;</td></tr>`;
     const ok = i.status !== "failed";
-    const objs = i.err && !ok ? `<span class="err">${esc(i.err)}</span>` : i.found != null
-      ? `<button class="link" data-view="${n}">${i.tags != null ? plural(i.tags, "object tag") + " · " : ""}${i.found} found</button>` : "";
+    // 0.8.2 owner: one column per kind (names at 65+), not "0 object tags · 14 found"
+    const KINDS = ["stars", "constellations", "planets", "deep_sky"];
+    // phones (narrow): one Names column with the total instead of the four
+    const cnt = (v) => v ? `<button class="link" data-view="${n}">${v}</button>` : `<span class="muted">0</span>`;
+    const objs = i.err && !ok ? `<td class="small objs wide" colspan="4"><span class="err">${esc(i.err)}</span></td><td class="small narrow"><span class="err">${esc(i.err)}</span></td>`
+      : i.by ? KINDS.map((k) => `<td class="n wide">${cnt(i.by[k])}</td>`).join("")
+        + `<td class="n narrow">${cnt(KINDS.reduce((a, k) => a + (i.by[k] || 0), 0))}</td>`
+      : i.found != null ? `<td class="small objs wide" colspan="4"><button class="link" data-view="${n}">${i.found} found</button></td><td class="narrow">${cnt(i.found)}</td>`
+      : `<td class="wide" colspan="4"></td><td class="narrow"></td>`;
     const saved = i.saved ? `<span class="ok">&check; saved</span>` : !ok ? `<span class="muted">not saved</span>`
       : i.err ? `<span class="err" title="${esc(i.err)}">not saved</span>` : `&ndash;`;
     return `<tr class="click${p.path === cur ? " cur" : ""}" data-view="${n}"><td><img class="th" alt="" data-th="${n}"></td>`
       + `<td class="fname" title="${esc(base(p.path))}">${name}</td><td class="wide n">${time}</td>${shotCells(p)}`
       + `<td class="${ok ? "keep" : "reject"}">${i.status === "stack-copy" ? "stack" : ok ? "yes" : "no"}</td>`
-      + `<td class="wide">${esc(i.grade ?? "-")}</td><td class="small objs">${objs}</td><td class="small">${saved}</td></tr>`;
+      + `<td class="wide">${esc(i.grade ?? "-")}</td>${objs}<td class="small">${saved}</td></tr>`;
   }).join("");
   tb.querySelectorAll("img[data-th]").forEach((img) => queueThumb(img, photos[+img.dataset.th].path));
   drawSolveBadge();
@@ -2221,10 +2237,12 @@ async function drawLabels(seq) {
   if (!L) {
     svg.innerHTML = "";
     const st = rowState.get(p.path);
-    drawCalibration(null);
+    // 0.8.2 owner "photo 2 needs a debug note": a photo with no names, or one that did not solve, still has its notes
+    drawCalibration(d.calibration || (st && st.state === "done" && st.row && st.row.calibration) || null);
     $("vMeta").textContent = hhmm(p.date_taken) + (st && st.state === "done" && st.row.status === "failed" ? " · not solved" : "");
     $("vNote").textContent = st && st.state === "wait" ? "Solving: its labels appear when it is saved."
-      : st && st.state === "done" && st.row.status === "failed" ? "This photo did not solve, so it has no sky labels."
+      : st && st.state === "done" && st.row.status === "failed" ? "This photo did not solve, so it has no sky labels. Debug notes say why."
+      : d.calibration ? "Solved, but nothing in it could be named. Debug notes say why."
       : "No sky labels saved for this photo yet: plate solve the folder (step 3).";
     drawGroups(null);
     return;
@@ -2240,7 +2258,9 @@ async function drawLabels(seq) {
   svg.dataset.w = String(L.w);   // the width the labels were laid out for (screen size: 1 unit = 1 CSS pixel)
   void h;
   const sc = (vView().view.score ?? 65);
-  $("vMeta").textContent = [hhmm(p.date_taken), d.grade ? `grade ${d.grade}` : "", `${plural(L.shown, "name")} at ${sc}+`].filter(Boolean).join(" · ");
+  // 0.8.2: the solve grade, as in the list (the payload's quality grade is the photo-quality cull grade)
+  const g = (d.calibration && d.calibration.grade) || d.grade;
+  $("vMeta").textContent = [hhmm(p.date_taken), g ? `grade ${g}` : "", `${plural(L.shown, "name")} at ${sc}+`].filter(Boolean).join(" · ");
   $("vMeta").title = d.legend || "";
   drawCalibration(d.calibration);
   drawGroups(d.groups, d.score);
@@ -2249,7 +2269,7 @@ async function drawLabels(seq) {
  * saved with its labels (sync.calibration). Folded by default; one line per fact, warnings last. */
 function drawCalibration(c) {
   const box = $("vCal");
-  if (!c || typeof c !== "object" || !Object.keys(c).length) { box.hidden = true; $("vCalBody").innerHTML = ""; return; }
+  if (!c || typeof c !== "object" || !Object.keys(c).length) { box.hidden = true; $("vDebugBtn").hidden = true; $("vCalBody").innerHTML = ""; return; }
   const deg = (v) => typeof v === "number" ? `${+v.toFixed(v < 5 ? 2 : 1)}°` : "";
   const hrs = (m) => { const h = Math.abs(m) / 60; return `${m < 0 ? "-" : "+"}${h >= 1 ? `${+h.toFixed(1)} h` : `${Math.round(Math.abs(m))} min`}`; };
   const rows = [
@@ -2271,11 +2291,13 @@ function drawCalibration(c) {
     + `<table class="cal">${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(String(v))}</td></tr>`).join("")}</table>`
     + (warn ? `<div class="muted">Notes</div><ul class="cal">${warn}</ul>` : "");
   calCopy = c; $("vCalCopied").textContent = "";
-  box.hidden = false;
+  box.hidden = false; $("vDebugBtn").hidden = false;
 }
 /* 0.8.0 owner "these need to be debuggable" + "documentation for end users to debug using an LLM": the photo's
  * calibration (steps with their numbers, solve, time, warnings) as JSON, headed by a note an AI assistant can read. */
 let calCopy = null;
+// 0.8.2 owner "where are debug notes": a button beside the photo's name opens them
+$("vDebugBtn").onclick = () => { const b = $("vCal"); b.open = !b.open; if (b.open) b.scrollIntoView({block: "nearest"}); };
 function debugInfo(c) {
   return JSON.stringify({
     about: "astro-id debug info for one photo. astro-id plate-solves night-sky photos (ASTAP) and names stars, constellations, deep-sky objects, the Moon and planets with a 0-100 confidence. 'steps' is its decision trail in order (stage: detect, solve, time, site, correct, limit), each with the numbers behind it. How to read every field and the usual fixes: docs/DEBUG-WITH-AI.md in the astro-id repository.",

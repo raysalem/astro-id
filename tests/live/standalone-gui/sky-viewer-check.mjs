@@ -24,6 +24,7 @@ if (await sum.count()) { const open = await sum.evaluate((s) => s.parentElement.
 await p.getByRole('button', { name: /^Plate solve/ }).first().click();
 await p.waitForFunction(() => /Done:/.test(document.getElementById('solveinfo').textContent), null, { timeout: 900000 });
 console.log('solve:', await p.locator('#solveinfo').innerText());
+await p.locator('#rowsBox').screenshot({ path: `${outDir}/_list.png` }).catch(() => {});
 let bad = 0;
 const names = await p.$$eval('#rows tbody tr[data-view]', (rs) => rs.map((r) => r.textContent));
 for (let i = 0; i < names.length; i++) {
@@ -33,6 +34,8 @@ for (let i = 0; i < names.length; i++) {
   const texts = await p.$$eval('#vSvg text', (t) => t.map((x) => x.textContent));
   const nm = (names[i].match(/\d\d-[a-z0-9-]+/) || ['?'])[0];
   console.log(nm, '|', meta, '|', texts.join(', '));
+  const dbg = await p.locator('#vDebugBtn').isVisible().catch(() => false);
+  if (!dbg) { console.log('FAIL', nm, 'no Debug notes button'); bad++; }
   const n = saved(nm);
   if (n === null) { console.log('FAIL', nm, 'no saved results found for this photo'); bad++; }
   else if (n > 0 && texts.length === 0) { console.log('FAIL', nm, `${n} names saved at 65+, none drawn`); bad++; }

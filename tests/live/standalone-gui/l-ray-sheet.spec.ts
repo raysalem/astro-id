@@ -48,12 +48,15 @@ const STEPS: Record<string, (page: Page) => Promise<void>> = {
     // 0.7.0 owner "share your calibration notes in the viewer": the solve's details are kept with the labels
     await page.locator('#rows tbody tr.click:not(.wait)').first().click();
     await expect(page.locator('#vCal')).toBeVisible({ timeout: 30_000 });
-    await page.locator('#vCal summary').click();
+    await page.locator('#vDebugBtn').click();
     await expect(page.locator('#vCalBody')).toContainText(/Solved by/);
     await expect(page.locator('#vCalBody')).toContainText(/Grade/);
     // 0.8.0 owner "a rationale for each photo ... debuggable": the steps in order, and Copy debug info
     await expect(page.locator('#vCalBody ol.cal li').first()).toBeVisible();
     await expect(page.locator('#vCalCopy')).toBeVisible();
+    // 0.8.2 owner: one column per kind instead of "0 object tags · 14 found"
+    await expect(page.locator('#rows thead')).toContainText('Moon & planets');
+    await expect(page.locator('#rows tbody')).not.toContainText('object tag');
     await page.keyboard.press('Escape');
   },
   // L3: Previous runs: one entry per folder, "parent › name", its state in words, one Open
