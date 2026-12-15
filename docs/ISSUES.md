@@ -1,6 +1,6 @@
 # Issues
 
-Bug records. Entries named B-E (engine) and B-P (panel) keep the 7-step debug record (triage, narrow with a delta, document, hypotheses, test, review, verify).
+Bug records. Entries named B-E (engine), B-P (panel) and B-G (gaps the golden harness found, plan 2026-12-15-golden-gaps) keep the 7-step debug record (triage, narrow with a delta, document, hypotheses, test, review, verify).
 
 
 ## Index
@@ -25,12 +25,19 @@ Bug records. Entries named B-E (engine) and B-P (panel) keep the 7-step debug re
 | B-P16 | Standalone round 2: bug-hunt findings (26) and the Previous-runs defect (a parent folder shown as an unsolved night) | fixed | |
 | B-P17 | Standalone round 2, bug hunt 2: 17 new findings (R2-01 to R2-17) and 5 first-hunt ids only partly fixed | open (all misleads fixed; R2-11, 12, 13, 17 and part of 14 open, cosmetic) | |
 | B-P18 | Standalone: a restart of astro-id mid-solve left the page on "not answering" until F5 (gate 3 n3 red in every full run) | fixed | |
+| B-P19 | Standalone: after Plate solve some sidecars held the tags but `annotations: {}` (no sky labels), reported as saved | fixed | |
 | B-E1 | Small | fixed | |
 | B-E2 | A site plus a wrong camera clock | fixed | |
 | B-E3 | Quality grades twilight frames C ("1 stars, HFD None") although they plate-solve at grade A | fixed (one open frame) | |
 | B-E4 | Web copies without a usable focal length, processed frames and narrow fields do not solve | fixed | |
 | B-E5 | Galaxies on narrow (telephoto) fields score 0 although the photo shows them | fixed | |
 | B-T1 | Add-on tests time out on shutdown and leave worker processes running | open | |
+| B-G1 | Golden harness: "Orion Nebula" matched the Orion figure ("misplaced 630 px") | fixed | |
+| B-G2 | Bright nebulae, galaxies and the Pleiades on wide fields scored as invisible (M42 9, Rosette 1, M8 0, M20 0, M31 37, M45 55) | fixed | |
+| B-G3 | Constellations mostly in the frame scored low (Taurus 31 on a Hyades-Pleiades frame) | fixed (Scorpius, Sagittarius on the Milky Way frame still under 50) | |
+| B-G4 | Venus and Mars capped at 64 in a folder with no astro-id.json | fixed | |
+| B-G5 | Golden harness: a centre error in arcmin judged one tolerance for every field (04 red at 11.6') | fixed | |
+| B-G6 | Antares (glow merged with the nebula) at 38 | fixed | |
 
 Older, unnumbered notes follow the numbered entries' index; sections run roughly oldest first.
 
@@ -222,6 +229,61 @@ Their 7-step records moved to [docs/archive/ISSUES-history-2026-11.md](archive/I
 6. Review: the limit fallback only fills a None. "Seen" can only raise a score and needs a real extended detection at the spot; no detection there, a matched star there or an object under 3 PSFs keeps the old score. On the nine test photos no name at 65+ was lost or lowered; wide frames gained M42 and M35 (Orion 40 mm), M45 (cluster pair), M8, M6 and IC 4605 (Milky Way), each on a detection 3-18 px from its centre; the examples gained M42 on the dawn frame and pass `tests/check_examples.py`. Review attempt 1: on wide frames a star cloud, halo or glare could name a nebula (IC 4605 in a Milky Way frame). "Seen" is now narrow-field only (at most 10 deg or the zero-point limit), centred (within 0.2 of the radius), compact (at most the disc) and never by a matched star or Hipparcos star to V 8 within the blob's radius + 2 PSF; the wide-frame gains above are gone (05, 06, 07 and the examples back to their baseline), the galaxy pair keeps 75 and 75.
 7. Verify: the galaxy pair goes from 0 and 0 to 75 and 75; tests/test_narrow_dso.py (5, synthetic).
 
+## B-G1 to B-G6: gaps the golden harness found on its first run (2026-12-15, FIXED on branch `round2-hunt2`, plan docs/plans/2026-12-15-golden-gaps.md)
+Measure: `tools/golden.py <gold dir> --settings sweep` on the nine gold photos (photo numbers below). First run: 01 and 09
+green, 04 red, the rest amber with open gaps. After: no red; amber only 02 (no date in the file, known) and 06 (Hyades: no
+Mel 25 in the OpenNGC catalogue).
+
+**B-G1 harness alias.** (1) 05: "Orion Nebula|M42" counted as misplaced 630 px. (2) Delta: the M42 label was at 16 px, the
+Orion figure's label at 630 px; the generic rule drops "Nebula", so "Orion Nebula" also keys "orion" = the figure. Same on
+08: "Andromeda Galaxy" matched the Andromeda figure (422 px). (4) H1 the suffix rule; H2 partial-word matching. (5) H1
+confirmed, H2 refuted (keys are whole names). Fix: `same_kind`, a constellation matches only a constellation and an
+object only an object (the suffix rule stays: "h Persei Cluster" = "h Persei"). (6) Applies to `unmatched` too.
+(7) 05 and 08 lost the false "misplaced"; test_golden.
+
+**B-G2 bright extended objects scored as invisible.** (1) 05 M42 9, Rosette 1; 06 M45 55; 07 M8 0, M20 0; 08 M31 37; all
+placed within 4-22 px of the gold. (2) Delta: the narrow field (09) scores its galaxies 75 through `_dso_seen`, which runs
+only up to 10 deg (B-E5 review); the wide frames fall to `extended_mag` (M42: V 4 over 90' = V 9.1 against a V 7.75 limit,
+detectability 0.1). (4) H1 no pixel evidence on wide fields; H2 the catalogue size model is too harsh; H3 grade C caps
+06 and 07 at 75. (5) H1 confirmed: a star-free glow at the catalogue spot is 6.6-58 sigma for M42, M45, M8, M31 and IC 4604,
+but also 4-9 sigma for the plain clusters NGC 1647, M35, M6 and M4 (the names B-E5's review removed), so brightness alone
+does not separate them; types do (OpenNGC Cl+N for M42, Neb/HII for M8 and the Rosette, OCl/GCl for the clusters). The
+Rosette is 3.3 sigma in brightness but 10 in red; M20's catalogue centre is 30 px from its bright part (5.4 sigma there,
+gold mark 2 px away) and OpenNGC gives it V 8.5 (B 6.3). H2 not needed. H3 confirmed but within reach (75). Fix:
+`astro_id/glow.py` and `identify._glow_seen` (DETAILS 2026-12-15). (6) Review: the gate keeps plain clusters and faint
+objects to the old score, a halo check stops the search on bright stars, `_dso_seen` is unchanged. At 65 the nine photos
+gained no name beyond the gold (IC 4592 on 07 reached 75 before the reduced loading; it is visible, near the line); the
+examples are unchanged at 65. (7) 05, 06, 07, 08 find every catalog `must`; test_golden_gaps.
+
+**B-G3 constellations.** (1) 06 Taurus 31; 07 Scorpius 12, Sagittarius 7. (2) Taurus: 12 figure stars, 8 in the frame,
+5 seen: the score was 0.75 (grade C) x 5/12. Aldebaran (V 0.9) was not seen: its blob's centroid is 19 px off, the reach
+15 px. (4) H1 the share counts stars outside the frame; H2 clipped bright stars miss the reach; H3 grade C. (5) All three
+confirmed. Fix: judged on the in-frame stars with a coverage term, the blob radius added to the reach, 4+ seen figure stars
+count as grade B (DETAILS). (6) A linear coverage named half-in-frame figures on the examples (Cygnus, Draco, Crater,
+Monoceros); squared from 65 % they stay under 65; the examples gain Cetus, Eridanus and Perseus on the Orion-rising frame
+(14 of 19, 18 of 28, 7 of 11 figure stars in frame). (7) Taurus 92 at 06; Monoceros (05, a `should`) 77. Scorpius (5 of
+13 in frame) and Sagittarius (5 of 21) stay under 50: too little of either figure is in the frame for this rule.
+
+**B-G4 planets in a plain folder.** (1) 03 Venus 64, 04 Mars 64; 0.8.1 named them with the /dev folder's astro-id.json.
+(2) Delta: that file's clock offset "+00m" makes the time source `config`; a plain folder is `exif`, capped at 64 unless a
+clear clock fit is applied. Venus sits on its glow 46 px from its EXIF-time spot (no clear fit), Mars 2 px from a source
+that is not a star (fit ambiguous: not much brighter than the stars). (4) H1 the EXIF cap ignores what the photo shows.
+(5) Confirmed. Fix: the cap is lifted for a bright planet on its own glow or on a non-star source within the fit error
+(DETAILS). (6) The no-site cap and a contradicting sky still apply; the time and positions are unchanged (test_planet_time
+pins that). (7) Venus and Mars 79.
+
+**B-G5 centre tolerance.** (1) 04 red: 11.6' (tolerance 10'). (2) 11.6' is 30 px at 23"/px; 03 is 15 px. astro-id's own
+fit at the centre: 4 matched stars within 300 px at 0.21 px rms, and the hand-marked Mars and Aldebaran 0.2 and 1.6 px from
+its labels, so the Astrometry.net centre (solve-field `--downsample 2`, its default distortion order) is the one that is off
+on these wide lenses. (4) H1 astro-id's solve is wrong; H2 the reference is less exact than 10' at the frame centre on wide
+lenses. (5) H1 refuted, H2 confirmed. Fix: judged in pixels, tolerance max(3 px, 1 % of the larger side) (DETAILS).
+(7) 04 green; test_golden.
+
+**B-G6 Antares.** (1) 07 Antares 38. (2) Not matched by the fit; its blob merges with the nebula and its centroid is 29 px
+off (reach 11 px); position certainty 0.51 from the large local fit error. (5) Fix: a named star on a bright blob is seen and
+its position judged against the blob's size (DETAILS). (6) Also Alniyat (V 2.9, beside Antares) 38 to 72, a real star.
+(7) Antares 75.
+
 ## B-T1 Add-on tests time out on shutdown and leave worker processes running (2026-11-19, OPEN)
 **Brief.** `tests/test_self_update.py::test_real_restart_keeps_port_secret_and_session` (and three other tests that start `facet serve --addon`) fail now and then with `TimeoutExpired` in `p.communicate(timeout=15)` after `p.terminate()`. Each failure leaves the add-on worker running; 52 such processes from several worktrees had used up the PC's commit memory (OpenBLAS "memory allocation failed"), which then made more runs fail.
 **Details.**
@@ -352,6 +414,17 @@ Fixed in branch `round2-hunt2` (2026-12-05), each with a test named by its id th
 - R2-16: an Export folder gets no "New folder" line and is kept out of Previous runs. `test_R2_16_...`.
 - H02 (rest): a subfolder whose photos are further down is named with "N photos further down". `test_H02_a_subfolder_...`, panel-local H02.
 Open (next round, cosmetic): R2-11 the first F5 after the page was down shows nothing loaded; R2-12 words while the server is down mid-solve; R2-13 the typed-path error at 390 px is at the screen edge; R2-14 rest (a relative typed path is looked up in the program folder; the viewer's stray dot; a RAW-only folder's badge says JPG); R2-17 Undo on many photos shows no progress.
+
+## B-P19 Standalone: some sidecars held the tags but `annotations: {}`, reported as saved (2026-12-15, FIXED on branch `round2-hunt2`)
+**Brief.** On the owner's test copy (0.8.2, `/dev`), Plate solve on a nine-photo folder said "all saved", but two sidecars (a Venus/Pleiades frame and a Cassiopeia/M31 frame; a third, Orion, too) held the object tags and `"annotations": {}`, so the viewer drew nothing. The same photos solved on a private copy the day before saved their labels.
+**Details.**
+1. Triage: the save path is `_row_saver` -> `sync.apply_results` -> `write_annotation` -> `LocalSource.put_annotation`. The run's own results held a version 1 payload for each (22 and 59 items, 6 KB and 20 KB), so the engine sent labels.
+2. Narrow (delta): last good = a fresh ledger (private copy; my copy run 1: all nine saved, 50 KB sidecar for the 59-item frame, with the folder's `sky_labels.score` 0). First bad = the same code and photos with an older ledger: the copy's `local-ledger.sqlite` survives a fresh copy of the photos (it still lists two photos no longer in the folder, last written 2026-12-06), and its payload hashes for the two frames equal the hashes of this run's payloads. Reproduced on my copy: sidecars deleted, ledger kept, solve again -> the same two sidecars come back at the same sizes (121 and 293 bytes) with tags and `annotations: {}`, the page says "all saved". Photos whose payload hash had changed since the ledger's record were written.
+3. Documented here.
+4. Hypotheses: H1 a payload size cap (astro-id 500 KB, Facet 512 KB) drops the labels; H2 a tags-only write; H3 the folder's saved viewer setting (`sky_labels.score` 0) changes what is saved; H4 `write_annotation` trusts the ledger: same hash as recorded -> "unchanged", no write, although the photo no longer holds the labels; and an annotation error never reaches the row (`_row_saver` reads only `error`, the sync report put it in `annotation`).
+5. H1 refuted (6-50 KB payloads, a fresh ledger stores them). H3 refuted (run 1 at score 0 saved all). H2 is H4's effect: the tags are re-added (the ledger's tags are missing from the photo) and the labels skipped. H4 CONFIRMED by the repro in step 2 and a unit repro (store, empty the sidecar's labels, save again: "unchanged", `{}` left). Fix (`facet/sync.py`): where reading the labels back is cheap (a local folder, or model D's summary), an "unchanged" hash is checked against the photo (`labels_held`) and the labels are written again when it holds none (with a log warning); a single write is read back and, if the labels are not there, the photo's report gets `error: sky labels not saved: ...` and no payload hash is recorded, so the next save writes again. `_record_photo` turns any annotation error of a solved photo into the report's `error`, which the standalone row shows as `save_error` and Save to Facet counts in `errors`.
+6. Review: Facet mode without model D keeps trusting the ledger (reading full payloads back per photo is a network call each): the gap stays there, noted here. Model D re-saves cost one `annotations_summary` call per unchanged photo. Dry runs are untouched. A photo whose label read fails is treated as before (None = cannot say). The tags-and-no-labels shape can also come from any other loss of the sidecar's labels (hand edit, older build); all are now rewritten on the next solve or save.
+7. Verify: tests/test_local_source.py `test_labels_lost_from_the_sidecar_are_written_again` and `test_a_label_write_that_does_not_stick_is_an_error` (both fail before the fix). `tests/live/standalone-gui/sky-viewer-check.mjs` now FAILS a photo saved as solved with object tags whose sidecar has no labels (it passed an empty sidecar before): on the stale-ledger copy it fails both frames on the old code and passes on the fix.
 
 ## B-P18 Standalone: a restart mid-solve left the page on "not answering" until F5 (2026-12-05, FIXED on branch `round2-hunt2`)
 Triage: gate 3 spec n, test n3, failed in every full run (2 of 2) and passed when spec n ran alone. After the server restart `#solveinfo` stayed on "astro-id is not answering ... refresh this page" for the full 30 s and never reached "The plate solve was lost: astro-id was restarted".

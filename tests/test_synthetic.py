@@ -205,7 +205,10 @@ def test_exif_only_time_caps_planets(frame_dir, stub_astap, capsys, tmp_path, mo
     assert fr["file"].endswith("SYN0001.JPG")  # RAW argument mapped to its JPG twin
     assert fr["time_source"] == "exif" and fr["overlay"] is None
     planets = [o for o in fr["objects"] if o["kind"] in ("planet", "moon")]
-    assert planets and all(o["confidence"] <= 64 and o["tier"] == "candidate" for o in planets)
+    # B-G4: a bright planet drawn at its spot is shown by the photo, so the EXIF cap (64) is lifted for it; the
+    # no-site cap (79) still holds, and the Moon stays capped
+    assert planets and all(o["confidence"] <= 79 for o in planets)
+    assert all(o["confidence"] <= 64 and o["tier"] == "candidate" for o in planets if o["kind"] == "moon")
     assert any(o["kind"] == "star" and o["tier"] == "high" for o in fr["objects"])  # fixed stars are not capped
 
 

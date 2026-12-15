@@ -116,6 +116,7 @@ class Solution:
     notes: list[str] = field(default_factory=list)  # plain-language caveats for the frame's warnings
     trail: list[dict] = field(default_factory=list)  # structured solve records for the frame's steps
     lim_method: str | None = None  # how lim_mag was estimated
+    glow: object | None = None  # glow.Glow: the star-free photo for extended-light evidence (set by the pipeline)
 
     @property
     def center(self) -> tuple[float, float] | None:

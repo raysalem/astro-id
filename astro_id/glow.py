@@ -1,0 +1,141 @@
+"""Extended light in the photo: is a bright nebula, galaxy or cluster glow plainly there?
+
+The confidence of a deep-sky object on a wide field came from the catalogue only (``confidence.extended_mag``:
+its magnitude spread over its size), so M42, M8 or M31 that a 24-50 mm frame shows plainly scored as invisible
+(B-G2, plan 2026-12-15-golden-gaps). This module measures the photo instead: the frame is binned to about one star
+width per pixel and median filtered over 5 of those pixels, which removes the stars and keeps light spread wider
+than a few star widths (nebulae, galaxies, the glow of a rich cluster). At the object's position the mean of that
+image over a core disc is compared with the median of an annulus around the object (1.5 to 2.5 of its radius), in
+units of the annulus's own scatter (1.4826 x MAD), so a Milky Way field with a lot of structure needs a stronger
+glow than a smooth sky. The same is done on red minus green, the colour of hydrogen-alpha emission (the Rosette is
+faint in brightness, plain in colour).
+
+Pure numpy/scipy on the pixels; ``measure`` is called once per solved photo by the pipeline.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+MAX_EDGE = 1600  # the binned image is at most this long (speed); stars stay below the median filter size
+MEDIAN_SIZE = 5  # median filter size in binned pixels (about 5 star widths)
+CORES = (0.15, 0.3, 0.5)  # core disc radii as a share of the object's radius; the best is kept
+ANNULUS = (1.5, 2.5)  # background annulus, in object radii
+MIN_CORE_PX = 1.5  # binned pixels: a smaller core is one noisy pixel
+SIGMA_FLOOR = 1.0  # grey levels: an annulus of one flat value (a black sky, 8-bit steps) is not infinitely quiet
+
+
+@dataclass
+class Glow:
+    lum: np.ndarray  # star-free brightness, binned
+    red: np.ndarray | None  # star-free red minus green (None for a grey or RAW source)
+    factor: float  # full-size pixels per binned pixel
+
+    def _to_bin(self, x: float, y: float, r: float):
+        f = self.factor
+        return (x + 0.5) / f - 0.5, (y + 0.5) / f - 0.5, r / f
+
+    def _ring(self, img, x: float, y: float, r: float):
+        """(sub-image, its pixel grids, distance from (x, y), background median, sigma) in binned pixels."""
+        xb, yb, rb = self._to_bin(x, y, r)
+        h, w = img.shape
+        b2 = ANNULUS[1] * rb
+        x0, x1 = int(max(0, math.floor(xb - b2))), int(min(w, math.ceil(xb + b2) + 1))
+        y0, y1 = int(max(0, math.floor(yb - b2))), int(min(h, math.ceil(yb + b2) + 1))
+        if x1 - x0 < 3 or y1 - y0 < 3:
+            return None
+        sub = img[y0:y1, x0:x1]
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        d = np.hypot(xx - xb, yy - yb)
+        ann = sub[(d >= ANNULUS[0] * rb) & (d <= b2)]
+        if len(ann) < 12:
+            return None
+        mb = float(np.median(ann))
+        sig = max(1.4826 * float(np.median(np.abs(ann - mb))), SIGMA_FLOOR)
+        return sub, xx, yy, d, mb, sig
+
+    def peak(self, x: float, y: float, r: float, search: float) -> tuple[float, float] | None:
+        """Full-size (x, y) of the brightest star-free spot within ``search`` px of (x, y)."""
+        ring = self._ring(self.lum, x, y, r)
+        if ring is None:
+            return None
+        sub, xx, yy, d, _mb, _sig = ring
+        near = d <= search / self.factor
+        if not near.any():
+            return None
+        k = int(np.argmax(np.where(near, sub, -np.inf)))
+        f = self.factor
+        return (float(xx.flat[k]) + 0.5) * f - 0.5, (float(yy.flat[k]) + 0.5) * f - 0.5
+
+    def excess(self, x: float, y: float, r: float, red: bool = False, at: tuple[float, float] | None = None
+               ) -> float | None:
+        """Best glow excess (in sigma) of an object of radius ``r`` px at full-size (x, y): the largest over the
+        CORES discs of the mean minus the annulus median. ``at``: centre the cores there instead (a catalogue
+        centre beside the bright part, e.g. M20); the annulus stays on (x, y). None when the annulus leaves too
+        little of the frame or every core is under MIN_CORE_PX."""
+        img = self.red if red else self.lum
+        if img is None:
+            return None
+        ring = self._ring(img, x, y, r)
+        if ring is None:
+            return None
+        sub, xx, yy, d, mb, sig = ring
+        rb = r / self.factor
+        dc = d if at is None else np.hypot(xx - ((at[0] + 0.5) / self.factor - 0.5),
+                                            yy - ((at[1] + 0.5) / self.factor - 0.5))
+        best = None
+        for f in CORES:
+            rc = f * rb
+            if rc < MIN_CORE_PX:
+                continue
+            core = sub[dc <= rc]
+            if len(core):
+                z = (float(np.mean(core)) - mb) / sig
+                best = z if best is None else max(best, z)
+        return best
+
+
+def measure(path: Path, width: int, psf_px: float, crop=None) -> Glow | None:
+    """The star-free planes of the photo at ``path`` (full size ``width`` px, star width ``psf_px``). RAW sources
+    (``crop`` given or a RAW suffix) use the grey work image without colour. None when it cannot be read."""
+    from scipy import ndimage
+
+    from .imageio import RAW_EXT, load_gray
+
+    def target(cols: int, rows: int) -> int:   # binning for about one star width per pixel, at most MAX_EDGE
+        return max(1, int(round(max(psf_px, 2.0) / (width / cols))), int(math.ceil(max(cols, rows) / MAX_EDGE)))
+
+    try:
+        if Path(path).suffix.lower() in RAW_EXT:
+            # a half-size demosaic when the binning allows it (memory: review 2026-12-15)
+            gray = load_gray(Path(path), 2 if target(width, width) >= 2 else 1, crop=crop)
+            rgb = None
+        else:
+            from PIL import Image
+
+            with Image.open(path) as im:
+                cols, rows = im.size
+                k = target(cols, rows)
+                if k >= 2 and im.format == "JPEG":
+                    im.draft("RGB", (cols // k, rows // k))   # DCT scaling: never smaller than asked
+                rgb = np.asarray(im.convert("RGB"), dtype=np.float32)
+            gray = rgb.mean(axis=2)
+    except Exception:  # noqa: BLE001 - no glow evidence is a fallback, never an error (MemoryError included)
+        return None
+    native = width / gray.shape[1]
+    b = target(gray.shape[1], gray.shape[0])
+    h, w = (gray.shape[0] // b) * b, (gray.shape[1] // b) * b
+    if h < 8 or w < 8:
+        return None
+
+    def bin_(a):
+        return a[:h, :w].reshape(h // b, b, w // b, b).mean(axis=(1, 3))
+
+    lum = ndimage.median_filter(bin_(gray), size=MEDIAN_SIZE)
+    red = None
+    if rgb is not None:
+        red = ndimage.median_filter(bin_(rgb[..., 0] - rgb[..., 1]), size=MEDIAN_SIZE)
+    return Glow(lum.astype(np.float32), None if red is None else red.astype(np.float32), native * b)

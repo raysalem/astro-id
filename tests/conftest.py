@@ -41,3 +41,10 @@ def _no_data_home():
     cfgmod.set_data_home(None)
     yield
     cfgmod.set_data_home(None)
+
+
+@pytest.fixture(autouse=True)
+def _one_worker(monkeypatch):
+    """Tests patch the engine in this process, which worker processes would not see: solve one photo at a time.
+    tests/test_parallel.py sets its own pool size."""
+    monkeypatch.setenv("ASTRO_ID_WORKERS", "1")

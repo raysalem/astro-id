@@ -143,6 +143,9 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
             log.info("%s: not solved (%s)", path.name, fr["error"])
             rows.append(_row(fr, None, sol))
             return fr, rows
+        from .glow import measure as measure_glow
+
+        sol.glow = measure_glow(src, sol.width, sol.psf_px, crop)  # extended-light evidence for deep-sky objects
         ra, dec = sol.center
         fw, fh = sol.fov_deg()
         fr.update(solved=True, solver=sol.solver, grade=sol.grade, rms_px=sol.rms_px, center_ra_deg=round(ra, 3),

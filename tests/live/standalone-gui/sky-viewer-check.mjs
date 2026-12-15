@@ -3,14 +3,19 @@ const require = createRequire(process.cwd() + '/package.json');
 const { chromium } = require('@playwright/test');
 // Usage: node sky-viewer-check.mjs <port> <screenshot dir> <folder>  (astro-id serve on that port, <folder> loaded)
 // Solves the folder in the page, opens every photo in the viewer, prints what it draws and saves a screenshot.
-// Fails (exit 1) when a solved photo whose results hold names at the default confidence draws none.
+// Fails (exit 1) when a solved photo whose results hold names at the default confidence draws none, and (bug 03)
+// when a photo saved as solved with object tags has no sky labels in its sidecar (an empty sidecar never passes).
 const [,, port, outDir, folder] = process.argv;
 const fs = require('fs');
-const saved = (nm) => {   // names the results hold at the default confidence (65), read from the photo's sidecar
+const STATUS = new Set(['plate-solved', 'plate-solve failed', 'astro-review']);
+const saved = (nm) => {   // what the photo's sidecar holds: names at the default confidence (65), its object tags
   const f = fs.readdirSync(folder).find((x) => x.startsWith(nm) && x.endsWith('.astro-id.json'));
   if (!f) return null;   // no sidecar: the photo did not save (or the name did not match): a failure
-  const d = JSON.parse(fs.readFileSync(`${folder}/${f}`, 'utf8')).annotations['astro-id'];
-  return d && d.items ? d.items.filter((i) => (i.score ?? 0) >= 65).length : 0;
+  const doc = JSON.parse(fs.readFileSync(`${folder}/${f}`, 'utf8'));
+  const d = (doc.annotations || {})['astro-id'];
+  return { labels: !!(d && d.items), names: d && d.items ? d.items.filter((i) => (i.score ?? 0) >= 65).length : 0,
+           solved: (doc.tags || []).includes('plate-solved'),
+           objectTags: (doc.tags || []).filter((t) => !STATUS.has(t)).length };
 };
 const b = await chromium.launch({ channel: 'chrome' });
 const p = await (await b.newContext({ viewport: { width: 1500, height: 1100 } })).newPage();
@@ -36,9 +41,11 @@ for (let i = 0; i < names.length; i++) {
   console.log(nm, '|', meta, '|', texts.join(', '));
   const dbg = await p.locator('#vDebugBtn').isVisible().catch(() => false);
   if (!dbg) { console.log('FAIL', nm, 'no Debug notes button'); bad++; }
-  const n = saved(nm);
-  if (n === null) { console.log('FAIL', nm, 'no saved results found for this photo'); bad++; }
-  else if (n > 0 && texts.length === 0) { console.log('FAIL', nm, `${n} names saved at 65+, none drawn`); bad++; }
+  const sv = saved(nm);
+  if (sv === null) { console.log('FAIL', nm, 'no saved results found for this photo'); bad++; }
+  else if (sv.solved && sv.objectTags > 0 && !sv.labels && !/not solved|skipped/.test(names[i])) {
+    console.log('FAIL', nm, `saved as solved with ${sv.objectTags} object tags but its sidecar holds no sky labels`); bad++;
+  } else if (sv.names > 0 && texts.length === 0) { console.log('FAIL', nm, `${sv.names} names saved at 65+, none drawn`); bad++; }
   await p.locator('#sv').screenshot({ path: `${outDir}/${nm}.png` }).catch(async () => p.screenshot({ path: `${outDir}/${nm}.png` }));
   await p.keyboard.press('Escape'); await p.waitForTimeout(500);
 }

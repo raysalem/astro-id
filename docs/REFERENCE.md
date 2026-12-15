@@ -375,6 +375,12 @@ full-frame night and twilight frames: all solve at grade A from 2400 px and keep
 high-confidence objects; dark-sky frames often solve down to 1600-2000 px, but small clusters and nebulae
 drop out). A failed solve below 2400 px says so: "too few stars at this size ...; use a larger copy".
 
+**Several photos at once.** A folder is solved on a pool of worker processes, 4 photos at a time on a
+PC with 16 or more logical cores (fewer cores, fewer workers). The results are the same as one at a time;
+only the order they finish in changes. Set `ASTRO_ID_WORKERS=1` to solve one photo at a time (or another number
+to change the pool). Stacking sequences are solved in turn. Binning the image before star detection was measured
+and not used: it lost accuracy on defocused and crowded frames (plan `docs/plans/2026-12-15-parallel-solve.md`).
+
 ## Confidence scale
 
 `confidence = 100 x solve quality x position certainty x detectability x margin` (integer, capped at 100)
@@ -383,10 +389,10 @@ drop out). A failed solve below 2400 px says so: "too few stars at this size ...
 |---|---|
 | Solve quality | grade A 1.00, B 0.92, C 0.75 |
 | Position certainty | fit residual of the nearest matched stars at that spot (inflated when extrapolating) versus the object's size: `exp(-0.5 (err/size)^2)` |
-| Detectability | object magnitude versus the frame's limiting magnitude (the faintest 0.25-mag bin where half the catalog stars are detected), logistic with 0.6 mag softness. Extended objects are dimmed by 2.5 mag per decade of size beyond the star image plus 1.5 mag. A star the fit actually matched scores 1. |
+| Detectability | object magnitude versus the frame's limiting magnitude (the faintest 0.25-mag bin where half the catalog stars are detected), logistic with 0.6 mag softness. Extended objects are dimmed by 2.5 mag per decade of size beyond the star image plus 1.5 mag. A star the fit actually matched scores 1, and so does a bright star on a bright source's blob (a clipped star, or one whose glow merges with a nebula). A deep-sky object scores 1 when the photo shows it: on a narrow field an extended detection at its centre; on any field, for a resolved nebula, galaxy or cluster with nebula (or a cluster of V 2.5 or brighter) of V 6 or brighter (or B 6.7), a star-free glow at least 5 sigma above the sky around it (in brightness, or in red for emission nebulae; the glow may peak up to 3/4 of its radius from the catalogue centre, but not on a bright star's halo). |
 | Margin | partly out of frame (down to 0.4) and worst-case altitude within 3 deg of the horizon (0.6 at 0 deg, 0.4 below; only with a confirmed time and site that the photo agrees with, never for a star the fit matched) |
-| Planets / Moon | x1.1 bonus when a bright source sits at the predicted spot; halved detectability when none does |
-| Constellations | in frame when 2+ stick-figure stars are; confidence = solve quality x share of all figure stars detected |
+| Planets / Moon | x1.1 bonus when a bright source sits at the predicted spot; halved detectability when none does. Without a clock offset they are at most 64 (candidate), except a bright planet the photo shows: on its own glow, or on a source that is not a star within the fit error of its spot |
+| Constellations | in frame when 2+ stick-figure stars are. With 3+ in frame: solve quality x share of the in-frame figure stars detected x coverage (1 from 65 % of the figure's stars in frame, falling with the square below that); 4+ detected figure stars count a grade-C solve as B. Fewer in frame: solve quality x share of all figure stars detected |
 
 | Tier | Confidence |
 |---|---|

@@ -410,7 +410,12 @@ def write_annotation(ctx: SyncContext, path: str, result: dict, prev: dict | Non
         return "deleted", None, None
     h = payload_hash(payload)
     if h == prev_hash and prev_via == ctx.mode:
-        return "unchanged", h, prev_via
+        # The ledger only says what astro-id wrote once; the photo may have lost it since (a folder copied
+        # again, an older build, a hand edit). Bug 03 (0.8.2): trusting the ledger here left the sidecar with the
+        # tags and `annotations: {}`, reported as saved. Where the labels can be read back, check, else rewrite.
+        if ctx.dry_run or not _cheap_read(ctx) or labels_held(ctx, path) is not False:
+            return "unchanged", h, prev_via
+        log.warning("%s: the ledger says its sky labels are saved but the photo holds none: writing them again", path)
     if ctx.dry_run:
         return "would store", prev_hash, prev_via
     if ctx.mode == "api" and batch is not None:
@@ -420,9 +425,39 @@ def write_annotation(ctx: SyncContext, path: str, result: dict, prev: dict | Non
         r = ctx.client.put_annotation(path, ANNOTATION_SOURCE, payload) or {}
         if info is not None and isinstance(r.get("indexed"), int):
             info["searchable"] = r["indexed"]
+        if _cheap_read(ctx) and labels_held(ctx, path) is False:
+            # never silent: a write that did not stick is an error the panel shows, and no hash is recorded so
+            # the next save writes again
+            return "error: the sky labels were not saved (the photo holds none after the write)", None, None
     else:
         ctx._legacy.upsert(path, ANNOTATION_SOURCE, payload)
     return "stored", h, ctx.mode
+
+
+def _cheap_read(ctx: SyncContext) -> bool:
+    """Reading one photo's labels back costs no network round trip (a local folder) or returns no geometry
+    (model D's summary)."""
+    feats = ctx.client.features()
+    return bool(feats.get("standalone") or (ctx.model_d and feats.get("annotation_summary")))
+
+
+def labels_held(ctx: SyncContext, path: str) -> bool | None:
+    """Whether the photo holds astro-id's sky labels now: True / False, or None when this source cannot say (no
+    read route, the legacy database, a read that failed)."""
+    if ctx.mode != "api":
+        return None
+    feats = ctx.client.features()
+    try:
+        if ctx.model_d and feats.get("annotation_summary"):
+            rows = ctx.client.annotations_summary(path)
+        elif feats.get("annotations_read"):
+            rows = ctx.client.annotations(path)
+        else:
+            return None
+    except Exception as exc:
+        log.warning("%s: could not read its sky labels back: %s", path, exc)
+        return None
+    return any(isinstance(r, dict) and r.get("source") == ANNOTATION_SOURCE for r in rows or [])
 
 
 def _job(client):
@@ -663,6 +698,9 @@ def _record_photo(ctx, tags, path, p, annotation, info) -> dict:
                                if isinstance(o.get("name"), str) and searchable(o, ctx.min_confidence)})
     rep["annotation"], h, via = annotation
     rep.update(info)
+    if str(rep["annotation"]).startswith("error") and fr.get("solved"):
+        # bug 03: a dropped label set is loud (the panel's save_error, the save's error count), never "saved"
+        rep["error"] = f"sky labels not saved: {rep['annotation'][len('error:'):].strip() or 'unknown error'}"
     if ctx.dry_run:
         return rep
     after = ctx.client.photo(path) or {}

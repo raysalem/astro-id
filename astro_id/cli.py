@@ -399,6 +399,7 @@ def solve_files(files: list[Path], args, stack_cfg, on_frame=None) -> list[dict]
 
     ``on_frame(result)`` (optional) is called as each frame finishes (sequence representatives first)."""
     from . import config as cfgmod
+    from .parallel import run_pool, solve_workers
     from .pipeline import CSV_NAME, default_overlay_dir, process, reset_warnings, write_csv
 
     reset_warnings()
@@ -407,14 +408,19 @@ def solve_files(files: list[Path], args, stack_cfg, on_frame=None) -> list[dict]
     by_file: dict = {}
     rows_by_file: dict = {}
 
-    def run_one(f, ctx=None):
-        fr, rows = process(f, args.offset, args.time_tolerance, args.site, overlay_dir, not args.no_overlay,
-                           not args.no_fallback, args.time, args.timezone, pf, args.min_confidence, ctx,
-                           args.overlay_scores, args.solve_source, not getattr(args, "no_quality", False),
-                           overlay_lines=not getattr(args, "no_overlay_lines", False))
-        by_file[f], rows_by_file[f] = fr, rows
+    def proc_args(f, ctx=None):
+        return (args.offset, args.time_tolerance, args.site, overlay_dir, not args.no_overlay,
+                not args.no_fallback, args.time, args.timezone, pf, args.min_confidence, ctx,
+                args.overlay_scores, args.solve_source, not getattr(args, "no_quality", False),
+                not getattr(args, "no_overlay_lines", False))
+
+    def keep(f, out):
+        by_file[f], rows_by_file[f] = out
         if on_frame is not None:
-            on_frame(fr)
+            on_frame(out[0])
+
+    def run_one(f, ctx=None):
+        keep(f, process(f, *proc_args(f, ctx)))
 
     groups = [[f] for f in files]
     exifs: dict = {}
@@ -433,6 +439,19 @@ def solve_files(files: list[Path], args, stack_cfg, on_frame=None) -> list[dict]
             if len(g) > 1:
                 log.info("stacking sequence: %s", ", ".join(f.name for f in g))
     done = 0
+    singles = [g[0] for g in groups if len(g) == 1]
+    workers = solve_workers(len(singles))
+    if workers > 1:   # several photos at once (docs/plans/2026-12-15-parallel-solve.md); same results as serial
+        log.info("solving %d photos, %d at a time", len(singles), workers)
+
+        def pooled(f, out):
+            nonlocal done
+            done += 1
+            log.info("[%d/%d] %s", done, len(files), f.name)
+            keep(f, out)
+
+        run_pool(singles, proc_args, workers, pooled, on_lost=lambda f: pooled(f, process(f, *proc_args(f))))
+        groups = [g for g in groups if len(g) > 1]
     for g in groups:
         if len(g) == 1:
             done += 1

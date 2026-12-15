@@ -88,7 +88,23 @@ def combine(quality: float, position: float, detect: float, margin: float, bonus
     return c
 
 
-def constellation_confidence(quality: float, matched: int, total: int) -> int:
+CONSTELLATION_COVER = 0.65  # a figure with this share of its stars in the frame counts as fully covered
+CONSTELLATION_MIN_IN = 3  # ... judged on its stars in the frame only from this many on (fewer: share of all)
+CONSTELLATION_CONFIRM = 4  # ... and this many figure stars seen on bright sources confirm the solve there
+
+
+def constellation_confidence(quality: float, matched: int, total: int, in_frame: int | None = None) -> int:
+    """``matched`` of the figure's ``total`` stars are seen. Without ``in_frame`` (or with fewer than
+    CONSTELLATION_MIN_IN in the frame): the share of all figure stars, so a figure at the edge stays low. With it
+    (B-G3, Taurus on a Hyades-Pleiades frame: 5 of 12 = 31 although 8 are in the frame): the share of the stars
+    in the frame that are seen, times how much of the figure the frame covers (full from CONSTELLATION_COVER of its
+    stars, falling with the square below that, so a figure half in the frame stays a candidate). Seeing CONSTELLATION_CONFIRM or more figure stars on the photo's bright sources checks the solve where
+    the figure is, so a grade-C solve counts as grade B for it."""
     if total <= 0:
         return 0
-    return combine(quality, 1.0, matched / total, 1.0)
+    if in_frame is None or in_frame < CONSTELLATION_MIN_IN:
+        return combine(quality, 1.0, matched / total, 1.0)
+    if matched >= CONSTELLATION_CONFIRM:
+        quality = max(quality, GRADE_QUALITY["B"])
+    cover = min(1.0, in_frame / (CONSTELLATION_COVER * total)) ** 2  # squared: half a figure stays under 65
+    return combine(quality, 1.0, min(1.0, matched / in_frame), cover)

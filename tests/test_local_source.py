@@ -632,3 +632,42 @@ def test_gps_without_a_hemisphere_or_with_a_bad_altitude(tmp_path):
     assert gps_of({2: (32.0, 36.0, 50.5), 4: (116.0, 19.0, 59.0)}) is None   # no N/S, E/W refs: not guessed
     assert gps_of({1: "S", 2: (33.0, 0.0, 0.0), 3: "E", 4: (151.0, 0.0, 0.0), 5: 1, 6: 20.0}) == [-33.0, 151.0, -20.0]
     assert gps_of({1: "N", 2: (0.0, 0.0, 0.0), 3: "E", 4: (0.0, 0.0, 0.0)}) is None                                                # (0, 0): an empty fix
+
+
+def test_labels_lost_from_the_sidecar_are_written_again(lib, tmp_path):
+    """Bug 03 (0.8.2): the ledger said the sky labels were saved (same payload hash), the sidecar had lost them
+    (folder copied again, tags kept): the save reported "unchanged" and left `annotations: {}`. It must rewrite."""
+    from astro_id.facet import sync as S
+    from test_facet_model_d import frame
+
+    folder, a, _, db = lib
+    pa = a.resolve().as_posix()
+    s = src(db, folder)
+    ctx = S.SyncContext(client=s, ledger=open_ledger(tmp_path / "state" / "ledger.sqlite")).prepare()
+    assert S.apply_results(ctx, {pa: frame()})[0]["annotation"] == "stored"
+    doc = json.loads(sidecar_path(a).read_text(encoding="utf-8"))
+    sidecar_path(a).write_text(json.dumps({**doc, "annotations": {}}), encoding="utf-8")
+    rep = S.apply_results(ctx, {pa: frame()})[0]
+    assert rep["annotation"] == "stored" and "error" not in rep
+    assert "astro-id" in json.loads(sidecar_path(a).read_text(encoding="utf-8"))["annotations"]
+    # a ledger that matches what the photo holds still skips the write
+    assert S.apply_results(ctx, {pa: frame()})[0]["annotation"] == "unchanged"
+    ctx.ledger.close()
+
+
+def test_a_label_write_that_does_not_stick_is_an_error(lib, tmp_path):
+    """Bug 03: a dropped label set is loud: the report carries an error (the panel's save_error) and no payload hash
+    is recorded, so the next save writes again."""
+    from astro_id.facet import sync as S
+    from test_facet_model_d import frame
+
+    folder, a, _, db = lib
+    pa = a.resolve().as_posix()
+    s = src(db, folder)
+    ctx = S.SyncContext(client=s, ledger=open_ledger(tmp_path / "state" / "ledger.sqlite")).prepare()
+    s.put_annotation = lambda path, source, payload: {"stored": True}      # answers "stored", writes nothing
+    rep = S.apply_results(ctx, {pa: frame()})[0]
+    assert rep["error"].startswith("sky labels not saved") and rep["annotation"].startswith("error")
+    assert ctx.ledger.get(ctx.library, pa)["payload_hash"] is None
+    assert "orion" in s.photo(pa)["manual_tags"]                          # the tags are kept, the gap is reported
+    ctx.ledger.close()

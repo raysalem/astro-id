@@ -244,6 +244,11 @@ node --test tests/js/panel.test.js
 node --test tests/js/panel-local.test.js
 ```
 
+> **Independent check against Astrometry.net.** `tools/golden.py` scores astro-id against gold files made outside
+> it: a manual object list per photo and, with `--astrometry`, the photo's solve from a local
+> [Astrometry.net](https://astrometry.net/) (nothing leaves the PC; the website, with private uploads, is an
+> option). See [docs/TESTING.md](docs/TESTING.md).
+
 Code: MIT, copyright (c) 2026 Ray Salem, see [LICENSE](LICENSE). Example photos © Ray Salem. All rights reserved.
 They are included to demonstrate and test astro-id; the MIT license does not cover them (see
 [examples/README.md](examples/README.md)). Third-party data and tools keep their own licenses.

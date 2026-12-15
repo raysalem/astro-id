@@ -205,12 +205,27 @@ def fraction_inside(sol: Solution, x: float, y: float, r: float, n: int = 24) ->
     return float(np.mean(in_frame(sol, x + r * np.cos(ang), y + r * np.sin(ang))))
 
 
-def bright_sources(sol: Solution, n: int = 150):
+def bright_order(sol: Solution, n: int = 150) -> np.ndarray:
+    """Indices into ``sol.det`` of the ``n`` brightest sources, brightest first."""
     d = sol.det
     # A photo worked at its own pixels clips hundreds of stars in 8 bits, so peaks no longer rank them
     # (B-E1); a halved frame keeps peak order, which sinks bright diffuse blobs (twilight sky, glow).
-    o = (d.order_by_brightness() if getattr(sol, "reduce", 2) == 1 else d.order_by_peak())[:n]
+    return (d.order_by_brightness() if getattr(sol, "reduce", 2) == 1 else d.order_by_peak())[:n]
+
+
+def bright_sources(sol: Solution, n: int = 150):
+    o = bright_order(sol, n)
+    d = sol.det
     return d.x[o], d.y[o], d.flux[o]
+
+
+def bright_radii(sol: Solution, n: int = 150) -> np.ndarray:
+    """Blob radius (px, a disc of the source's pixel count) of each of the ``n`` brightest sources."""
+    d = sol.det
+    o = bright_order(sol, n)
+    if getattr(d, "npix", None) is None:
+        return np.zeros(len(o))
+    return np.sqrt(np.asarray(d.npix, float)[o] / math.pi)
 
 
 def _disc_radius(sol: Solution, x: float, y: float, psf: float) -> float:
@@ -300,6 +315,9 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
     def alt_window(ra, dec):
         return altitude_window(ra, dec, times, site) if trust_horizon else (None, None)
 
+    bx, by, bflux = bright_sources(sol)
+    brad = bright_radii(sol)
+
     # ---- named stars
     names = data.star_names()
     hips = [h for h, (_, v) in names.items() if v <= STAR_MAG_MAX and h in hip_index]
@@ -315,8 +333,11 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
                 continue
             name, vmag = names[h]
             err = sol.local_error(x[k], y[k])
-            p = C.position_certainty(err, psf)
-            dd = 1.0 if seen else C.detectability(vmag, lim)
+            blob = None if seen else _star_blob(sol, x[k], y[k], bx, by, brad)
+            # B-G6: a bright star the fit skipped (clipped, or its glow merged with a nebula: Antares) that sits on
+            # a bright source's blob is seen, and its position is as certain as that blob is wide
+            p = C.position_certainty(err, psf if blob is None else max(psf, blob))
+            dd = 1.0 if seen or blob is not None else C.detectability(vmag, lim)
             m = C.horizon_margin(None if amin is None or seen else float(amin[k]))
             objs.append(Obj(name, "star", C.combine(q, p, dd, m), float(x[k]), float(y[k]),
                             alt_min=None if amin is None else float(amin[k]), mag=vmag, level=TP.LEVEL_STAR,
@@ -338,7 +359,7 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
             r_px = (o.size_arcmin / 60 / 2) / sc
             err = sol.local_error(x[k], y[k])
             p = C.position_certainty(err, max(r_px, psf))
-            seen = _dso_seen(sol, x[k], y[k], r_px, err, psf)
+            seen = _dso_seen(sol, x[k], y[k], r_px, err, psf) or _glow_seen(sol, o, x[k], y[k], r_px, err, psf)
             dd = 1.0 if seen else C.detectability(C.extended_mag(o.vmag, o.size_arcmin, psf_arcmin), lim)
             m = C.frame_margin(fraction_inside(sol, x[k], y[k], r_px)) * C.horizon_margin(
                 None if amin is None else float(amin[k]))
@@ -348,6 +369,7 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
 
     # ---- Sun, Moon, planets (time-dependent)
     bx, by, bflux = bright_sources(sol)
+    brad = bright_radii(sol)
     # unconfirmed clock, or a clock the photo itself contradicts: bodies are at most "candidate"
     cap = C.EXIF_TIME_CAP if (time_source not in ("config", "facet") or sky_wrong) else None
 
@@ -449,6 +471,22 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
     for o in body_objs:
         if o.kind == "planet" and o.x is not None and (o.placed == "photo" or (checks.get(o.name) or {}).get("found")):
             o.radius_px = max(o.radius_px, _disc_radius(sol, o.x, o.y, psf))
+    # B-G4: the photo shows the planet. A bright planet already placed on its own glow (the lock-on above: far
+    # brighter and larger than the stars, on no catalog star), or whose spot at the photo's own time is on a
+    # source that is not a star within the fit error, has been seen there, so the unconfirmed-clock cap
+    # (candidate, 64) no longer applies to it, as for a clock fit that placed it (0.8.1). A folder with "+00m" in
+    # astro-id.json lifted the cap through the config; a plain folder did not (Venus 03, Mars 04 at 64).
+    if cap is not None and not sky_wrong:
+        for o in body_objs:
+            if o.kind != "planet" or o.mag is None or o.mag > BRIGHT_BODY_MAG or o.x is None:
+                continue
+            ch = checks.get(o.name) or {}
+            if "pred_x" not in ch:
+                continue
+            if o.placed == "photo" or (ch.get("found") and _on_planet_source(
+                    sol, ch["pred_x"], ch["pred_y"], ch["src_x"], ch["src_y"], psf)):
+                site_cap = None if site is not None else C.NO_SITE_CAP
+                o.confidence = max(o.confidence, C.combine(q, 1.0, 1.0, C.horizon_margin(o.alt_min), 1.1, site_cap))
     objs.extend(body_objs)
 
     # ---- constellations
@@ -466,8 +504,8 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
         if inf.sum() < 2:
             continue
         pos = {h: (x[n], y[n]) for n, h in enumerate(figure_hips)}
-        n_matched = sum(1 for n, h in enumerate(figure_hips) if inf[n] and _star_seen(sol, h, matched, x[n], y[n], bx, by))
-        conf = C.constellation_confidence(q, n_matched, len(figure_hips))
+        n_matched = sum(1 for n, h in enumerate(figure_hips) if inf[n] and _star_seen(sol, h, matched, x[n], y[n], bx, by, brad))
+        conf = C.constellation_confidence(q, n_matched, len(figure_hips), int(inf.sum()))
         figure = []
         figure_sky = []
         for a, b in segs:
@@ -492,7 +530,7 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
         if trust_horizon:
             amin, amax = alt_window(cra[ii], cdec[ii])
             inf &= (amax >= 0) | fit
-        seen = [bool(inf[n]) and _star_seen(sol, h, matched, x[n], y[n], bx, by) for n, h in enumerate(members)]
+        seen = [bool(inf[n]) and _star_seen(sol, h, matched, x[n], y[n], bx, by, brad) for n, h in enumerate(members)]
         frac = sum(seen) / len(ahips)
         if frac < TP.ASTERISM_MIN_FRACTION:
             continue
@@ -551,15 +589,30 @@ def _hierarchy(objs: list[Obj], cra, cdec, hip_index, policy: TP.TagPolicy, min_
     TP.apply_policy(objs, policy, min_confidence)
 
 
-def _star_seen(sol: Solution, hip: int, matched: set[int], x: float, y: float, bx, by) -> bool:
+def _star_seen(sol: Solution, hip: int, matched: set[int], x: float, y: float, bx, by, brad=None) -> bool:
     """A figure star counts as matched if the fit used it, or (bright, saturated stars the fit may skip)
-    a bright source sits within a few fit-errors of it."""
+    a bright source sits within a few fit-errors of it. ``brad`` (each bright source's blob radius): the
+    distance may also reach the source's own radius, since a clipped bright star's blob, or its glow merged with
+    a nebula, has its centroid off the star (B-G3: Aldebaran 19 px, Antares 29 px off their blobs' centroids)."""
     if hip in matched:
         return True
     if len(bx) == 0:
         return False
     r = max(3 * sol.local_error(x, y), 2 * sol.psf_px)
-    return bool(np.min(np.hypot(bx - x, by - y)) <= r)
+    dist = np.hypot(bx - x, by - y)
+    if brad is not None and len(brad) == len(dist):
+        return bool(np.any(dist <= r + np.asarray(brad)))
+    return bool(np.min(dist) <= r)
+
+
+def _star_blob(sol: Solution, x: float, y: float, bx, by, brad) -> float | None:
+    """Radius of the largest bright source whose blob covers a star's spot (within its own radius plus
+    max(3 fit errors, 2 PSF)), or None (B-G6)."""
+    if len(bx) == 0 or brad is None or len(brad) != len(bx):
+        return None
+    r = max(3 * sol.local_error(x, y), 2 * sol.psf_px)
+    hit = np.hypot(np.asarray(bx) - x, np.asarray(by) - y) <= r + np.asarray(brad)
+    return float(np.max(np.asarray(brad)[hit])) if hit.any() else None
 
 
 DSO_RESOLVED_PSF = 3.0  # a deep-sky object counts as "seen" only when its radius is this many PSFs or more,
@@ -609,6 +662,63 @@ def _dso_seen(sol: Solution, x: float, y: float, r_px: float, err: float, psf: f
         if not len(bright) or np.hypot(bright[:, 0] - d.x[j], bright[:, 1] - d.y[j]).min() > rb:
             return True
     return False
+
+
+GLOW_Z = 5.0  # a bright extended object is seen when the photo's star-free light at it stands this many sigma
+#   above the annulus around it (glow.Glow.excess), on any field (B-G2: M42, M8, M31 on 24-50 mm frames)
+GLOW_TYPES = {"G", "GPair", "GTrpl", "GGroup", "PN", "HII", "EmN", "Neb", "RfN", "SNR", "Cl+N"}  # diffuse light
+GLOW_CLUSTER_MAG = 2.5  # ... a plain star cluster only this bright (Pleiades): fainter ones show as their stars
+GLOW_MAG = 6.0  # ... and only objects this bright in the catalogue (V, or B - 0.7 when brighter), so a glow
+#   never names a faint galaxy sitting on a brighter nebula or star cloud
+GLOW_SEARCH = 0.75  # the glow may peak this share of the radius from the catalogue centre (M20's centre is beside
+#   its bright part) ...
+GLOW_HALO_MAG = 6.0  # ... but not on the halo of a catalogue star to this V: GLOW_HALO_PSF x PSF x 10^(0.2 (V0 - V))
+GLOW_HALO_PSF = 3.0
+EMISSION_TYPES = {"HII", "EmN", "Neb", "Cl+N", "SNR"}  # hydrogen-alpha: the red-minus-green excess counts too
+
+
+def _glow_seen(sol: Solution, o, x: float, y: float, r_px: float, err: float, psf: float) -> bool:
+    """True when a resolved, catalogue-bright, diffuse deep-sky object stands out of the star-free photo
+    (``sol.glow``, built by the pipeline): its brightness (or, for emission nebulae, its red-minus-green) at its
+    centre, or at the brightest star-free spot within GLOW_SEARCH of its radius that is not a bright star's halo,
+    is at least GLOW_Z sigma above the annulus around it. Plain star clusters fainter than GLOW_CLUSTER_MAG are left
+    to their stars (a rich cluster's unresolved light is not a nebula)."""
+    g = getattr(sol, "glow", None)
+    if g is None or r_px < DSO_RESOLVED_PSF * psf:
+        return False
+    typ = getattr(o, "typ", "") or ""
+    if not (typ in GLOW_TYPES or (o.kind == "cluster" and o.vmag <= GLOW_CLUSTER_MAG)):
+        return False
+    bmag = getattr(o, "bmag", None)
+    if min(o.vmag, bmag - 0.7 if bmag is not None else o.vmag) > GLOW_MAG:
+        return False
+    if (g.excess(x, y, r_px) or -1.0) >= GLOW_Z:
+        return True
+    if typ in EMISSION_TYPES and (g.excess(x, y, r_px, red=True) or -1.0) >= GLOW_Z:
+        return True
+    at = g.peak(x, y, r_px, max(3.0 * err, GLOW_SEARCH * r_px))
+    if at is None:
+        return False
+    idx, cx, cy = solve_catalog_in_view(sol, GLOW_HALO_MAG)
+    if len(idx):
+        vm = data.hipparcos().vmag[idx]
+        halo = GLOW_HALO_PSF * psf * 10 ** (0.2 * (GLOW_HALO_MAG - vm))
+        if (np.hypot(cx - at[0], cy - at[1]) <= halo).any():
+            return False
+    return (g.excess(x, y, r_px, at=at) or -1.0) >= GLOW_Z
+
+
+def _on_planet_source(sol: Solution, px: float, py: float, sx: float, sy: float, psf: float) -> bool:
+    """True when the source at (sx, sy) is within the fit error of a planet's predicted spot (px, py) (3 local fit
+    errors or 2 star widths) and is not a matched star or a catalog star to PLANET_STAR_MAG (B-G4)."""
+    reach = max(3.0 * sol.local_error(px, py), 2.0 * psf)
+    if math.hypot(sx - px, sy - py) > reach:
+        return False
+    star_r = max(3.0 * sol.local_error(sx, sy), 2.0 * psf, 3.0)
+    if len(sol.match_xy) and np.hypot(sol.match_xy[:, 0] - sx, sol.match_xy[:, 1] - sy).min() <= star_r:
+        return False
+    _, cx, cy = solve_catalog_in_view(sol, PLANET_STAR_MAG)
+    return not (len(cx) and np.hypot(cx - sx, cy - sy).min() <= star_r)
 
 
 PLANET_FIT_RADIUS_DEG = 0.25  # a source this close to the predicted planet may be the planet
