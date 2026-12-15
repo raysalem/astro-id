@@ -213,9 +213,67 @@ def bright_sources(sol: Solution, n: int = 150):
     return d.x[o], d.y[o], d.flux[o]
 
 
+def _disc_radius(sol: Solution, x: float, y: float, psf: float) -> float:
+    """The ring radius for a planet at (x, y): the nearest detection within 3 star widths, as a disc of its pixel
+    count, plus one star width of margin, at most 4 % of the frame width. 0 when nothing is detected there."""
+    d = sol.det
+    if d is None or not len(d.x) or getattr(d, "npix", None) is None:
+        return 0.0
+    dist = np.hypot(d.x - x, d.y - y)
+    j = int(np.argmin(dist))
+    if dist[j] > 3 * psf:
+        return 0.0
+    return float(min(math.sqrt(float(d.npix[j]) / math.pi) + psf, 0.04 * sol.width))
+
+
+PLANET_GLOW_DEG = 0.5  # a bright planet's glow is looked for this far from its predicted spot
+PLANET_GLOW_VS_STARS = 3.0  # ... larger than this many times a matched star's pixels
+PLANET_GLOW_FLUX = 5.0  # ... and this many times the flux of the median of the 20 brightest other sources
+
+
+def _planet_glow(sol: Solution, x: float, y: float, psf: float, others=(), moon=None):
+    """(x, y) of a bright planet's glow near its predicted spot, or None: the brightest detection within
+    PLANET_GLOW_DEG, larger than PLANET_GLOW_VS_STARS matched stars, PLANET_GLOW_FLUX times the frame's bright
+    stars, and not on a matched star or a catalog star to PLANET_STAR_MAG (its own radius + 2 PSF). Never the
+    Moon's glow (within PLANET_MOON_DEG of its prediction), and never a source nearer another body's prediction
+    (``others``) than this planet's: two planets do not share a glow. A satellite trail is not ruled out by shape
+    (the detections carry no elongation); the brightness and size guards make one unlikely."""
+    d = sol.det
+    if d is None or len(d) < 5 or getattr(d, "npix", None) is None or len(sol.match_xy) == 0:
+        return None
+    from scipy.spatial import cKDTree
+
+    sc = local_scale_deg(sol, x, y)
+    tree = cKDTree(np.c_[d.x, d.y])
+    near = tree.query_ball_point([x, y], max(PLANET_GLOW_DEG / sc, 3 * psf))
+    if not near:
+        return None
+    j = max(near, key=lambda k: float(d.flux[k]))
+    sx, sy = float(d.x[j]), float(d.y[j])
+    if moon is not None and math.hypot(sx - moon[0], sy - moon[1]) * sc <= PLANET_MOON_DEG:
+        return None
+    mine = math.hypot(sx - x, sy - y)
+    if any(math.hypot(sx - ox, sy - oy) < mine for ox, oy in others):
+        return None
+    _, mi = tree.query(sol.match_xy)
+    if float(d.npix[j]) < PLANET_GLOW_VS_STARS * float(np.median(d.npix[np.atleast_1d(mi)])):
+        return None
+    others = np.sort(np.delete(np.asarray(d.flux, float), j))[::-1][:PLANET_STARS_N]
+    if not len(others) or float(d.flux[j]) < PLANET_GLOW_FLUX * float(np.median(others)):
+        return None
+    _, cx, cy = solve_catalog_in_view(sol, PLANET_STAR_MAG)
+    bright = np.r_[np.asarray(sol.match_xy, float).reshape(-1, 2), np.c_[cx, cy].reshape(-1, 2)]
+    rb = math.sqrt(float(d.npix[j]) / math.pi) + 2.0 * psf
+    if len(bright) and np.hypot(bright[:, 0] - d.x[j], bright[:, 1] - d.y[j]).min() <= rb:
+        return None
+    return float(d.x[j]), float(d.y[j])
+
+
 # ---------------------------------------------------------------- main
 def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None, time_source: str,
-             policy: TP.TagPolicy | None = None, min_confidence: int = 65) -> Identification:
+             policy: TP.TagPolicy | None = None, min_confidence: int = 65, clock_default: bool = False) -> Identification:
+    """``clock_default``: the clock offset is the page's untouched default (+0m from a folder setup), so a clear
+    planet fit may still overrule it (0.8.1: the standalone page saves +0m before the user ever looks at 2. Time)."""
     q = C.solve_quality(sol.grade)
     times = window(t_true, tol_min)
     epoch = t_true.year + (t_true.timetuple().tm_yday - 0.5) / 365.25
@@ -362,12 +420,35 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
     # and deep-sky objects do not depend on the time. An ambiguous fit changes nothing (warning only).
     # Only an unconfirmed (EXIF) clock is overruled: an offset the user set, Facet's date or --time is kept and the
     # fit only warns (review 2026-12-13).
-    if planet_fit is not None and planet_fit.clear and planet_fit.outside and time_source == "exif":
+    if planet_fit is not None and planet_fit.clear and planet_fit.outside and (time_source == "exif" or clock_default):
         planet_fit.applied = True
         body_objs, checks, best_fit, _ = bodies(planet_fit.best_fit_time)
         for o in body_objs:
             if o.name == planet_fit.body:
                 o.x, o.y, o.placed, o.sep_deg = planet_fit.src_x, planet_fit.src_y, "photo", 0.0
+                # 0.8.1: it sits on its own disc, found by the photo, so the unconfirmed-clock cap (candidate, 64) no
+                # longer applies to it; quality and the no-site cap still do (photo 01: 64 -> 79 without a site)
+                # (review: the horizon margin and a sky that contradicts the clock still apply)
+                caps = [c for c in (None if site is not None else C.NO_SITE_CAP,
+                                    C.EXIF_TIME_CAP if sky_wrong else None) if c is not None]
+                o.confidence = max(o.confidence, C.combine(q, 1.0, 1.0, C.horizon_margin(o.alt_min), 1.1,
+                                                           min(caps) if caps else None))
+    # 0.8.1 owner "Venus, circle is smaller than the object; Mars is just very small": a planet found on a
+    # detected disc gets a ring sized from that disc (its glow in the photo), not the fixed minimum.
+    # Lock on: a bright planet near its predicted spot whose glow the photo plainly shows (much brighter than the
+    # stars, larger than a star, not a catalog star) gets its ring on that glow, even without a clock fit (photo 03:
+    # Venus 46 px off its glow). Position only: the time and the other bodies are unchanged.
+    for o in body_objs:
+        if o.kind == "planet" and o.placed != "photo" and o.x is not None and o.mag is not None \
+                and o.mag <= BRIGHT_BODY_MAG and (checks.get(o.name) or {}).get("found"):
+            others = [(b.x, b.y) for b in body_objs if b is not o and b.x is not None]
+            moon = next(((b.x, b.y) for b in body_objs if b.kind == "moon" and b.x is not None), None)
+            hit = _planet_glow(sol, o.x, o.y, psf, others, moon)
+            if hit is not None and not any(b.placed == "photo" and (b.x, b.y) == hit for b in body_objs):
+                o.x, o.y, o.placed = hit[0], hit[1], "photo"
+    for o in body_objs:
+        if o.kind == "planet" and o.x is not None and (o.placed == "photo" or (checks.get(o.name) or {}).get("found")):
+            o.radius_px = max(o.radius_px, _disc_radius(sol, o.x, o.y, psf))
     objs.extend(body_objs)
 
     # ---- constellations

@@ -12,8 +12,8 @@ sidecar sends it with `PUT /api/photo/annotations` when Facet has that route (se
   the solver read the RAW (`solve_source: raw`).
 - `legend`: one line, e.g. `2026-11-07 21:57 PST ±15 min · ASTAP grade A · 2452 stars`.
 - `groups`, in this order: `constellation` (Constellations, on), `planet` (Planets & Moon, on), `catalog`
-  (Messier / NGC / IC, on), `asterism` (Asterisms, on), `star` (Stars, off).
-- `metrics`: one, `{"key": "mag", "label": "Max magnitude", "min": -5, "max": 8, "step": 0.5, "default": 6,
+  (Messier / NGC / IC, on), `asterism` (Asterisms, on), `star` (Stars, on since 0.8.1).
+- `metrics`: one, `{"key": "mag", "label": "Max magnitude", "min": -5, "max": 15, "step": 0.5, "default": 15,
   "direction": "max"}`; items carry `values.mag` (V magnitude) when known.
 - `score`: `{"label": "Confidence", "min": 0, "max": 100, "default": 65}`; item `score` = the engine confidence.
 - Items: every identified object at every level (stars to mag 6.5). Planets, Moon, Sun and stars are `point`;

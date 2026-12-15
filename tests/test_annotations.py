@@ -38,9 +38,9 @@ def test_payload_required_keys_and_groups(doc):
     assert a["version"] == 1 and a["source"] == "astro-id" and a["title"]
     assert a["image"] == {"width": W, "height": H}
     assert [g["id"] for g in a["groups"]] == ["constellation", "planet", "catalog", "asterism", "star"]
-    assert [g["default"] for g in a["groups"]] == [True, True, True, True, False]
-    assert a["metrics"] == [{"key": "mag", "label": "Max magnitude", "min": -5, "max": 8, "step": 0.5,
-                             "default": 6, "direction": "max"}]
+    assert [g["default"] for g in a["groups"]] == [True, True, True, True, True]   # 0.8.1: Stars on
+    assert a["metrics"] == [{"key": "mag", "label": "Max magnitude", "min": -5, "max": 15, "step": 0.5,
+                             "default": 15, "direction": "max"}]   # 0.8.1: no cut by default
     assert a["score"] == {"label": "Confidence", "min": 0, "max": 100, "default": 65}
     assert "±15 min" in a["legend"] and "ASTAP grade A" in a["legend"]
     assert f"{doc['stars']} stars" in a["legend"] and a["legend"].startswith("2026-11-08 05:15 PST")

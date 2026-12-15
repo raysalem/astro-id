@@ -855,3 +855,30 @@ def test_owner_2026_12_13_calibration_notes_are_saved_with_the_labels():
     assert cal["solver"] == "astap" and cal["stars"] == 6 and cal["best_fit_delta_min"] == -600
     assert "time_flag" not in cal and cal["warnings"][0].startswith("narrow field")
     assert "calibration" not in S.annotation_payload(frame(quality={"grade": "A"}))
+
+
+def test_owner_2026_12_14_every_name_at_65_shows_in_the_viewer_by_default():
+    """0.8.1 owner "09 M81 nothing", "06 nothing found": the viewer's default view must draw every item the solve
+    named at the default confidence. A magnitude-6 default cut hid M81 (6.9) and M82 (8.3), and Stars were off, so
+    a star field (Hyades, Pleiades) showed nothing."""
+    from astro_id.annotations import GROUPS, METRICS, SCORE
+    from astro_id.export import screen_layout, settings, visible_items
+
+    items = [
+        {"id": "m81", "label": "M81 Bode's Galaxy", "group": "catalog", "score": 75, "shape": "circle", "r": 300,
+         "x": 1600, "y": 990, "values": {"mag": 6.92}},
+        {"id": "m82", "label": "M82 Cigar Galaxy", "group": "catalog", "score": 75, "shape": "circle", "r": 150,
+         "x": 600, "y": 1030, "values": {"mag": 8.3}},
+        {"id": "alcyone", "label": "Alcyone", "group": "star", "score": 75, "shape": "point", "r": 10,
+         "x": 1210, "y": 510, "values": {"mag": 2.85}},
+        {"id": "aldebaran", "label": "Aldebaran", "group": "star", "score": 74, "shape": "point", "r": 10,
+         "x": 2400, "y": 1800, "values": {"mag": 0.87}},
+        {"id": "low", "label": "NGC 1647", "group": "catalog", "score": 1, "shape": "circle", "r": 40,
+         "x": 200, "y": 200, "values": {"mag": 6.4}},
+    ]
+    payload = {"image": {"width": 2600, "height": 2560}, "groups": GROUPS, "metrics": METRICS, "score": SCORE,
+               "items": items}
+    shown = {it["id"] for it in visible_items(payload, settings(payload, {}))}
+    assert shown == {"m81", "m82", "alcyone", "aldebaran"}
+    lay = screen_layout(payload, {}, 900)
+    assert {t["text"] for t in lay["labels"]} >= {"M81 Bode's Galaxy", "M82 Cigar Galaxy", "Alcyone", "Aldebaran"}

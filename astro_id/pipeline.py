@@ -153,7 +153,8 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
             fr["error"] = "no EXIF DateTimeOriginal: Sun, Moon and planets computed for the current clock time"
             t_true = datetime.now().astimezone()
         ident: Identification = identify(sol, t_true, fc.tolerance_min, fc.site, fc.time_source, fc.policy,
-                                         min_confidence)
+                                         min_confidence, clock_default=fc.time_source == "config"
+                                         and fc.time_override is None and not fc.offset)
         if ctx is not None:
             ctx.update(sol=sol, ident=ident)
         fr["objects"] = [o.as_dict() for o in ident.objects]

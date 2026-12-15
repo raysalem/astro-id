@@ -7,10 +7,117 @@
    29.3
   ],
   "grade": "A",
+  "planet_fit": {
+   "applied": false,
+   "best_fit_time": "2026-11-08T05:11:29-08:00",
+   "body": "Mars",
+   "clear": false,
+   "delta_min": -3.5,
+   "outside": false,
+   "uncertainty_min": 75.1
+  },
   "rms_px": 0.11,
   "solve_source": "jpg",
   "solver": "astap",
   "stars": 133,
+  "steps": [
+   {
+    "data": {
+     "brightest": {
+      "flux": 16059.0,
+      "npix": 378,
+      "x": 848.4,
+      "y": 607.7
+     },
+     "disc_like": false,
+     "focal35_mm": 46.0,
+     "focal_mm": 45.8,
+     "image": [
+      1800,
+      1200
+     ],
+     "psf_px": 10.4,
+     "sources": 161
+    },
+    "stage": "detect",
+    "text": "Found 161 sources (star size about 10.4 px); brightest is a star-like source at (848, 608)"
+   },
+   {
+    "data": {
+     "center_dec_deg": 14.0,
+     "center_ra_deg": 145.999,
+     "fov_deg": [
+      42.86,
+      29.32
+     ],
+     "grade": "A",
+     "rms_px": 0.11,
+     "solver": "astap",
+     "stars": 133
+    },
+    "stage": "solve",
+    "text": "Accepted: grade A, 133 catalog stars, fit error 0.11 px; field 42.86 x 29.32 deg"
+   },
+   {
+    "data": {
+     "exif_raw": "2026-11-08T05:15:00",
+     "offset_applied": "+00m",
+     "time_source": "config",
+     "tolerance_min": 15.0,
+     "true_time": "2026-11-08T05:15:00-08:00",
+     "utc_offset_min": -480,
+     "zone": "-08:00",
+     "zone_source": "from the site"
+    },
+    "stage": "time",
+    "text": "Photo time 05:15 from EXIF, no clock offset, zone -08:00 from the site; tolerance +/- 15 min"
+   },
+   {
+    "data": {
+     "elev_m": 1100.0,
+     "lat": 32.61,
+     "lon": -116.32,
+     "site_set": true
+    },
+    "stage": "site",
+    "text": "Site set (32.61, -116.32): Sun, Moon and planets computed from it and checked against the horizon"
+   },
+   {
+    "data": {
+     "applied": false,
+     "body": "Mars",
+     "clear": false,
+     "delta_min": -3.5,
+     "guard": "not much brighter than the frame's stars",
+     "offset_px": 0.1,
+     "outside": false,
+     "pred": [
+      956.0,
+      663.6
+     ],
+     "rate_px_h": 0.8,
+     "src": [
+      956.1,
+      663.5
+     ],
+     "time_source": "config",
+     "uncertainty_min": 75.1
+    },
+    "stage": "correct",
+    "text": "Mars sits on its disc at the photo time (clock about -4 min, within the tolerance): no correction"
+   },
+   {
+    "data": {
+     "lim_mag": 6.25,
+     "lim_method": "catalog stars detected",
+     "min_confidence": 65,
+     "named": 19,
+     "objects": 25
+    },
+    "stage": "limit",
+    "text": "Named 19 of 25 objects at 65+; faintest stars about V 6.2 (catalog stars detected)"
+   }
+  ],
   "time_source": "config",
   "time_tolerance_min": 15,
   "true_time": "2026-11-08T05:15:00-08:00"
@@ -37,7 +144,7 @@
    "label": "Asterisms"
   },
   {
-   "default": false,
+   "default": true,
    "id": "star",
    "label": "Stars"
   }
@@ -51,6 +158,10 @@
    "group": "star",
    "id": "acubens",
    "label": "Acubens",
+   "label_at": [
+    1389.5,
+    439.7
+   ],
    "r": 10.0,
    "score": 100,
    "shape": "point",
@@ -78,6 +189,10 @@
    "group": "star",
    "id": "alterf",
    "label": "Alterf",
+   "label_at": [
+    1144.7,
+    939.5
+   ],
    "r": 10.0,
    "score": 100,
    "shape": "point",
@@ -91,6 +206,10 @@
    "group": "star",
    "id": "asellus-australis",
    "label": "Asellus Australis",
+   "label_at": [
+    1635.4,
+    674.1
+   ],
    "r": 10.0,
    "score": 100,
    "shape": "point",
@@ -104,6 +223,10 @@
    "group": "star",
    "id": "ashlesha",
    "label": "Ashlesha",
+   "label_at": [
+    1481.8,
+    196.3
+   ],
    "r": 10.0,
    "score": 100,
    "shape": "point",
@@ -117,6 +240,10 @@
    "group": "star",
    "id": "chertan",
    "label": "Chertan",
+   "label_at": [
+    92.8,
+    901.5
+   ],
    "r": 10.0,
    "score": 100,
    "shape": "point",
@@ -131,10 +258,10 @@
    "id": "jupiter",
    "label": "Jupiter",
    "label_at": [
-    920.9,
+    924.3,
     616.5
    ],
-   "r": 18.0,
+   "r": 21.4,
    "score": 100,
    "shape": "point",
    "values": {
@@ -148,10 +275,10 @@
    "id": "mars",
    "label": "Mars",
    "label_at": [
-    1008.2,
+    1010.5,
     672.4
    ],
-   "r": 18.0,
+   "r": 20.3,
    "score": 100,
    "shape": "point",
    "values": {
@@ -164,6 +291,10 @@
    "group": "star",
    "id": "minchir",
    "label": "Minchir",
+   "label_at": [
+    1541.5,
+    50.4
+   ],
    "r": 10.0,
    "score": 100,
    "shape": "point",
@@ -441,6 +572,10 @@
    "group": "star",
    "id": "subra",
    "label": "Subra",
+   "label_at": [
+    943.8,
+    441.5
+   ],
    "r": 10.0,
    "score": 100,
    "shape": "point",
@@ -454,6 +589,10 @@
    "group": "star",
    "id": "tarf",
    "label": "Tarf",
+   "label_at": [
+    1709.8,
+    258.1
+   ],
    "r": 10.0,
    "score": 100,
    "shape": "point",
@@ -467,6 +606,10 @@
    "group": "star",
    "id": "zosma",
    "label": "Zosma",
+   "label_at": [
+    147.4,
+    1110.7
+   ],
    "r": 10.0,
    "score": 100,
    "shape": "point",
@@ -949,7 +1092,7 @@
    "label": "Cancer",
    "label_at": [
     1527.5,
-    687.8
+    720.0
    ],
    "score": 83,
    "segments": [
@@ -1478,11 +1621,11 @@
  "legend": "2026-11-08 05:15 PST \u00b115 min \u00b7 ASTAP grade A \u00b7 133 stars",
  "metrics": [
   {
-   "default": 6,
+   "default": 15,
    "direction": "max",
    "key": "mag",
    "label": "Max magnitude",
-   "max": 8,
+   "max": 15,
    "min": -5,
    "step": 0.5
   }

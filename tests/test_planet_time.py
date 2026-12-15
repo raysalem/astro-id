@@ -183,3 +183,83 @@ def test_read_exif_offset_time(tmp_path, tag, text, want):
     p = tmp_path / "t.jpg"
     Image.new("RGB", (64, 48)).save(p, exif=ex)
     assert read_exif(p).utc_offset == want
+
+
+def test_owner_2026_12_14_a_default_zero_offset_is_still_overruled_and_the_ring_fits_the_disc():
+    """0.8.1: the standalone page saves +0m before the user looks at 2. Time, so a folder setup with +0m
+    (``clock_default``) does not stop a clear fit (on /dev photo 01 Jupiter stayed off its disc). A planet on a
+    detected disc gets a ring sized from that disc (owner: "Venus, circle is smaller than the object")."""
+    sol, (jx, jy) = _frame()
+    sol.det.npix[0] = 900.0   # a 17 px-radius glow
+    ident = I.identify(sol, T_REAL + CLOCK_OFF, 15.0, None, "config", clock_default=True)
+    assert ident.planet_fit.applied
+    j = _jupiter(ident)
+    assert j.placed == "photo"
+    assert j.radius_px == pytest.approx((900 / np.pi) ** 0.5 + 3.0, abs=0.5)
+    exif = I.identify(sol, T_REAL + CLOCK_OFF, 15.0, None, "exif")
+    assert _jupiter(exif).placed == "photo" and _jupiter(exif).confidence >= 65   # not held at candidate (64)
+
+
+def test_owner_2026_12_14_a_bright_planet_ring_locks_onto_its_glow_without_a_clock_fit():
+    """0.8.1 owner "Venus, circle is smaller than the object": with the right clock, a bright planet whose glow sits
+    a little off the prediction (solution error, not the clock: no fit is applied) gets its ring on the glow, sized
+    from it; a star-sized source there is not taken."""
+    sol, (jx, jy) = _frame()
+    sol.det.x[0] += 12.0
+    sol.det.y[0] -= 9.0
+    sol.det.npix[0] = 900.0
+    ident = I.identify(sol, T_REAL, 15.0, None, "exif")
+    assert ident.planet_fit is None or not ident.planet_fit.applied
+    j = _jupiter(ident)
+    assert j.placed == "photo" and (j.x, j.y) == pytest.approx((jx + 12.0, jy - 9.0))
+    assert j.radius_px > 18
+    sol2, _ = _frame()   # npix 9, like the stars: not a glow, so no glow lock and no large ring
+    sol2.det.x[0] += 12.0
+    sol2.det.y[0] -= 9.0
+    i2 = I.identify(sol2, T_REAL, 15.0, None, "exif")
+    j2 = _jupiter(i2)
+    assert j2.radius_px < 10
+    if not (i2.planet_fit and i2.planet_fit.applied):
+        assert j2.placed is None
+
+
+def _glow_frame():
+    sol, (jx, jy) = _frame()
+    sol.det.x[0] += 12.0
+    sol.det.y[0] -= 9.0
+    sol.det.npix[0] = 900.0
+    return sol, (jx + 12.0, jy - 9.0)
+
+
+def test_review_2026_12_14_the_glow_lock_never_takes_the_moon(monkeypatch):
+    """Review 0.8.1: the Moon 0.2 deg from Jupiter: the bright glow may be the Moon, so no glow lock."""
+    real = I.body_positions
+
+    def with_moon(key, times, site):
+        if key == "moon":
+            ra, dec, alt = real(JUPITER, times, site)
+            return ra, dec + 0.2, alt
+        return real(key, times, site)
+
+    monkeypatch.setattr(I, "body_positions", with_moon)
+    sol, glow = _glow_frame()
+    j = _jupiter(I.identify(sol, T_REAL, 15.0, None, "exif"))
+    assert (j.x, j.y) != pytest.approx(glow)
+
+
+def test_review_2026_12_14_two_planets_do_not_share_a_glow(monkeypatch):
+    """Review 0.8.1: Saturn predicted a few pixels from Jupiter's glow: a glow nearer another body's prediction is
+    not taken, and no glow is claimed by two planets."""
+    real = I.body_positions
+
+    def with_saturn(key, times, site):
+        if key == "saturn barycenter":
+            ra, dec, alt = real(JUPITER, times, site)
+            return ra + 0.004, dec - 0.003, alt   # a few pixels from the glow
+        return real(key, times, site)
+
+    monkeypatch.setattr(I, "body_positions", with_saturn)
+    sol, glow = _glow_frame()
+    ident = I.identify(sol, T_REAL, 15.0, None, "exif")
+    placed = [o for o in ident.objects if o.kind == "planet" and o.placed == "photo"]
+    assert len({(round(o.x, 1), round(o.y, 1)) for o in placed}) == len(placed)   # no glow claimed twice

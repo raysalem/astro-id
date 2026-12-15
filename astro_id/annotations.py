@@ -25,9 +25,11 @@ GROUPS = [
     {"id": "planet", "label": "Planets & Moon", "default": True},
     {"id": "catalog", "label": "Messier / NGC / IC", "default": True},
     {"id": "asterism", "label": "Asterisms", "default": True},
-    {"id": "star", "label": "Stars", "default": False},
+    {"id": "star", "label": "Stars", "default": True},   # 0.8.1 owner "06 nothing found": a star field shows its stars
 ]
-METRICS = [{"key": "mag", "label": "Max magnitude", "min": -5, "max": 8, "step": 0.5, "default": 6,
+# 0.8.1 owner "09 M81 nothing": a default of 6 hid named galaxies (M81 6.9, M82 8.3) the score already judged
+# visible; the default is now no cut (stars have their own "Faintest star" menu).
+METRICS = [{"key": "mag", "label": "Max magnitude", "min": -5, "max": 15, "step": 0.5, "default": 15,
             "direction": "max"}]
 SCORE = {"label": "Confidence", "min": 0, "max": 100, "default": 65}
 LEVEL_GROUP = {TP.LEVEL_CONSTELLATION: "constellation", TP.LEVEL_BODY: "planet", TP.LEVEL_CATALOG: "catalog",

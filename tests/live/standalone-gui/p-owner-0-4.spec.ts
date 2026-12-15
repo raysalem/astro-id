@@ -71,14 +71,17 @@ test('p: version id; Faintest star cuts star names only; a typed place name find
   await expect(page.locator('#solveinfo')).toContainText(/Done: \d+ of \d+ solved/, { timeout: 420_000 });
   await page.locator('#rows tbody tr.click:not(.wait)').first().click();
   await expect(page.locator('#sv')).toBeVisible();
-  await expect(page.locator('#vStarMag')).toBeDisabled();             // Stars start off
+  await expect(page.locator('#vStarMag')).toBeEnabled();              // 0.8.1: Stars start on
   const names = async () => Number(/(\d+) names?/.exec((await page.locator('#vMeta').innerText()))?.[1] ?? -1);
   await expect.poll(names).toBeGreaterThan(0);
+  const all = await names();                                       // Stars on
+  await page.locator('#vGroups input[data-vg="star"]').uncheck();
+  await expect(page.locator('#vStarMag')).toBeDisabled();
+  await expect.poll(names, 'the star names go').toBeLessThan(all);
   const off = await names();                                       // Stars off
   await page.locator('#vGroups input[data-vg="star"]').check();
   await expect(page.locator('#vStarMag')).toBeEnabled();
-  await expect.poll(names, 'the named stars are drawn').toBeGreaterThan(off);
-  const all = await names();
+  await expect.poll(names, 'the named stars are drawn again').toBe(all);
   await page.locator('#vStarMag').selectOption('1');
   await expect.poll(names).toBeLessThan(all);
   expect(await names(), 'planets, constellations and deep-sky names stay').toBeGreaterThanOrEqual(off);
