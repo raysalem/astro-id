@@ -413,3 +413,31 @@ def test_writer_escapes_what_toml_forbids():
     back = folderfile.from_toml(folderfile.to_toml(cfg))
     assert back["notes"] == "a\x7fb" and back["photos"] == {"we\x7fird.jpg": {"notes": "x\ufffdy"}}
     folderfile.to_toml(cfg).encode("utf-8")
+
+
+def test_folder_info_names_the_file_the_next_save_writes_and_the_older_file_read_until_then(srv):
+    """B-P25 (plan 2026-12-22-panel-polish): with an older astro-id.json only, the panel named it as where changes
+    are saved, and kept naming it after the first save moved it to .bak (a reload fixed it). ``target`` is the
+    astro-id.toml the next save writes; ``read_from`` names the other file read until then, and nothing more after."""
+    url, app, (lib, *_rest) = srv
+    a = photo(lib / "night" / "a.jpg")
+    (lib / "night" / "astro-id.json").write_text(json.dumps({"clock_offset": "+2m"}), encoding="utf-8")
+    _req(url + "api/photos", {"path_prefix": str(lib / "night")})
+    fc = app.folder_config(key(a))
+    assert fc["file"].endswith("/astro-id.json") and fc["target"].endswith("/night/astro-id.toml")
+    assert fc["read_from"] == fc["file"]
+    assert not (lib / "night" / "astro-id.toml").exists(), "reading the target never creates it"
+    _req(url + "api/save-config", {"paths": [key(a)], "offset": "+2m", "notes": "first save"})
+    fc = app.folder_config(key(a))
+    assert fc["file"] == fc["target"] and fc["read_from"] is None
+    assert (lib / "night" / "astro-id.json.bak").is_file()
+
+
+def test_target_file_in_add_on_mode_is_the_home_entry_and_is_not_created(tmp_path, monkeypatch):
+    """B-P25: ``config.target_file`` is ``config_target`` without creating the data-home entry."""
+    home, photos = tmp_path / "home", tmp_path / "photos"
+    photos.mkdir()
+    monkeypatch.setattr(cfgmod, "_DATA_HOME", home)
+    t = cfgmod.target_file(photos)
+    assert t.name == "astro-id.toml" and t.parent == cfgmod.home_dir(photos) and not t.parent.exists()
+    assert cfgmod.config_target(photos) == t

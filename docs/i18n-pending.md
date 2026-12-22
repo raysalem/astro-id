@@ -168,7 +168,7 @@ Removed from all nine bundles: `sky.groups` (the Groups box is now the Label pri
 - `vtime.not_applied_other`: new, Time tab: the folder offset is for another camera
 - `vtime.not_applied_unknown`: new, Time tab: the photo names no camera
 - `vtime.for_camera`: new, Time tab: the camera the applied offset is for
-- `auto.zone_guess`: new, step 2 Auto: a fit from a photo in this PC's guessed zone (no Use)
+- `auto.zone_guess`: new, step 2 Auto: a fit from a photo in this PC's guessed zone (no Use); 0.15.2 says "the site above" (B-P31)
 - `auto.for_camera`: new, step 2 Auto: the camera the fit came from
 - `auto.set_camera`: new, step 2 Auto Use: the camera it set
 - `step2.for_camera`: new, step 2 "For camera" choice
@@ -262,8 +262,8 @@ Removed from all nine bundles: `local.setup_note` (replaced by `finfo.saved_in` 
 - `setup.new_folder`: changed, steps renumbered (1 Folder info, 2 Plate solve, ...) or time and place now optional
 - `step1.title`: changed, steps renumbered (1 Folder info, 2 Plate solve, ...) or time and place now optional
 - `viewer.no_labels`: changed, steps renumbered (1 Folder info, 2 Plate solve, ...) or time and place now optional
-- `loc.no_gps`: changed, time and place are optional (0.13.0)
-- `loc.needed`: changed, time and place are optional (0.13.0)
+- `loc.no_gps`: changed, time and place are optional (0.13.0); 0.15.2 drops the "(optional ...)" the heading already says (B-P27)
+- `loc.needed`: changed, time and place are optional (0.13.0); 0.15.2 drops "optional:" (B-P27)
 - `setup.new_local`: changed, time and place are optional (0.13.0)
 
 ## 0.13.1 Facet camera time (plan 2026-12-21-facet-camera-time)
@@ -294,3 +294,11 @@ Removed from all nine bundles: `local.setup_note` (replaced by `finfo.saved_in` 
 ## 0.15.1 Folder info site fixes (plan 2026-12-22-site-fixes)
 - `finfo.share_site`: new, Folder info checkbox: send the site's coordinates with the labels (B-P23)
 - `finfo.share_site_tip`: new, its one-line privacy tooltip (B-P23)
+
+## 0.15.2 panel polish (plan 2026-12-22-panel-polish)
+- `step1.optional_short`: new, "(optional)" in the step 1 heading on a narrow window (B-P27)
+- `finfo.read_until`: new, the older setup file read until the first save (B-P25)
+- `tab.not_here`: new, short line where a step was refused because another tab holds astro-id (B-P29)
+- `solve.wait_save`: new, why Plate solve waits while the folder's site is saved (B-P31)
+- `pinfo.ahead_row`: new, viewer Time / Location row name after Set or Clear (B-P31)
+- `pinfo.ahead`: new, the rows are from the last solve until Solve again (B-P31)

@@ -253,7 +253,7 @@ test("open message (owner 2026-12-06, 0.3.2): a folder with no saved setup does 
 test("no-GPS wording (owner 2026-12-05, 0.3.1): a folder whose photos carry no GPS says so in plain words, not 'not set yet'", () => {
   const p = loadPanel();
   p.page.loaded({photos: [row(false), row(false)], folders: {}});
-  assert.equal(p.page.locBadge().text, "no GPS in these 2 photos (optional: only for the Moon and planets)");
+  assert.equal(p.page.locBadge().text, "no GPS in these 2 photos", "B-P27: the heading already says optional");
   assert.equal(p.page.locBadge().warn, false, "0.13.0: a site is optional, never a warning");
 });
 
@@ -364,7 +364,7 @@ test("saved locations: listed on start, one click fills the box and previews, x 
 test("markup: location Preview and Save location; offset placeholder 0; camera clock; photo GPS offer", () => {
   // 0.13.0: steps 1 and 2 are one optional box, 1. Folder info (closed: never opened by the page by itself)
   const loc = between('<details class="step" id="s1">', '<div id="s2" class="fsub">');
-  assert.match(html, /<summary>1\. <span data-i18n="step1\.title">Folder info<\/span> <span class="muted small" data-i18n="step1\.optional">\(optional: only for the Moon and planets\)<\/span>/);
+  assert.match(html, /<summary>1\. <span data-i18n="step1\.title">Folder info<\/span> <span class="muted small wide" data-i18n="step1\.optional">\(optional: only for the Moon and planets\)<\/span><span class="muted small narrow" data-i18n="step1\.optional_short">\(optional\)<\/span>/);
   assert.match(loc, /id="folderNotes"/);
   assert.match(loc, /id="locCheck"[^>]*>Preview</);
   assert.match(loc, /id="locApply"[^>]*>Save location</);
@@ -839,7 +839,7 @@ test("R2-02 (bug hunt 2, owner default 2026-12-05): the page names its tab (wind
   assert.match(html, /const API = B\.makeApi\(\(u, o\) => fetch\(u, o\), NONCE, TAB\);/);
   assert.match(html, /const tabPoller = B\.makePoller\(async \(\) => \{ await api\("api\/local\/tab", \{\}\)\.catch\(\(\) => \{\}\); return !serverStale; \}, 15000\);/);
   assert.match(html, /if \(LOCAL\) tabPoller\.start\(\);/);
-  assert.match(between("async function api(path, body)", "\n}"), /if \(e\.tab && LOCAL\) \$\("loadinfo"\)\.innerHTML = `<span class="warn">\$\{esc\(tx\(e\.message\)\)\}<\/span>`;/);
+  assert.match(between("async function api(path, body)", "\n}"), /if \(e\.tab && LOCAL\) \{ \$\("loadinfo"\)\.innerHTML = `<span class="warn">\$\{esc\(tx\(e\.message\)\)\}<\/span>`; e\.message = t\("tab\.not_here"\); \}/);
 });
 
 test("R2-14 (bug hunt 2): the For-folder choice counts '1 photo', not '(1 photos)'", () => {
@@ -891,7 +891,7 @@ test("skip (owner 2026-12-06, 0.4.0): a daytime exposure is skipped, a choice on
 test("machine check 2026-12-06 (0.4.0): one photo without GPS reads 'this photo', not 'these 1 photo'", () => {
   const p = loadPanel();
   p.page.loaded({photos: [row(false)], folders: {}});
-  assert.equal(p.page.locBadge().text, "no GPS in this photo (optional: only for the Moon and planets)");
+  assert.equal(p.page.locBadge().text, "no GPS in this photo");
 });
 
 test("solve speed (0.12.0, owner 2026-12-15): step 3 has the three choices, full first; the setup sends and restores solve_mode", () => {
@@ -1081,4 +1081,58 @@ test("B-P22 (0.15.1, GUI run): previewing a new spot over a saved site does not 
 test("B-P34 (0.15.1): the Site name box shows the start of a long name after Preview", () => {
   const src = between('$("locCheck").onclick = async () => {', "function swapHint(");
   assert.match(src, /\$\("locName"\)\.focus\(\); if \(\$\("locName"\)\.setSelectionRange\) \{ \$\("locName"\)\.setSelectionRange\(0, 0\); \$\("locName"\)\.scrollLeft = 0; \}/);
+});
+
+// ---- panel polish 0.15.2 (plan 2026-12-22-panel-polish) ---
+test("B-P29: a tab refusal is said once: in full under Loaded, the load's own line stays empty, other lines say 'not done here'", async () => {
+  const tabErr = () => Object.assign(new Error("astro-id is open in another browser tab, and only one tab can use it at a time."), {tab: true});
+  const p = localPanel((path_) => path_ === "api/pick/use" ? tabErr() : {recent: [], albums: []}, S);
+  p.el.typedPath.value = "D:/y";
+  await p.el.typedGo.onclick(); await tick();
+  assert.equal(p.el.typedMsg.innerHTML, "", "the load's line does not repeat it");
+  // the page's api(): the full text goes under Loaded once, the caller gets the short line
+  const src = between("async function api(path, body)", "\n}") + "\n}";
+  const el = {};
+  const $ = (id) => (el[id] = el[id] || {innerHTML: ""});
+  const call = new Function("$", "API", "esc", "tx", "t", "LOCAL", "updating", "markDown", "markStale", "checkVersion", "B", "serverDown", "clearDown",
+    src + "\nreturn api;")($, {call: async () => { throw tabErr(); }}, esc, (s) => s, (k) => en[k], true, null, () => {}, () => {}, () => {}, B, false, () => {});
+  await assert.rejects(call("api/location", {}), (e) => e.tab && e.message === "Not done here: astro-id is in use in another tab (see the top of the page).");
+  assert.match(el.loadinfo.innerHTML, /^<span class="warn">astro-id is open in another browser tab/);
+  // the reload paths never overwrite that line with the short one
+  assert.match(html, /\} catch \(e\) \{ loadedKey = ""; if \(!e\.tab\) \$\("loadinfo"\)\.innerHTML/);
+  assert.match(html, /\} catch \(e\) \{ if \(!e\.tab\) \$\("loadinfo"\)\.innerHTML = `<span class="err">\$\{esc\(tx\(e\.message\)\)\}<\/span>`; if \(typeof resumeThumbs === "function"\) resumeThumbs\(\); \}\r?\n  loadingNow = false;/);
+  assert.match(html, /\} catch \(e\) \{ msg\.innerHTML = e\.tab \? "" : errHtml\(e\); if \(typeof resumeThumbs/, "the File Explorer pick too");
+});
+
+test("B-P25: the Folder info line names where the next save goes, and the older file read until then", () => {
+  const src = between("// B-P25: the line names where the next save goes", "$(\"folderNotes\").addEventListener");
+  const el = {};
+  const $ = (id) => (el[id] = el[id] || {textContent: ""});
+  const draw = new Function("$", "t", src + "\nreturn drawInfoFile;")($, (k, v) => en[k].replace(/\{(\w+)\}/g, (_, n) => v[n]));
+  draw({file: "D:/n/astro-id.json", target: "D:/n/astro-id.toml", read_from: "D:/n/astro-id.json"});
+  assert.equal(el.infoFile.textContent, "Saved as you change it, in D:/n/astro-id.toml. Nothing is inherited from other folders. Until then the older astro-id.json is read.");
+  draw({file: "D:/n/astro-id.toml", target: "D:/n/astro-id.toml", read_from: null});
+  assert.equal(el.infoFile.textContent, "Saved as you change it, in D:/n/astro-id.toml. Nothing is inherited from other folders.");
+  draw({file: "D:\\n\\astro-id.toml"});   // an older server without target
+  assert.match(el.infoFile.textContent, /in D:\/n\/astro-id\.toml\./);
+  draw({});
+  assert.equal(el.infoFile.textContent, en["finfo.not_saved"]);
+  // a save that moved the older file on: the folder reads the target now, so a later redraw names no old file
+  const folders = {"D:/n": {file: "D:/n/astro-id.json", target: "D:/n/astro-id.toml", read_from: "D:/n/astro-id.json"}};
+  const k = new Function("$", "t", "folders", src + "\nreturn {savedTo, drawInfoFile};")($, (key, v) => en[key].replace(/\{(\w+)\}/g, (_, n) => v[n]), folders);
+  k.savedTo(["D:/n/a.jpg.astro-id.toml"], true);
+  assert.equal(folders["D:/n"].read_from, "D:/n/astro-id.json", "a photo's own file changes nothing of the folder");
+  k.savedTo(["D:/n/astro-id.toml"]);
+  assert.deepEqual([folders["D:/n"].file, folders["D:/n"].read_from], ["D:/n/astro-id.toml", null]);
+  k.drawInfoFile(folders["D:/n"]);
+  assert.doesNotMatch(el.infoFile.textContent, /astro-id\.json/);
+  assert.match(html, /const r = await saveSetup\(\); if \(r && Array\.isArray\(r\.written\) && r\.written\[0\]\) savedTo\(r\.written\);/);
+});
+
+test("B-P26 / B-P27: the notes box takes the row; step 1's title never breaks and says '(optional)' on a phone, its status no 'optional'", () => {
+  assert.match(html, /label\.notesline \{ display:flex; flex:1 1 100%;/);
+  assert.match(html, /<div class="row"><label class="notesline"><span data-i18n="finfo\.notes">Notes<\/span> <input type="text" class="grow" id="folderNotes"/);
+  assert.match(html, /details\.step > summary > span:not\(\.st\) \{ white-space:nowrap; \}/);
+  assert.equal(en["step1.optional_short"], "(optional)");
+  for (const k of ["loc.no_gps", "loc.needed"]) assert.doesNotMatch(JSON.stringify(en[k]), /optional/i, k);
 });

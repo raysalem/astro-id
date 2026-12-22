@@ -1146,7 +1146,7 @@ function tabsPage(opts) {
   globalThis.Event = globalThis.Event || class { constructor(type) { this.type = type; } };
   const info = between("const TIME_SRC", "let vInfoData = null;");   // plateAcc, raHm, decDm, whenText, TIME_SRC, TRUST
   const src = between("/* ---- side panel tabs (0.12.17", "/* ---- side panel tabs (end) */")
-    + "\nreturn {setTab, tabKey, locLines, timeLines, skyCheck, plateLines, kvHtml, drawPhotoTabs, drawVExport, vExportTick, exportOne, get vTab() { return vTab; }, setExporting(v) { exportRunning = v; }};";
+    + "\nreturn {setTab, tabKey, locLines, timeLines, skyCheck, plateLines, kvHtml, drawPhotoTabs, drawVExport, vExportTick, exportOne, markAhead, infoAhead, get vTab() { return vTab; }, setExporting(v) { exportRunning = v; }};";
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   const tolText = (m) => m < 60 ? `±${Math.max(1, Math.round(m))} min` : `±${Math.round(m / 6) / 10} h`;
   const fineText = (d) => `${d < 0 ? "-" : "+"}${Math.abs(Math.round(d))} min`;
@@ -1426,4 +1426,105 @@ test("a photo with only the time its file was last changed never gives the camer
   assert.match(html, /p\.date_manually_set \|\| p\.edit_time \|\|/, "the reference photo skips it");
   const mix = B.folderMix([{date_taken: "2024:06:23 23:30:00", edit_time: true, camera: "X"}, {date_taken: "2024:06:20 23:30:00", camera: "X"}]);
   assert.deepEqual([mix.nights, mix.cameras[0].n], [1, 2]);
+});
+
+// ---- panel polish 0.15.2 (plan 2026-12-22-panel-polish, B-P25 to B-P31) ---
+test("B-P28: the folder's mixed-cameras line is left out of the Time tab of a photo with its own time", () => {
+  const {T} = tabsPage();
+  globalThis.mixText = () => "This folder holds photos from 6 cameras on 6 nights";
+  globalThis.bodiesShown = () => 5;
+  try {
+    const cal = (data) => ({true_time: "2012-04-11T21:53:52+02:00", time_source: "config", steps: [{stage: "time", data: Object.assign({time_source: "config", exif_raw: "2012-04-11T21:53:52"}, data)}]});
+    const folderRow = (rows) => rows.some((r) => r[0] === "Folder");
+    assert.ok(folderRow(T.timeLines({}, cal({time_rule: "exif_offset", offset_applied: "+00m"}), null, "")), "the folder offset: the line stays");
+    for (const rule of ["photo_file", "folder_photo", "xmp", "hint"])
+      assert.ok(!folderRow(T.timeLines({}, cal({time_rule: rule}), null, "")), rule);
+    assert.ok(!folderRow(T.timeLines({}, cal({time_rule: "exif_offset", photo_offset: "+1h"}), null, "")), "its own offset");
+    assert.ok(!folderRow(T.timeLines({info: {time: {rule: "photo_file", time: "2012-04-11T22:00:00"}}}, cal({time_rule: "exif_offset"}), null, "")),
+      "set for this photo, not solved again yet");
+    assert.ok(!folderRow(T.timeLines({info: {time: {rule: "folder_photo", time: "2012-04-11T22:00:00"}}, date_taken: "2012:04:11 21:53:52"}, null, null, "")),
+      "not solved yet, a time of its own");
+    assert.ok(folderRow(T.timeLines({date_taken: "2012:04:11 21:53:52"}, null, null, "")), "not solved yet, no time of its own");
+  } finally { delete globalThis.mixText; delete globalThis.bodiesShown; }
+});
+
+test("B-P31: after Set or Clear the Time / Location tab says its rows change after Solve again, until a saved solve", () => {
+  const {T, el} = tabsPage();
+  const p = {path: "/n/06.jpg"}, cal = {true_time: "2012-04-11T21:53:52+02:00", time_source: "exif",
+    steps: [{stage: "time", data: {time_source: "exif", exif_raw: "2012-04-11T21:53:52"}}, {stage: "site", data: {site_set: false}}]};
+  T.drawPhotoTabs(p, cal, null);
+  assert.doesNotMatch(el("vTime").innerHTML, /Until Solve again/);
+  T.markAhead(p.path, {time: "2012-04-11T22:00:00"});
+  T.drawPhotoTabs(p, cal, null);
+  assert.match(el("vTime").innerHTML, /<th scope="row">Until Solve again<\/th><td>the rows above are from the last solve; they change after Solve again<\/td>/);
+  assert.doesNotMatch(el("vLoc").innerHTML, /Until Solve again/, "a time change says nothing in Location");
+  T.markAhead(p.path, {clear: ["site"]});
+  T.drawPhotoTabs(p, cal, null);
+  assert.match(el("vLoc").innerHTML, /Until Solve again/);
+  T.drawPhotoTabs(p, null, null);
+  assert.doesNotMatch(el("vTime").innerHTML, /Until Solve again/, "not solved yet: there are no solve rows to be stale");
+  T.markAhead("/n/07.jpg", {notes: "x"});
+  assert.ok(!T.infoAhead.has("/n/07.jpg"), "notes change no tab");
+  assert.match(between("function rowDone(ev)", "\n}"), /if \(ev\.saved\) \{ undoMark\.set\(r\.path, true\); infoAhead\.delete\(r\.path\); \}/);
+  assert.match(between("async function savePhotoInfo(body)", "\n}"), /const r = await api\("api\/photo-info", Object\.assign\(\{path\}, body\)\);\n\s+if \(typeof markAhead === "function"\) markAhead\(path, body\);/);
+});
+
+test("B-P31: a site save keeps every open step open and says why Plate solve waits; step 1 never points at itself", async () => {
+  const src = between("// B-P31: the steps open now", "function openOnly(n)");
+  const el = {}, steps = ["s1", "s3", "s4"].map((id) => ({id, open: id !== "s4"}));
+  const $ = (id) => (el[id] = el[id] || {disabled: false, title: "", textContent: ""});
+  const k = new Function("$", "document", "t", src + "\nreturn {openSteps, holdSolve};")(
+    $, {querySelectorAll: () => steps}, (key) => ({"solve.wait_save": "Saving folder info..."}[key] || key));
+  const was = k.openSteps();
+  assert.deepEqual(was, ["s1", "s3"]);
+  steps.forEach((d) => { d.open = d.id === "s4"; });   // the reload after the save opened another step
+  k.openSteps(was);
+  assert.deepEqual(steps.map((d) => d.open), [true, true, false]);
+  k.holdSolve(true);
+  assert.deepEqual([el.solve.disabled, el.solve.title, el.solveWait.textContent], [true, "Saving folder info...", "Saving folder info..."]);
+  k.holdSolve(false, false);
+  assert.deepEqual([el.solve.disabled, el.solve.title, el.solveWait.textContent], [false, "", ""]);
+  k.holdSolve(true); k.holdSolve(false, true);
+  assert.equal(el.solve.disabled, true, "a Solve that was disabled before stays so");
+  const apply = between('$("locApply").onclick = async () => {', "\n};");
+  assert.match(apply, /openWas = openSteps\(\);\n\s+holdSolve\(true\);/);
+  assert.match(apply, /if \(keepOpen\) openSteps\(openWas\);/);
+  assert.doesNotMatch(apply, /openOnly\(1\)/);
+  assert.match(apply, /finally \{ holdSolve\(false, solveWas\); \}/);
+  assert.match(html, /<span id="solveWait" class="muted small" role="status"><\/span><span id="solveinfo"/);
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "astro_id", "facet", "static", "i18n", "en.json"), "utf8"));
+  assert.doesNotMatch(en["auto.zone_guess"], /step 1/);
+  assert.match(en["auto.zone_guess"], /Set the site above or the camera clock zone/);
+  assert.match(html, /timeFit && timeFit\.frames && timeFit\.offset && !timeFit\.zone_guess \? \$\("autoInfo"\)/, "the viewer never shows 'the site above'");
+});
+
+test("B-P30: a load start cancels the old set's thumbnail requests; a late answer is not drawn, an unshown image not asked for", async () => {
+  const src = between("const thumbs = new Map();", "\n/* ------------------------------------------------------------------ init");
+  const asked = [], pend = [];
+  const API = {blob: (p, sig) => { asked.push(p); return new Promise((ok, no) => {
+    pend.push({ok, no}); if (sig) sig.addEventListener("abort", () => no(Object.assign(new Error("aborted"), {aborted: true}))); }); }};
+  globalThis.URL.createObjectURL = globalThis.URL.createObjectURL || (() => "blob:x");
+  const k = new Function("API", src + "\nreturn {queueThumb, stopThumbs, resumeThumbs, get q() { return thumbQ.length; }, get busy() { return thumbBusy; }};")(API);
+  const imgs = Array.from({length: 6}, () => ({src: "", alt: "", isConnected: true}));
+  imgs.forEach((im, i) => k.queueThumb(im, "/old/" + i + ".jpg"));
+  assert.equal(asked.length, 4, "four at a time");
+  assert.equal(k.q, 2);
+  k.stopThumbs();
+  assert.equal(k.q, 0, "the queue of the old set is emptied");
+  assert.equal(k.busy, 0);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(imgs.every((im) => im.src === "" && im.alt === ""), "a cancelled request draws nothing");
+  const gone = {src: "", isConnected: false}, shown = {src: "", isConnected: true};
+  k.queueThumb(gone, "/new/0.jpg"); k.queueThumb(shown, "/new/1.jpg");
+  assert.deepEqual(asked.slice(4), ["api/thumb?size=96&path=%2Fnew%2F1.jpg"], "the image no longer in the page is skipped");
+  assert.ok(html.includes('if (typeof stopThumbs === "function") stopThumbs();   // B-P30'), "loadBegin stops them");
+  // a load that ends without new rows (the File Explorer window cancelled, a refusal): the rows shown ask again
+  const left = {src: "", isConnected: true, dataset: {thumb: "/old/5.jpg"}, getAttribute: () => ""};
+  const done = {src: "blob:y", isConnected: true, dataset: {thumb: "/old/1.jpg"}, getAttribute: () => "blob:y"};
+  globalThis.document = {querySelectorAll: () => [left, done]};
+  try { k.resumeThumbs(); } finally { delete globalThis.document; }
+  assert.equal(asked.at(-1), "api/thumb?size=96&path=%2Fold%2F5.jpg");
+  assert.equal(asked.filter((a) => a.includes("%2Fold%2F1.jpg")).length, 1, "a shown thumbnail is not asked again");
+  assert.match(html, /else if \(typeof resumeThumbs === "function"\) resumeThumbs\(\);   \/\/ B-P30: cancelled/);
+  assert.equal((html.match(/if \(typeof resumeThumbs === "function"\) resumeThumbs\(\); \}/g) || []).length, 3, "File Explorer error, loadScope, manualLoad");
 });

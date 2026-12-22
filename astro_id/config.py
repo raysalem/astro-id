@@ -163,6 +163,14 @@ def config_target(folder: Path) -> Path:
     return _home_entry(folder) / CONFIG_NAME
 
 
+def target_file(folder: Path) -> Path:
+    """Where the folder's next save goes (:func:`config_target`), without creating anything: the panel's Folder
+    info line names it, so a first save that moves an older ``astro-id.json`` on never leaves the line stale
+    (B-P25)."""
+    h = home_dir(folder)
+    return (h if h is not None else Path(folder)) / CONFIG_NAME
+
+
 def report_dir(folder: Path) -> Path | None:
     """Where the report of a folder's photos goes in add-on mode (its home entry, created); None otherwise (the
     caller uses its overlay folder)."""
