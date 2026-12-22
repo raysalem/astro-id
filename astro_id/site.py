@@ -15,6 +15,7 @@ from typing import Callable
 from urllib.parse import unquote
 
 from .core import data
+from .net import offline
 from .config import CONFIG_NAME, Site, find_config, load_config, site_from_dict, write_config
 from .timeutil import parse_offset
 
@@ -159,6 +160,8 @@ def parse_epqs(payload: dict) -> float | None:
 def fetch_elevation(lat: float, lon: float, timeout: int = 20) -> float | None:
     import requests
 
+    if offline():
+        return None
     try:
         r = requests.get(EPQS.format(lat=lat, lon=lon), timeout=timeout)
         r.raise_for_status()
@@ -197,6 +200,8 @@ def geocode(text: str, limit: int = 5, timeout: int = 8, near: tuple[float, floa
     q = (text or "").strip()
     if not q:
         raise ValueError("type a place name first")
+    if offline():
+        raise ValueError("astro-id is offline (ASTRO_ID_OFFLINE), so there is no place search. Paste coordinates instead.")
     params: dict = {"q": q[:200], "format": "jsonv2", "limit": int(limit)}
     if near is not None:
         la, lo = round(float(near[0]), 1), round(float(near[1]), 1)

@@ -50,6 +50,18 @@ Bug records. Entries named B-E (engine), B-P (panel) and B-G (gaps the golden ha
 | B-E9 | One folder clock offset, fitted on one camera's photo in this PC's guessed zone, applied to every camera | fixed 0.12.19 | plan 2026-12-18-site-time |
 | B-E10 | No way to set the time or site of one photo or one folder after 0.12.19 ("how to change time per file or folder! concept missing"); a hand-edited setup file with a typo was silently replaced by the next save | fixed 0.13.0 | plan 2026-12-20-photo-notes |
 | B-E11 | Capture-model review: a hint or set time on a photo with an EXIF offset read in this PC's zone; the folder zone overrode a phone's own offset; DST gap/fold silent; a date-only XMP DateCreated became midnight; stale Facet XMP trusted; GPS in Copy solver notes; two truths for time and site in Facet mode | fixed 0.13.2 (Facet write needs Facet's per-photo slot: adapter feature-detects, falls back) | plan 2026-12-21-capture-model |
+| B-E12 | The first Hipparcos download address answers 404 | fixed 0.15.0 | [#3](https://github.com/raysalem/astro-id/issues/3), plan 2026-12-21-review-issues |
+| B-E13 | Importing astro_id turned off Pillow's image size limit for the whole program | fixed 0.15.0 | [#7](https://github.com/raysalem/astro-id/issues/7), plan 2026-12-21-review-issues |
+| B-E14 | 16-bit PNG and TIFF photos load as pure white | fixed 0.15.0 | [#16](https://github.com/raysalem/astro-id/issues/16), plan 2026-12-21-review-issues |
+| B-E15 | Windows: every solve fails when the temp folder has non-ASCII letters | fixed 0.15.0 | [#12](https://github.com/raysalem/astro-id/issues/12), plan 2026-12-21-review-issues |
+| B-E16 | Wrong plate solutions on wide fields are accepted as grade C | fixed 0.15.0 | [#8](https://github.com/raysalem/astro-id/issues/8), plan 2026-12-21-review-issues |
+| B-E17 | A bad catalogue download is cached for good | fixed 0.15.0 | [#10](https://github.com/raysalem/astro-id/issues/10), plan 2026-12-21-review-issues |
+| B-E18 | Portrait RAW photos get wrong label coordinates, even at grade A | fixed 0.15.0 | [#9](https://github.com/raysalem/astro-id/issues/9), plan 2026-12-21-review-issues |
+| B-E19 | Portrait JPGs: the labeled copy is sideways, Moon labels can be 90 degrees off | fixed 0.15.0 | [#11](https://github.com/raysalem/astro-id/issues/11), plan 2026-12-21-review-issues |
+| B-E20 | `--site` and `--offset` refuse values that start with a minus | fixed 0.15.0 | [#17](https://github.com/raysalem/astro-id/issues/17), plan 2026-12-21-review-issues |
+| B-E21 | `solve_image` uploads failed photos by default when a nova key is set | fixed 0.15.0 | [#13](https://github.com/raysalem/astro-id/issues/13), plan 2026-12-21-review-issues |
+| B-E22 | The file's edit time is used as the capture time | fixed 0.15.0 | [#15](https://github.com/raysalem/astro-id/issues/15), plan 2026-12-21-review-issues |
+| B-E23 | Windows: the add-on leaves processes running after it is stopped | fixed 0.15.0 | [#14](https://github.com/raysalem/astro-id/issues/14), plan 2026-12-21-review-issues |
 
 Older, unnumbered notes follow the numbered entries' index; sections run roughly oldest first.
 
@@ -362,6 +374,7 @@ Owner: "look at image 06, how is Aldebaran confidence 92, something does not mak
 2. Narrow (delta): passed in the full run at 6920f16; failed at efd4152 and at the version-badge change alike once leftovers had piled up, and still failed after they were stopped (24 GB free). So the trigger is not the version-badge change.
 3. Documented here.
 4. Hypotheses: H1 `terminate()` ends the keeper only; the worker it started inherits the stdout pipe, so `communicate` waits for an EOF that comes only when the lifeline notices the keeper is gone, which can take longer than 15 s under load. H2 the lifeline does not end the worker at all on Windows in some timing.
+   2026-12-21: H2 is true without `uv.exe` among the parents; fixed as B-E23 (GitHub #14). H1 is still open.
 5. Not tested yet. Next: in teardown kill the process tree (`taskkill /T /F` on Windows) before `communicate`, and assert no `astro_id.cli` process from `tmp_path` is left.
 
 ## B-P12 Save location for an album rewrote a folder's own site, although the preview said it kept it (2026-11-22, FIXED on branch gui-path; gate 3 row 14)
@@ -610,3 +623,114 @@ Not changed: a thumbnail that failed while astro-id was down stays a "-" until t
 - Fixed in 0.13.3 (B-P20): **a tab that died without closing locked writes out** ("astro-id is open in another tab now") until a restart or a folder load: `serve.py` `_tab_refusal` applied the 180 s staleness only to loads; "Set for this photo" was not checked at all.
 - Minor: an elevation lookup that fails shows "elevation unknown" in the preview but "Elevation 0 m" in the Location tab.
 - Fixed in 0.13.2: saving a folder site wrote the site's zone as the folder `timezone` (see DETAILS 0.13.2).
+
+## B-E12 to B-E23: the independent review and the first library user (2026-12-21, FIXED 0.15.0 on branch `github-issues`, plan docs/plans/2026-12-21-review-issues.md)
+Twelve bugs from GitHub. The three requests (#4, #5, #6) are in [FEATURES](FEATURES.md#library-use-offline-and-photo-input-2026-12-21-0150).
+
+### B-E12 The first Hipparcos download address answers 404 (GitHub #3)
+1. Triage: `setup` worked, but only through the second address.
+2. Narrow: Delta: on the same day the CDS address answered 404 and the CfA mirror 200, with the size of the whole file. No code changed. (On 2026-11-09 the CDS address had timed out.)
+3. Document: here and in the GitHub issue.
+4. Hypotheses: H1 the file moved at CDS (yes, as far as its answer shows); H2 a network fault here (no: the mirror and other sites answered).
+5. Test: Asked both addresses for the file: 404 and 200.
+6. Review: `THIRD_PARTY_NOTICES.md` named the same address; both corrected.
+7. Verify: The mirror is first in `HIP_URLS`, CDS second. `tests/test_catalog_files.py`.
+
+### B-E13 Importing astro_id turned off Pillow's image size limit for the whole program (GitHub #7)
+1. Triage: `import astro_id.imageio` set `Image.MAX_IMAGE_PIXELS = None`.
+2. Narrow: Delta: the value before and after the import, in a program that does nothing else.
+3. Document: here and in the GitHub issue.
+4. Hypotheses: One cause: a module-level setting that belongs to the whole process.
+5. Test: Reading the setting after the import.
+6. Review: Every place that opened a photo relied on it, so each now uses one function.
+7. Verify: `core.image.open_image` lifts the limit only while a file is opened and puts it back. `tests/test_photo_input.py`.
+
+### B-E14 16-bit PNG and TIFF photos load as pure white (GitHub #16)
+1. Triage: A 16-bit gray photo gave no stars.
+2. Narrow: Delta: the same photo as 8-bit JPG gave 9249 detections; as `I;16` its median and maximum were both 255.
+3. Document: here and in the GitHub issue.
+4. Hypotheses: H1 the file is damaged (no: the values are there); H2 Pillow's conversion to 8 bits clips instead of scaling (yes).
+5. Test: Median and maximum after the conversion.
+6. Review: 32-bit and float files have the same fault; the drawn copies too.
+7. Verify: `core.image.eight_bit` scales them (16-bit: divided by 257), used by the solver input and the drawings. `tests/test_photo_input.py`.
+
+### B-E15 Windows: every solve fails when the temp folder has non-ASCII letters (GitHub #12)
+1. Triage: Every ASTAP run failed after about 0.2 s and the photo was reported as unsolved for lack of stars.
+2. Narrow: Delta: the same photo solves with a plain `TEMP`; it fails with accented or Chinese letters in it. The photo's own folder does not matter.
+3. Document: here and in the GitHub issue.
+4. Hypotheses: H1 the photo's path (no); H2 the path of the temporary picture given to ASTAP (yes).
+5. Test: `TEMP` set to both kinds of folder.
+6. Review: A star database in such a folder has the same problem; the message hid the cause.
+7. Verify: The picture and the database are named by their short 8.3 path; without one the work folder is in ProgramData or Public and the database gets a temporary junction there, removed after the solve. The reason given now comes from ASTAP's exit code. `tests/test_solve_limits.py`.
+
+### B-E16 Wrong plate solutions on wide fields are accepted as grade C (GitHub #8)
+1. Triage: Random sky positions passed the check of the full-frame fit. Not seen on a real photo: ASTAP itself returned no wrong plate on 16 random star fields.
+2. Narrow: Delta: 40 of 40 and 31 of 40 random plates accepted on two photos. The narrow-field path rejects them, because it tests for chance matches; the wide path did not.
+3. Document: here and in the GitHub issue.
+4. Hypotheses: H1 six matches are too few to prove a plate among thousands of detections (yes); H2 a cap on the fit error is enough (no: a right plate has 9.5 px, inside the wrong ones' 8 to 20 px).
+5. Test: 53 accepted random plates and the right plates of 14 photos, scored by the new test: 2e-3 or more against 10^-5.8 or less.
+6. Review: The narrow-field check is unchanged. A grade C that stays is still weak, and says so.
+7. Verify: `core.solve.chance_match`, limit 1e-5. `tests/test_chance_match.py`.
+
+### B-E17 A bad catalogue download is cached for good (GitHub #10)
+1. Triage: After one download behind a Wi-Fi sign-in page every later solve failed, with no hint of the cause.
+2. Narrow: Delta: a normal answer against an HTML answer with status 200: both were kept. The second gave 0 stars, saved as `hipparcos.npz`.
+3. Document: here and in the GitHub issue.
+4. Hypotheses: H1 the answer is not checked (yes); H2 the reduced copy hides it for good (yes); H3 parallel first runs share one `.part` name (yes, by reading).
+5. Test: A simulated HTML answer and a cut-off `.npz`.
+6. Review: The other catalogue files had the same fault.
+7. Verify: Size, first bytes and star count are checked on download and on reading; a damaged file is fetched again; unique temporary names. `tests/test_catalog_files.py`.
+
+### B-E18 Portrait RAW photos get wrong label coordinates, even at grade A (GitHub #9)
+1. Triage: Labels of a portrait RAW sat in the wrong place, and the lower part of the picture had none.
+2. Narrow: Delta: Orientation 1 is right, 6 is wrong: size read 2400 x 1600, pixels solved 1600 x 2400. Polaris was 1.5 times too far out.
+3. Document: here and in the GitHub issue.
+4. Hypotheses: One cause: the size is read unrotated, and the RAW decoder rotates the pixels.
+5. Test: A synthetic portrait DNG made from an example photo.
+6. Review: A shape mismatch from any caller has the same effect, so `solve_gray` now refuses it.
+7. Verify: RAW files are decoded with `user_flip=0`. Not tried on a portrait RAW from a real camera. `tests/test_photo_input.py`.
+
+### B-E19 Portrait JPGs: the labeled copy is sideways, Moon labels can be 90 degrees off (GitHub #11)
+1. Triage: Names sat on the right stars, but the copy was sideways; the Moon's pole angle was the same for a landscape and a portrait photo.
+2. Narrow: Delta: Orientation 1 against 6 of the same picture.
+3. Document: here and in the GitHub issue.
+4. Hypotheses: H1 the copy loses the tag (yes); H2 "camera level" uses the stored picture's up (yes).
+5. Test: Both orientations of one picture, sky and Moon.
+6. Review: Which pixel space coordinates belong to was never written down: now in DETAILS "Pixel space".
+7. Verify: Drawn copies are turned with their labels; the Moon's up means up in the upright photo. Saved coordinates are unchanged. `tests/test_orientation.py`.
+
+### B-E20 `--site` and `--offset` refuse values that start with a minus (GitHub #17)
+1. Triage: `--site -33.8,151` and `--offset -1h` ended with exit code 2.
+2. Narrow: Delta: `--site=-33.8,151` works, the form with a space does not.
+3. Document: here and in the GitHub issue.
+4. Hypotheses: One cause: the option parser takes a word that starts with a minus for another option.
+5. Test: Both forms, each command.
+6. Review: B-E7 is the same cause in the session's own call; `--time`, `--north-angle` and the hint options have it too.
+7. Verify: `vocab.join_minus` joins such a value to its option. `tests/test_cli_minus.py`.
+
+### B-E21 `solve_image` uploads failed photos by default when a nova key is set (GitHub #13)
+1. Triage: A program that uses astro-id as a library sent a photo out without asking for it.
+2. Narrow: Delta: with and without `ASTROMETRY_API_KEY`, all else equal.
+3. Document: here and in the GitHub issue.
+4. Hypotheses: One cause: `use_fallback` was on by default.
+5. Test: A replaced upload function counts the calls.
+6. Review: `tools/golden.py` left it on too, although its text says nothing leaves the computer.
+7. Verify: Off by default in the library and in the golden harness; the command line keeps its choice. `tests/test_offline.py`.
+
+### B-E22 The file's edit time is used as the capture time (GitHub #15)
+1. Triage: A photo without DateTimeOriginal, in a folder with a clock offset, had its planets placed for the wrong moment, without a warning.
+2. Narrow: Delta: an example photo with an edit date 7 days late: Jupiter and Mars went from confidence 100 to 0.
+3. Document: here and in the GitHub issue.
+4. Hypotheses: One cause: EXIF tag 306 was read as a capture time, and the folder's offset then confirmed it.
+5. Test: The same photo with and without the capture time.
+6. Review: The clock fits of a session and of the panel must leave such photos out: done.
+7. Verify: The time is used but never confirmed, and a warning says so (`clock.note` `edit_time`). `tests/test_edit_time.py`.
+
+### B-E23 Windows: the add-on leaves processes running after it is stopped (GitHub #14)
+1. Triage: When the outer process ended, the worker and its launcher lived on and kept the port.
+2. Narrow: Delta: with `uv.exe` among the parents it stops, without it it does not.
+3. Document: here and in the GitHub issue.
+4. Hypotheses: H1 only the direct parent is watched without uv, and that is the worker's own launcher (yes); H2 the watch does not work at all (no: it works under uv).
+5. Test: Real processes: the outer one is ended, the rest must follow.
+6. Review: This explains one way B-T1 leaves processes behind (its H2). B-T1 stays open: its timeout under load is not shown to be gone.
+7. Verify: The keeper gives its PID to every process it starts, and they end with it. `tests/test_lifeline.py`.

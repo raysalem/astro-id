@@ -146,6 +146,8 @@ def time_steps(fc, exif, t_true: datetime | None, t_used: datetime | None = None
         extra.update(clock_camera=fc.clock_camera, clock_note=note)
         if note == "other_camera":
             clock = f"no clock offset (the folder's offset is for {fc.clock_camera}, this photo is from {cam})"
+        elif note == "edit_time":
+            clock = "only the time the file was last changed, so not confirmed and no clock offset applied"
         elif note == "camera_unknown":
             clock = f"no clock offset (the folder's offset is for {fc.clock_camera}, this photo names no camera)"
         else:

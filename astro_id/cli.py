@@ -6,10 +6,13 @@ import json
 import logging
 import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from .batch import _run_sequence, add_solve_parser, policy_flags, solve_files, write_results_files  # noqa: F401
-from .vocab import ARGPARSE_EXIT, VOCAB, exit_epilog
+from .net import ENV as OFFLINE_ENV
+from .net import offline
+from .vocab import ARGPARSE_EXIT, VOCAB, exit_epilog, join_minus
 
 CONTRACT_VERSION = 1
 log = logging.getLogger("astro_id")
@@ -34,6 +37,9 @@ def build_parser() -> argparse.ArgumentParser:
                                 epilog=VOCAB + "\n\n" + ARGPARSE_EXIT + " Per-command codes: astro-id <command> --help.")
     p.add_argument("--version", action=_VersionAction, nargs=0,
                    help="print the version id (astro-id-X.Y.Z-commit) and exit")
+    p.add_argument("--offline", action="store_true", dest="offline_run",
+                   help="never use the internet in this run (the same as ASTRO_ID_OFFLINE=1): no downloads, no "
+                        "nova.astrometry.net, no elevation or place lookup; goes before the command")
     sub = p.add_subparsers(dest="cmd", required=True)
     add_solve_parser(sub)
     _add_session(sub)
@@ -78,9 +84,32 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+@contextmanager
+def _offline_run(on: bool):
+    """``--offline``: the environment variable for this run, so that worker processes follow it too; put back after,
+    for a caller that runs ``main`` in its own process."""
+    old = os.environ.get(OFFLINE_ENV)
+    if on:
+        os.environ[OFFLINE_ENV] = "1"
+    try:
+        yield
+    finally:
+        if on:
+            if old is None:
+                os.environ.pop(OFFLINE_ENV, None)
+            else:
+                os.environ[OFFLINE_ENV] = old
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    args.argv = list(argv) if argv is not None else sys.argv[1:]   # the add-on keeper starts its worker with these
+    argv = list(argv) if argv is not None else sys.argv[1:]
+    args = build_parser().parse_args(join_minus(argv))
+    args.argv = argv   # as typed: the add-on keeper starts its worker with these
+    with _offline_run(args.offline_run):
+        return _run(args)
+
+
+def _run(args) -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.DEBUG if getattr(args, "verbose", False) else logging.INFO,
                         format="%(message)s")
     for noisy in ("urllib3", "PIL"):
@@ -198,10 +227,11 @@ def cmd_session(args) -> int:
                 _emit({"event": "config_saved", "path": w})
         time_preview(paths, opts, _emit)
         return 0
+    from . import nova
     from .requirements import RequirementError, require_astap
 
     try:   # the add-on solves through here: stop early with one sentence
-        require_astap(fallback_ok=not args.no_fallback and bool(os.environ.get("ASTROMETRY_API_KEY")))
+        require_astap(fallback_ok=not args.no_fallback and nova.available())
     except RequirementError as exc:
         log.error("%s", exc)
         _emit({"event": "error", "error": str(exc)})
@@ -272,7 +302,7 @@ def cmd_check(args) -> int:
     url = args.facet
     if url is None and os.environ.get("FACET_ADDON_ID") and os.environ.get("FACET_URL"):
         url = os.environ["FACET_URL"]      # under the add-on environment: check the Facet that started us
-    doc = R.summarize(R.run_checks(offline=args.offline, facet_url=url))
+    doc = R.summarize(R.run_checks(offline=args.offline or offline(), facet_url=url))
     if args.json:
         print(json.dumps(doc, indent=1))
     else:
@@ -313,10 +343,11 @@ def cmd_solve(args) -> int:
     except ValueError as exc:
         log.error("%s", exc)
         return 2
+    from . import nova
     from .requirements import RequirementError, require_astap
 
     try:   # fail early, in one sentence; a configured astrometry.net fallback may stand in for a missing ASTAP
-        st = require_astap(fallback_ok=not args.no_fallback and bool(os.environ.get("ASTROMETRY_API_KEY")))
+        st = require_astap(fallback_ok=not args.no_fallback and nova.available())
         if st.exe is None:
             log.warning("ASTAP not found (set ASTAP_PATH); only the astrometry.net fallback can solve")
     except RequirementError as exc:

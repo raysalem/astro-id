@@ -148,6 +148,7 @@
    "camera": null,
    "clock": null,
    "zone_guess": false,
+   "orientation": 1,
    "time_rule": "exif_offset",
    "site_rule": "folder",
    "quality": {
@@ -263,6 +264,7 @@
    "camera": null,
    "clock": null,
    "zone_guess": false,
+   "orientation": 1,
    "time_rule": "exif_offset",
    "site_rule": "folder",
    "quality": {
@@ -332,6 +334,7 @@
    "camera": null,
    "clock": null,
    "zone_guess": false,
+   "orientation": 1,
    "time_rule": "exif_offset",
    "site_rule": "folder",
    "quality": null,

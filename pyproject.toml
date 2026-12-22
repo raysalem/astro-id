@@ -1,6 +1,6 @@
 [project]
 name = "astro-id"
-version = "0.14.1"
+version = "0.15.0"
 description = "Plate-solve night-sky photos and name the objects in them, with a confidence score per object."
 readme = "README.md"
 license = "MIT"

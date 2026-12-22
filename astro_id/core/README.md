@@ -19,7 +19,12 @@ if sol.solved:
 - **Catalogue files:** in `$ASTRO_ID_DATA`, else the per-user cache. `core.missing_catalogs()` lists what is not there.
   `astro-id setup` downloads them; the core itself raises `CatalogMissing`. A program that wants its own downloads
   passes a function to `core.set_fetcher`.
-- **RAW files:** decode them first and pass the array.
+  Files are checked when read; a damaged one is fetched again, or named in `CatalogMissing`.
+- **RAW files:** decode them first, without rotation, and pass the array.
+- **Pixels:** every coordinate is a pixel of the picture as stored; EXIF Orientation is not applied. 16-bit and float
+  pictures are scaled.
+- **Ending a solve:** `plate_solve(..., time_limit_s=30, cancel=event, near=(ra, dec))`. A stopped solve is unsolved, with
+  an `error` that starts with `stopped:`. `near` (degrees) is where the search starts.
 - **Versions:** `core.__version__` covers the public names only (semantic versioning; while it is 0.x, a minor bump may
   break a caller). Pin a commit and read that number when you move the pin.
 

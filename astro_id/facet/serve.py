@@ -275,7 +275,7 @@ def _fit_frames(results: dict, clock_camera: str | None) -> tuple[dict, str | No
     from ..config import same_camera
 
     ok = {p: fr for p, fr in (results or {}).items() if isinstance(fr, dict)
-          and ((fr.get("clock") or {}).get("note") not in ("other_camera", "camera_unknown"))}
+          and ((fr.get("clock") or {}).get("note") not in ("other_camera", "camera_unknown", "edit_time"))}
     if clock_camera:
         return {p: fr for p, fr in ok.items() if same_camera(fr.get("camera"), clock_camera)}, clock_camera
 

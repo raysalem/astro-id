@@ -19,7 +19,7 @@ this package is internal and can change at any time.
 """
 from importlib import import_module   # no `from __future__ import annotations` here: it would hide core.annotations
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 _PUBLIC = {
     "plate_solve": "api", "identify_objects": "api", "annotation_payload": "api", "draw_labels": "api",

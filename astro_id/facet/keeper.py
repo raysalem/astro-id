@@ -61,6 +61,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from .lifeline import KEEPER_PID_ENV
+
 log = logging.getLogger("astro_id.facet")
 
 RESTART_EXIT = 75                 # worker -> keeper: "start me again on the code now on disk" (EX_TEMPFAIL)
@@ -294,7 +296,7 @@ def probe(argv: list[str], env: dict, timeout: float = PROBE_TIMEOUT, cmd: list[
     it is killed when the check is done (a probe's lifeline also ends it with its parent: a stdin-reading thread
     was tried and stalls the server on Windows)."""
     e = {k: v for k, v in env.items() if k not in (WORKER_ENV, SOCKET_ENV, HANDOFF_ENV)}
-    e.update({NO_KEEPER_ENV: "1", PROBE_ENV: "1", "FACET_PORT": ""})
+    e.update({NO_KEEPER_ENV: "1", PROBE_ENV: "1", "FACET_PORT": "", KEEPER_PID_ENV: str(os.getpid())})
     secret = e.get("FACET_LAUNCH_SECRET") or ""
     t0 = time.monotonic()
     deadline = t0 + timeout
@@ -416,6 +418,7 @@ def spawn_worker(sock: socket.socket, argv: list[str], env: dict, popen=subproce
     """Start a worker that serves on ``sock``."""
     env = dict(env)
     env[WORKER_ENV] = "1"
+    env[KEEPER_PID_ENV] = str(os.getpid())      # its lifeline ends it with this process (lifeline.py)
     if sys.platform == "win32":
         env[SOCKET_ENV] = "stdin"
         p = popen(worker_argv(argv), env=env, stdin=subprocess.PIPE)
@@ -708,6 +711,8 @@ class Keeper:
 
 def run_keeper(argv: list[str], env=None, out=None, lifeline: bool = True, popen=subprocess.Popen) -> int:
     e = dict(os.environ if env is None else env)
+    e.pop(KEEPER_PID_ENV, None)                  # an inherited one is another add-on's
+    os.environ.pop(KEEPER_PID_ENV, None)         # the lifeline below reads it here
     out = out or sys.stdout
     port = (e.get("FACET_PORT") or "").strip()
     if port and not port.isdigit():

@@ -186,3 +186,11 @@ Facet side: fix/review-all (merge 494539802), PLUGIN_MCP_REVIEW §3 tag model D.
 - `<photo>.astro-id.toml` per photo (time or clock offset, zone, site, notes, `camera_time`), written by the viewer's Set for this photo; XMP sidecars read (time, GPS, description).
 - One rule for time and site, shown per photo (viewer Rule line; frame `time_rule`, `site_rule`, `notes`); the CLI reads the same files.
 - Viewer: Set for this photo, Clear, Photo notes, Solve again in place; notes in the info box; a results line opens Folder info when a photo shows the Sun, Moon or planets; the mixed-folder warning only then.
+
+## Library use, offline and photo input (2026-12-21, 0.15.0)
+- `solve_image` takes a file or the bytes of one, a time limit, a cancel event and the position the camera points at (`core.plate_solve` too, without the bytes). Arguments: [REFERENCE](REFERENCE.md#use-from-a-program). (#4)
+- `ASTRO_ID_OFFLINE=1` or `astro-id --offline <command>`: no download, no upload, no elevation or place lookup; a missing catalogue is named. (#5)
+- A black or nearly black photo stops before ASTAP, and the message says why. (#6)
+- A solve that failed because of ASTAP itself says so, with ASTAP's exit code.
+- 16-bit, 32-bit and float gray photos solve; labeled copies of portrait photos are upright.
+- Bugs fixed in the same version: [ISSUES](ISSUES.md) B-E12 to B-E23.

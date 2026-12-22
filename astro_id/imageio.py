@@ -1,4 +1,6 @@
-"""Image loading, EXIF reading and RAW -> same-stem JPG mapping."""
+"""Image loading, EXIF reading and RAW -> same-stem JPG mapping.
+
+Every size and pixel here is the picture as stored: no EXIF or RAW rotation is applied (docs/DETAILS.md "Pixel space")."""
 from __future__ import annotations
 
 import logging
@@ -9,9 +11,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ExifTags
 
-from .core.image import fit_width, gray_pixels, rgb_scaled
+from .core.image import fit_width, gray_pixels, open_image, orientation_of, rgb_scaled
 
-Image.MAX_IMAGE_PIXELS = None
 log = logging.getLogger("astro_id")
 
 DIRECT_EXT = {".jpg", ".jpeg", ".tif", ".tiff", ".png"}
@@ -64,6 +65,8 @@ class ExifInfo:
     utc_offset: timedelta | None = None  # EXIF OffsetTimeOriginal (36881) or OffsetTime (36880)
     camera: str | None = None             # EXIF Make + Model as one name (camera_name), for the clock offset
     gps: list | None = None               # 0.13.0: the photo's own GPS, [lat, lon] or [lat, lon, elev_m] (exif_gps)
+    orientation: int = 1                  # EXIF Orientation; width, height and every coordinate ignore it
+    edit_time: bool = False               # datetime_original is only the file's last change (EXIF DateTime, tag 306)
 
 
 def exif_gps(ex) -> list | None:
@@ -136,11 +139,17 @@ def _exif_offset(sub) -> timedelta | None:
 def read_exif(path: Path) -> ExifInfo:
     if path.suffix.lower() in RAW_EXT:
         return _read_exif_raw(path)
-    with Image.open(path) as im:
-        w, h = im.size
-        ex = im.getexif()
-        sub = ex.get_ifd(ExifTags.IFD.Exif) if ex else {}
-    dto = sub.get(36867) or sub.get(36868) or ex.get(306)
+    with open_image(path) as im:
+        return exif_of(im)
+
+
+def exif_of(im: Image.Image) -> ExifInfo:
+    """:func:`read_exif` of an open picture (not RAW)."""
+    w, h = im.size
+    ex = im.getexif()
+    sub = ex.get_ifd(ExifTags.IFD.Exif) if ex else {}
+    taken = sub.get(36867) or sub.get(36868)
+    dto = taken or ex.get(306)
     dt = None
     if dto:
         try:
@@ -150,13 +159,14 @@ def read_exif(path: Path) -> ExifInfo:
     lens = sub.get(42036)
     lens = str(lens).strip("\x00 ") or None if lens else None
     return ExifInfo(dt, _rational(sub.get(37386)), _rational(sub.get(41989)), w, h, _rational(sub.get(33434)), lens,
-                    _exif_offset(sub), camera_name(ex.get(271), ex.get(272)) if ex else None, exif_gps(ex))
+                    _exif_offset(sub), camera_name(ex.get(271), ex.get(272)) if ex else None, exif_gps(ex),
+                    orientation_of(ex), dt is not None and not taken)
 
 
 def _read_exif_raw(path: Path) -> ExifInfo:
     # Pillow can read the TIFF-based EXIF of most RAW formats.
     try:
-        with Image.open(path) as im:
+        with open_image(path) as im:
             ex = im.getexif()
             sub = ex.get_ifd(ExifTags.IFD.Exif)
             dto = sub.get(36867)
@@ -171,7 +181,26 @@ def _read_exif_raw(path: Path) -> ExifInfo:
 
     with rawpy.imread(str(path)) as r:
         w, h = r.sizes.iwidth, r.sizes.iheight
-    return ExifInfo(dt, fl, f35, w, h, et, utc_offset=uo, camera=cam, gps=gps)
+        turn = _RAW_FLIP.get(r.sizes.flip, 1)
+    return ExifInfo(dt, fl, f35, w, h, et, utc_offset=uo, camera=cam, gps=gps, orientation=turn)
+
+
+_RAW_FLIP = {3: 3, 5: 8, 6: 6}   # LibRaw's flip -> EXIF Orientation
+
+
+def photo_orientation(path: Path) -> int:
+    """How a viewer turns the photo (EXIF Orientation; 1 = as stored, also when it cannot be read)."""
+    try:
+        if path.suffix.lower() in RAW_EXT:
+            import rawpy
+
+            with rawpy.imread(str(path)) as r:
+                return _RAW_FLIP.get(r.sizes.flip, 1)
+        with open_image(path) as im:
+            return orientation_of(im.getexif())
+    except Exception as exc:  # noqa: BLE001 - the picture is then shown as stored
+        log.debug("%s: no orientation (%s)", path, exc)
+        return 1
 
 
 def raw_twin(jpg: Path) -> Path | None:
@@ -235,7 +264,7 @@ def load_gray(path: Path, reduce: int = 1, crop: tuple[int, int, int, int] | Non
         half = reduce >= 2
         with rawpy.imread(str(path)) as raw:
             rgb = raw.postprocess(use_camera_wb=True, no_auto_bright=True, output_bps=16, half_size=half,
-                                  gamma=(1, 1))
+                                  gamma=(1, 1), user_flip=0)
         a = rgb.astype(np.float32).mean(axis=2) / 256.0
         if crop is not None:
             k = 2 if half else 1
@@ -246,7 +275,7 @@ def load_gray(path: Path, reduce: int = 1, crop: tuple[int, int, int, int] | Non
             h, w = (a.shape[0] // step) * step, (a.shape[1] // step) * step
             a = a[:h, :w].reshape(h // step, step, w // step, step).mean(axis=(1, 3))
         return a
-    with Image.open(path) as im:
+    with open_image(path) as im:
         return gray_pixels(im, reduce)
 
 
@@ -255,6 +284,7 @@ def load_rgb_preview(path: Path, width: int = 3000) -> Image.Image:
         import rawpy
 
         with rawpy.imread(str(path)) as raw:
-            rgb = raw.postprocess(use_camera_wb=True, half_size=True)
+            rgb = raw.postprocess(use_camera_wb=True, half_size=True, user_flip=0)
         return fit_width(Image.fromarray(rgb), width)
-    return rgb_scaled(Image.open(path), width)
+    with open_image(path) as im:
+        return rgb_scaled(im, width)

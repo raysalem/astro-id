@@ -10,6 +10,8 @@ import json
 import logging
 import os
 import re
+import tempfile
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -19,8 +21,8 @@ import numpy as np
 log = logging.getLogger("astro_id")
 
 HIP_URLS = [
-    "https://cdsarc.cds.unistra.fr/ftp/cats/I/239/hip_main.dat",
     "https://vizier.cfa.harvard.edu/ftp/cats/I/239/hip_main.dat",
+    "https://cdsarc.cds.unistra.fr/ftp/cats/I/239/hip_main.dat",   # the original; 404 since 2026-12
 ]
 OPENNGC_URLS = {
     "NGC.csv": "https://raw.githubusercontent.com/mattiaverga/OpenNGC/master/database_files/NGC.csv",
@@ -68,7 +70,32 @@ def cache_dir() -> Path:
 
 
 class CatalogMissing(RuntimeError):
-    """A catalogue file is not in ``cache_dir()`` and no fetcher is set to get it."""
+    """A catalogue file is not in ``cache_dir()``, or is damaged, and no fetcher is set (or allowed) to get it."""
+
+
+def check_file(path: Path, name: str | None = None) -> None:
+    """Raise ValueError when the catalogue file ``path`` is not what ``name`` (default: its own name) should be: a
+    sign-in page, an error page or half a download. Files this module does not know pass."""
+    name = name or path.name
+    size = path.stat().st_size
+    need = _MIN_BYTES.get(name)
+    if need is None:
+        return
+    if size < need:
+        raise ValueError(f"{name} is damaged: {size} bytes, at least {need} expected")
+    with open(path, "rb") as fh:
+        head = fh.read(4096)
+    if not _HEAD[name](head):
+        raise ValueError(f"{name} is damaged: it is not the expected kind of file")
+
+
+_MIN_BYTES = {"hip_main.dat": 53_000_000, EPHEMERIS: 16_000_000, "IAU-CSN.txt": 40_000, "constellationship.fab": 5_000,
+              "NGC.csv": 2_500_000, "addendum.csv": 8_000}     # a little under the real sizes; the lists still grow
+_HEAD = {"hip_main.dat": lambda b: b.startswith(b"H|"), EPHEMERIS: lambda b: b.startswith((b"DAF/SPK", b"NAIF/DAF")),
+         "IAU-CSN.txt": lambda b: b.lstrip()[:1] in (b"#", b"$"),
+         "constellationship.fab": lambda b: b"<" not in b, "NGC.csv": lambda b: b.startswith(b"Name;Type;RA;"),
+         "addendum.csv": lambda b: b.startswith(b"Name;Type;RA;")}
+HIP_MIN_STARS = 100_000     # of about 118,000
 
 
 _fetcher = None   # set_fetcher
@@ -89,10 +116,30 @@ def _get(urls: list[str] | str, dest: Path) -> Path:
 
 
 def _file(urls: list[str] | str, dest: Path) -> Path:
-    """``dest``, fetched first when it is absent or empty."""
+    """``dest``, fetched first when it is absent, empty or damaged (:func:`check_file`)."""
     if dest.exists() and dest.stat().st_size > 0:
-        return dest
+        try:
+            check_file(dest)
+            return dest
+        except ValueError as exc:
+            if _fetcher is None:
+                raise CatalogMissing(f"{exc} (delete {dest} and run `astro-id setup`)") from None
+            log.warning("%s; downloading it again", exc)
     return _get(urls, dest)
+
+
+def put_file(tmp: Path, dest: Path, wait_s: float = 2.0) -> None:
+    """Give the finished file ``tmp`` its name. Windows refuses while another process has ``dest`` open (two first runs
+    at once): wait a little for it, then raise PermissionError."""
+    end = time.monotonic() + wait_s
+    while True:
+        try:
+            os.replace(tmp, dest)
+            return
+        except PermissionError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(0.05)
 
 
 def missing_catalogs() -> list[str]:
@@ -165,11 +212,27 @@ def hipparcos() -> StarCatalog:
     d = cache_dir()
     npz = d / "hipparcos.npz"
     if npz.exists():
-        z = np.load(npz)
-        return StarCatalog(z["hip"], z["ra"], z["dec"], z["vmag"], z["pmra"], z["pmdec"])
+        try:
+            with open(npz, "rb") as fh, np.load(fh) as z:     # np.load(path) leaves a damaged file open
+                cat = StarCatalog(z["hip"], z["ra"], z["dec"], z["vmag"], z["pmra"], z["pmdec"])
+            if len(cat.hip) >= HIP_MIN_STARS:
+                return cat
+            log.warning("%s holds only %d stars; building it again", npz.name, len(cat.hip))
+        except Exception as exc:  # noqa: BLE001 - half a file: BadZipFile, KeyError, EOFError, zlib.error ...
+            log.warning("%s is damaged (%s); building it again", npz.name, exc)
     raw = _file(HIP_URLS, d / "hip_main.dat")
     cat = _parse_hip_main(raw)
-    np.savez_compressed(npz, hip=cat.hip, ra=cat.ra, dec=cat.dec, vmag=cat.vmag, pmra=cat.pmra, pmdec=cat.pmdec)
+    if len(cat.hip) < HIP_MIN_STARS:
+        raise CatalogMissing(f"hip_main.dat is damaged: {len(cat.hip)} stars, about 118000 expected (delete {raw} and run "
+                             "`astro-id setup`)")
+    fd, tmp = tempfile.mkstemp(prefix="hipparcos-", suffix=".npz", dir=d)     # another process may be doing the same
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            np.savez_compressed(fh, hip=cat.hip, ra=cat.ra, dec=cat.dec, vmag=cat.vmag, pmra=cat.pmra, pmdec=cat.pmdec)
+        put_file(Path(tmp), npz)
+    except OSError as exc:      # full disk, or the file is open elsewhere: the stars are in memory all the same
+        log.warning("could not save %s: %s", npz.name, exc)
+        Path(tmp).unlink(missing_ok=True)
     return cat
 
 
@@ -179,8 +242,7 @@ def ephemeris():
     from skyfield.api import Loader
 
     d = cache_dir()
-    if not (d / EPHEMERIS).exists():   # skyfield's loader would download it
-        _get(EPHEMERIS_URL, d / EPHEMERIS)
+    _file(EPHEMERIS_URL, d / EPHEMERIS)   # skyfield's loader would download a missing one
     load = Loader(str(d), verbose=False)
     return load.timescale(builtin=True), load(EPHEMERIS)
 

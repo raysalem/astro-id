@@ -144,7 +144,10 @@ def preview_one(path: str, opts: SessionOptions) -> dict:
             utc = exif.utc_offset if exif.utc_offset is not None else fc.xmp_zone
             t = true_time(exif.datetime_original, fc.offset, fc.timezone, utc, fc.timezone_set)
             out["time_source"] = fc.time_source
-            if fc.time_source == "exif":
+            if fc.clock_note == "edit_time":
+                out["warnings"].append("no capture time, only the time the file was last changed: used unconfirmed "
+                                       "(Sun, Moon, planets held, not tagged)")
+            elif fc.time_source == "exif":
                 out["warnings"].append("no clock offset: EXIF time used as is (Sun, Moon, planets held, not tagged)")
         else:
             t = None
@@ -346,7 +349,7 @@ def _one_camera(results: list[dict]) -> list[dict]:
     with the most frames that pin the time (ties: by name), so one camera's fit never stands for another's. The panel's
     Auto (``facet.serve._fit_frames``) narrows to the folder's ``clock_camera`` first."""
     ok = [fr for fr in results if isinstance(fr, dict)
-          and (fr.get("clock") or {}).get("note") not in ("other_camera", "camera_unknown")]
+          and (fr.get("clock") or {}).get("note") not in ("other_camera", "camera_unknown", "edit_time")]
 
     def pins(fr):
         pf = fr.get("planet_fit")

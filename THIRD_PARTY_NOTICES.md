@@ -14,8 +14,8 @@ Licenses were checked on each source's own page on 2026-11-15.
 
 - **Used for:** star positions, proper motions and magnitudes (`hip_main.dat`, CDS catalogue I/239).
 - **By:** European Space Agency. Reference: ESA, 1997, *The Hipparcos and Tycho Catalogues*, ESA SP-1200.
-- **Downloaded from:** CDS VizieR, https://cdsarc.cds.unistra.fr/ftp/cats/I/239/ (mirror:
-  https://vizier.cfa.harvard.edu/ftp/cats/I/239/).
+- **Downloaded from:** the VizieR mirror at CfA, https://vizier.cfa.harvard.edu/ftp/cats/I/239/hip_main.dat (second address, the
+  original at CDS: https://cdsarc.cds.unistra.fr/ftp/cats/I/239/hip_main.dat).
 - **License:** Creative Commons Attribution-NonCommercial 3.0 IGO (CC BY-NC 3.0 IGO). Required credit: "Credit: ESA".
   https://www.cosmos.esa.int/web/hipparcos/catalogues
 - **Note:** the non-commercial term applies to the catalogue itself. astro-id does not redistribute it; if you use

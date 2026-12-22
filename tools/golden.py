@@ -46,6 +46,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from astro_id import export  # noqa: E402
+from astro_id.core.image import open_image  # noqa: E402
 
 PHOTO_EXT = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".fits", ".fit"}
 GOLD_SUFFIX = ".gold.json"
@@ -486,7 +487,7 @@ def run_engine(photos: list[Path], solve_mode: str | None = None) -> dict[str, d
     from astro_id.session import SessionOptions, run_session
 
     opts = SessionOptions(min_confidence=65, no_overlay=True, include_results=True, no_report=True,
-                          solve_mode=solve_mode)
+                          no_fallback=True, solve_mode=solve_mode)
     done = run_session([str(p) for p in photos], opts)
     out = {}
     for p in photos:
@@ -567,9 +568,7 @@ class NovaClient:
 
 def _image_size(photo: Path):
     try:
-        from PIL import Image
-
-        with Image.open(photo) as im:
+        with open_image(photo) as im:
             return im.size
     except Exception:
         return None

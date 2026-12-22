@@ -5,7 +5,16 @@ Windows that does not reach uv's children: the chain is ``uv.exe -> astro-id.exe
 (launcher) -> python.exe (this server)``, and killing uv leaves the other three running with the port and the
 log pipe open (seen 2026-11-11). So at start-up the add-on opens a SYNCHRONIZE handle on each ancestor up to and
 including uv's parent (Facet) and exits as soon as any of them ends. Handles pin the process identity, so a reused
-PID cannot fool it. On POSIX Facet kills the whole session group (``killpg``); this only polls ``getppid``.
+PID cannot fool it.
+
+The keeper starts the server as a worker through the venv launcher again, so the worker's own parent is only that
+second launcher, which lives as long as the worker does. Without uv above it (started by hand, by a test, by another
+supervisor) nothing told the worker that its keeper had ended (issue #14). So a process the keeper starts gets the
+keeper's PID in :data:`KEEPER_PID_ENV` and watches its ancestors up to and including the keeper; when the keeper is
+no longer among them it is already gone. The keeper itself watches uv and Facet, or without uv the ``astro-id.exe``
+trampoline when there is one, else its parent.
+
+On POSIX Facet kills the whole session group (``killpg``); this only polls ``getppid``.
 """
 from __future__ import annotations
 
@@ -16,7 +25,9 @@ import threading
 import time
 
 log = logging.getLogger("astro_id.facet")
+KEEPER_PID_ENV = "ASTRO_ID_KEEPER_PID"   # the process that started this worker or probe (set by keeper.py)
 LAUNCHERS = {"uv.exe", "uv"}
+TRAMPOLINES = {"astro-id.exe"}
 MAX_DEPTH = 8
 
 
@@ -50,8 +61,16 @@ def _win_process_table() -> dict[int, tuple[int, str]]:
     return out
 
 
-def ancestors_to_watch(pid: int, table: dict[int, tuple[int, str]]) -> list[int]:
-    """The parent chain up to and including the launcher's (uv's) parent; just the parent when there is no uv."""
+def keeper_pid(env=None) -> int | None:
+    """The PID in :data:`KEEPER_PID_ENV`, or None."""
+    v = ((os.environ if env is None else env).get(KEEPER_PID_ENV) or "").strip()
+    return int(v) if v.isascii() and v.isdigit() and int(v) else None
+
+
+def ancestors_to_watch(pid: int, table: dict[int, tuple[int, str]], keeper: int | None = None) -> list[int]:
+    """With ``keeper``: the parent chain up to and including it, empty when it is not an ancestor (any more).
+    Without: the chain up to and including the launcher's (uv's) parent; with no uv, up to and including the
+    ``astro-id.exe`` trampoline; with neither, just the parent."""
     chain: list[tuple[int, str]] = []
     cur = pid
     for _ in range(MAX_DEPTH):
@@ -60,9 +79,15 @@ def ancestors_to_watch(pid: int, table: dict[int, tuple[int, str]]) -> list[int]
             break
         chain.append((parent, table[parent][1]))
         cur = parent
+    if keeper is not None:
+        pids = [p for p, _ in chain]
+        return pids[:pids.index(keeper) + 1] if keeper in pids else []
     for i, (_, name) in enumerate(chain):
         if name in LAUNCHERS:
             return [p for p, _ in chain[:i + 2]]
+    for i, (_, name) in enumerate(chain):
+        if name in TRAMPOLINES:
+            return [p for p, _ in chain[:i + 1]]
     return [p for p, _ in chain[:1]]
 
 
@@ -70,7 +95,9 @@ def _watch_windows(on_exit) -> list[int]:
     import ctypes
     from ctypes import wintypes
 
-    pids = ancestors_to_watch(os.getpid(), _win_process_table())
+    table = _win_process_table()
+    keeper = keeper_pid() if table else None      # no snapshot says nothing about the keeper
+    pids = ancestors_to_watch(os.getpid(), table, keeper)
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.OpenProcess.restype = wintypes.HANDLE
     handles, watched = [], []
@@ -79,6 +106,11 @@ def _watch_windows(on_exit) -> list[int]:
         if h:
             handles.append(h)
             watched.append(pid)
+    if keeper is not None and keeper not in watched:   # it ended before this process got here
+        for h in handles:
+            k32.CloseHandle(wintypes.HANDLE(h))
+        on_exit(keeper)
+        return []
     if not handles:
         return []
     arr = (wintypes.HANDLE * len(handles))(*handles)

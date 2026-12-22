@@ -6,7 +6,7 @@ import argparse
 import logging
 from pathlib import Path
 
-from .vocab import VOCAB, exit_epilog
+from .vocab import VOCAB, exit_epilog, join_minus
 
 log = logging.getLogger("astro_id")
 
@@ -78,7 +78,7 @@ def solve_args(argv: list[str]) -> argparse.Namespace:
     """``argv`` = ["solve", ...], parsed as the command line does."""
     p = argparse.ArgumentParser(prog="astro-id")
     add_solve_parser(p.add_subparsers(dest="cmd", required=True))
-    return p.parse_args(argv)
+    return p.parse_args(join_minus(argv))
 
 
 def policy_flags(args) -> dict:

@@ -45,8 +45,11 @@ def load_rgb(path: Path, max_side: int = 3000) -> tuple[np.ndarray, float]:
     """RGB float array (downscaled so the long side is <= max_side) and the scale factor to full pixels."""
     from PIL import Image
 
-    with Image.open(path) as im:
-        im = im.convert("RGB")
+    from .core.image import eight_bit, open_image
+
+    with open_image(path) as im:
+        im = eight_bit(im)
+        im = (im.convert("L") if im.mode == "F" else im).convert("RGB")
         w, h = im.size
         s = 1.0
         if max(w, h) > max_side:
@@ -447,6 +450,21 @@ def phi_from_north(north_angle: float, P: float, mirrored: bool) -> float:
 
 
 # ---------------------------------------------------------------- albedo fit
+def stored_pole(phi: float, mirrored: bool, orientation: int) -> tuple[float, bool]:
+    """A pole direction on the photo as a viewer shows it -> (direction, mirrored) on the stored pixels. "Up", of a
+    level camera or of ``--north-angle``, means up in the upright photo; EXIF Orientation says how that is stored."""
+    from .core.image import turn_point
+
+    if orientation == 1:
+        return phi, mirrored
+    p = math.radians(phi)
+    want = (-math.sin(p), -math.cos(p))
+    o = turn_point(0, 0, 1, 1, orientation)
+    ex, ey = ([a - b for a, b in zip(turn_point(*v, 1, 1, orientation), o)] for v in ((1, 0), (0, 1)))
+    x, y = (want[0] * e[0] + want[1] * e[1] for e in (ex, ey))     # the turn is orthogonal: its inverse is this
+    return math.degrees(math.atan2(-x, -y)), mirrored ^ (ex[0] * ey[1] - ex[1] * ey[0] < 0)
+
+
 def _mare_list():
     out = []
     for nm, kind, la, lo, dkm in FEATURES:
@@ -628,10 +646,11 @@ class MoonResult:
 
 def analyse(path: Path, t: datetime | None = None, site=None, north_angle: float | None = None,
             mirrored: bool = False, fit: bool = True, time_confirmed: bool = True) -> MoonResult:
-    from PIL import Image
+    from .core.image import open_image, orientation_of
 
-    with Image.open(path) as im:
+    with open_image(path) as im:
         W, H = im.size
+        turn = orientation_of(im.getexif())
     rgb, s = load_rgb(path)
     d = find_disc(rgb)
     if d is None:
@@ -651,16 +670,16 @@ def analyse(path: Path, t: datetime | None = None, site=None, north_angle: float
     phi = None
     if north_angle is not None:
         P = eph.P if eph else 0.0
-        phi = phi_from_north(north_angle, P, mirrored)
+        phi, mirrored = stored_pole(phi_from_north(north_angle, P, mirrored), mirrored, turn)
         orient = {"method": "given", "certainty": 1.0 if eph else 0.6, "north_angle_deg": north_angle}
     elif eph is not None and eph.q is not None:
         north = -eph.q
-        phi = phi_from_north(north, eph.P, mirrored)
+        phi, mirrored = stored_pole(phi_from_north(north, eph.P, mirrored), mirrored, turn)
         orient = {"method": "time+site, camera assumed level",
                   "certainty": ORIENT_LEVEL_CAMERA if time_confirmed else ORIENT_EXIF_TIME,
                   "north_angle_deg": round(north % 360, 2)}
     elif fit:
-        f = fit_orientation(rgb, d, st, l0, b0, (mirrored,))
+        f = fit_orientation(rgb, d, st, l0, b0, (stored_pole(0.0, mirrored, turn)[1],))
         if f is not None and f[2] > 0:
             phi, mirrored = f[0], f[1]
             orient = {"method": "albedo fit", "certainty": f[2], "correlation": f[3], "margin": f[4]}
@@ -732,7 +751,10 @@ def render(src: Path, out: Path, res: MoonResult, scores: bool = False) -> str:
 
     from PIL import Image
 
+    from .core.image import eight_bit, open_image, orientation_of, turn_point, turned_size, upright
+    from .core.render import turn_payload
     from .export import render as render_payload
+    from .imageio import photo_orientation
 
     p = copy.deepcopy(res.annotations)
     d = res.disc
@@ -741,8 +763,10 @@ def render(src: Path, out: Path, res: MoonResult, scores: bool = False) -> str:
         # a small Moon in a big frame: draw on a crop around it, scaled up, so the names can be read
         x0, y0 = max(0, int(d["cx"] - half)), max(0, int(d["cy"] - half))
         x1, y1 = min(res.width, int(d["cx"] + half)), min(res.height, int(d["cy"] + half))
-        with Image.open(src) as im:
-            crop = im.convert("RGB").crop((x0, y0, x1, y1))
+        with open_image(src) as im:
+            turn = orientation_of(im.getexif())
+            crop = eight_bit(im).crop((x0, y0, x1, y1))     # scaled by the whole picture's range, as load_rgb
+        crop = (crop.convert("L") if crop.mode == "F" else crop).convert("RGB")
         k = 1200.0 / crop.size[0]
         crop = crop.resize((1200, round(crop.size[1] * k)), Image.Resampling.LANCZOS)
         for it in p["items"]:
@@ -751,14 +775,20 @@ def render(src: Path, out: Path, res: MoonResult, scores: bool = False) -> str:
         p["image"] = {"width": crop.size[0], "height": crop.size[1]}
         p["legend"] += f" · crop x{k:.1f}"
         limb = ((d["cx"] - x0) * k, (d["cy"] - y0) * k, d["r"] * k)
+        if turn != 1:       # the crop has no EXIF: turned here, not by the renderer
+            p, crop = turn_payload(p, turn), upright(crop, turn)
+            limb = (*turn_point(limb[0], limb[1], *turned_size(*crop.size, turn), turn), limb[2])
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td) / "crop.png"
             crop.save(tmp)
-            r = render_payload(tmp, out, p, {"score": 0}, lines=False, scores=scores, width=1200)
+            r = render_payload(tmp, out, p, {"score": 0}, lines=False, scores=scores, width=crop.size[0])
     else:
         width = min(3000, max(1200, res.width))
         limb = (d["cx"], d["cy"], d["r"])
+        turn = photo_orientation(Path(src))
         r = render_payload(src, out, p, {"score": 0}, lines=False, scores=scores, width=width)
+        limb = (*turn_point(limb[0], limb[1], res.width, res.height, turn), limb[2])
+        p["image"]["width"] = turned_size(res.width, res.height, turn)[0]
     _draw_limb(Path(out), limb, p["image"]["width"])
     return r["out"]
 

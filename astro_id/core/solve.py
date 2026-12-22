@@ -9,6 +9,7 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -88,6 +89,77 @@ def available_databases(db: Path | None) -> set[str]:
     if not db:
         return set()
     return {p.name.split("_")[0].lower() for p in db.glob("*_0101.*")}
+
+
+def plain_path(p: Path) -> Path:
+    """``p`` in a spelling ASTAP can open. On Windows it reads its arguments in the old code page and fails on a path
+    with other letters (a user name, for example), so such a path is given by its short 8.3 name where it has one."""
+    if sys.platform != "win32" or str(p).isascii():
+        return p
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(32768)
+    n = ctypes.windll.kernel32.GetShortPathNameW(str(p), buf, len(buf))
+    return Path(buf.value) if 0 < n < len(buf) and buf.value.isascii() else p
+
+
+def _work_dir() -> tempfile.TemporaryDirectory:
+    """A private temporary folder for the pictures ASTAP reads, on a path it can open (:func:`plain_path`)."""
+    parents: list = [None]
+    if not plain_path(Path(tempfile.gettempdir())).as_posix().isascii():     # no short name on this drive
+        parents = [d for d in (os.environ.get("PROGRAMDATA"), os.environ.get("PUBLIC")) if d and d.isascii()] + [None]
+    for parent in parents[:-1]:
+        try:
+            return tempfile.TemporaryDirectory(prefix="astro-id-", dir=parent)
+        except OSError:
+            continue
+    return tempfile.TemporaryDirectory(prefix="astro-id-")
+
+
+def _plain_db(db: Path | None, work: Path) -> Path | None:
+    """The star database folder on a path ASTAP can open. ASTAP finds no star at all in a folder it cannot spell, its
+    own included (it sits under the user's name), and says "no solution": such a folder gets a plain second name, a
+    junction in ``work``. The caller removes it (:func:`_drop_link`)."""
+    if db is None or sys.platform != "win32" or str(plain_path(db)).isascii():
+        return db
+    import _winapi
+
+    link = work / "db"
+    try:
+        _winapi.CreateJunction(str(db), str(link))
+    except OSError as exc:
+        log.warning("ASTAP cannot open %s: %s", db, exc)
+        return db
+    return link
+
+
+def _drop_link(work: Path) -> None:
+    """Remove the junction, never what it points to."""
+    if os.path.isjunction(work / "db"):
+        os.unlink(work / "db")
+
+
+# ---------------------------------------------------------------- limits a caller sets
+class SolveStopped(Exception):
+    """The caller's time limit passed or it cancelled (raised inside a solve; ``solve_gray`` turns it into an error)."""
+
+
+@dataclass
+class Limits:
+    """What a calling program asks of one solve: an end (``time.monotonic``), a cancel event (``threading.Event`` or
+    anything with ``is_set``) and where the camera points, (RA, Dec) in degrees."""
+    end: float | None = None
+    cancel: object | None = None
+    near: tuple[float, float] | None = None
+
+    def check(self) -> None:
+        if self.cancel is not None and self.cancel.is_set():
+            raise SolveStopped("cancelled")
+        if self.end is not None and time.monotonic() >= self.end:
+            raise SolveStopped("time limit reached")
+
+
+NO_LIMITS = Limits()
 
 
 # ---------------------------------------------------------------- results
@@ -216,24 +288,46 @@ def pick_database(fov: float, dbs: set[str]) -> str | None:
 ASTAP_TIMEOUT_S = 180
 
 
+ASTAP_BROKEN = {16: "ASTAP could not read the picture astro-id gave it", 32: "ASTAP found no star database",
+                33: "ASTAP could not read its star database"}   # exit codes that say nothing about the photo
+
+
 def run_astap(fits_path: Path, fov: float, exe: Path, db: Path | None, timeout: int = ASTAP_TIMEOUT_S,
-              downsample: int | None = None, tolerance: float | None = None) -> dict | None:
+              downsample: int | None = None, tolerance: float | None = None, limits: Limits = NO_LIMITS) -> dict | None:
+    """One ASTAP run: its answer, or None. Its exit code is left beside the picture in ``<name>.exit``, not returned:
+    programs replace this function and rely on what it returns."""
     cmd = [str(exe), "-f", str(fits_path), "-fov", f"{fov:.3f}", "-r", "180"]
+    if limits.near is not None:     # the search starts there and spirals outwards, still over the whole sky
+        cmd += ["-ra", f"{limits.near[0] % 360 / 15:.5f}", "-spd", f"{limits.near[1] + 90:.4f}"]   # hours, from the south pole
     if tolerance is not None:
         cmd += ["-t", f"{tolerance:g}"]
     if db:
-        cmd += ["-d", str(db)]
+        cmd += ["-d", str(plain_path(db))]
         pick = pick_database(fov, available_databases(db))
         if pick:
             cmd += ["-D", pick]
     if downsample is not None:
         cmd += ["-z", str(downsample)]
     ini = fits_path.with_suffix(".ini")
+    end = time.monotonic() + timeout
+    run = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except subprocess.TimeoutExpired:
-        return None
+        while True:
+            limits.check()
+            left = end - time.monotonic()
+            if left <= 0:
+                return None
+            try:
+                run.wait(left if limits.end is None and limits.cancel is None else min(left, 0.1))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    finally:
+        if run.poll() is None:
+            run.kill()
+            run.wait()
+    fits_path.with_suffix(".exit").write_text(str(run.returncode))
     if not ini.exists():
         return None
     h = {}
@@ -399,7 +493,8 @@ def ladder_attempts(det: Detections | None, gray_shape: tuple[int, int], scale_f
 
 
 def solve_with_astap(gray, scale_full, full_w, full_h, attempts_log: list[str],
-                     det: Detections | None = None, trail: list[dict] | None = None) -> WCS | None:
+                     det: Detections | None = None, trail: list[dict] | None = None,
+                     limits: Limits = NO_LIMITS) -> WCS | None:
     """Try the prepared attempts (``astap_attempts``), then the field-size ladder (``ladder_attempts``).
     Without EXIF the ladder goes first: the single blind attempt only covers fields of 0.3-10 deg and takes
     about a minute to fail."""
@@ -417,25 +512,40 @@ def solve_with_astap(gray, scale_full, full_w, full_h, attempts_log: list[str],
             yield label, img, fov, to_full, None, writer
 
     order = (ladder, prepared) if scale_full is None else (prepared, ladder)
-    with tempfile.TemporaryDirectory(prefix="astro-id-") as td:
-        for label, img, fov, to_full, tol, writer in (a for gen in order for a in gen()):
-            fp = Path(td) / "crop.fits"
-            for ext in (".ini", ".wcs"):
-                fp.with_suffix(ext).unlink(missing_ok=True)
-            writer(img, fp)
-            t0 = time.time()
-            h = run_astap(fp, fov, exe, db, tolerance=tol)
-            dt = time.time() - t0
-            attempts_log.append(f"astap {label} fov={fov:.1f}: {'ok' if h else 'fail'} ({dt:.1f}s)")
-            if trail is not None:
-                trail.append({"kind": "astap", "label": label, "fov": round(float(fov), 2),
-                              "database": pick_database(fov, available_databases(db)), "radius_deg": 180,
-                              "downsample": None, "tolerance": tol, "image": [int(img.shape[1]), int(img.shape[0])],
-                              "elapsed_s": round(dt, 1),
-                              "result": "solved" if h else ("timeout" if dt >= ASTAP_TIMEOUT_S - 1 else "no solution")})
-            if h:
-                sub = _wcs_from_header_dict(h, img.shape[1], img.shape[0])
-                return wcs_to_full(sub, img.shape[1], img.shape[0], to_full)
+    more = {} if limits is NO_LIMITS else {"limits": limits}     # a replaced run_astap may not know the argument
+    with _work_dir() as td:
+        work = plain_path(Path(td))
+        db = _plain_db(db, work)
+        try:
+            for label, img, fov, to_full, tol, writer in (a for gen in order for a in gen()):
+                limits.check()
+                fp = work / "crop.fits"
+                for ext in (".ini", ".wcs", ".exit"):
+                    fp.with_suffix(ext).unlink(missing_ok=True)
+                writer(img, fp)
+                t0 = time.time()
+                h = run_astap(fp, fov, exe, db, tolerance=tol, **more)
+                dt = time.time() - t0
+                try:
+                    code = int(fp.with_suffix(".exit").read_text())
+                except (OSError, ValueError):
+                    code = None
+                attempts_log.append(f"astap {label} fov={fov:.1f}: {'ok' if h else 'fail'} ({dt:.1f}s"
+                                    + (")" if h or code in (None, 1) else f", exit code {code}: "
+                                       + (ASTAP_BROKEN.get(code) or ("not enough stars" if code == 2 else "unknown")) + ")"))
+                if trail is not None:
+                    trail.append({"kind": "astap", "label": label, "fov": round(float(fov), 2),
+                                  "database": pick_database(fov, available_databases(db)), "radius_deg": 180,
+                                  "downsample": None, "tolerance": tol, "image": [int(img.shape[1]), int(img.shape[0])],
+                                  "elapsed_s": round(dt, 1),
+                                  "result": "solved" if h else ("timeout" if dt >= ASTAP_TIMEOUT_S - 1 else "no solution")})
+                    if not h and code is not None:
+                        trail[-1]["exit_code"] = code
+                if h:
+                    sub = _wcs_from_header_dict(h, img.shape[1], img.shape[0])
+                    return wcs_to_full(sub, img.shape[1], img.shape[0], to_full)
+        finally:
+            _drop_link(work)
     return None
 
 
@@ -847,6 +957,30 @@ def narrow_field_check(w: WCS, det: Detections, width: int, height: int, epoch: 
     return ci, dj, res
 
 
+CHANCE_MAX = 1e-5       # a full-frame fit must be less likely than this to be a chance match ...
+CHANCE_MAGS = (4.5, 5.5, 6.5, 7.5, 9.0)  # ... on the catalogue stars to at least one of these magnitudes
+CHANCE_PER_STAR = 3     # ... offered this many of the brightest detections per catalogue star, 50 or more
+
+
+def chance_match(w: WCS, det: Detections, width: int, height: int, epoch: float, rms: float) -> float:
+    """How likely a wrong plate would match the catalogue as well as ``w`` does (the smallest binomial tail over
+    CHANCE_MAGS). A fit always finds partners for some stars when the photo holds thousands of detections; bright
+    catalogue stars on the photo's bright sources, closer than the fit error, are what only the right plate has.
+
+    Measured (2026-12-21, 14 photos): 53 random plates that ``refit`` accepted gave 2e-3 or more; right plates 1e-5.8
+    (a telephoto frame with 6 stars) down to 1e-300."""
+    radius, best = max(2.5 * rms, 3.0), 1.0
+    for mag in CHANCE_MAGS:
+        n = len(_catalog_in_view(w, width, height, mag, epoch)[0])
+        if n == 0:
+            continue
+        k = min(max(50, CHANCE_PER_STAR * n), len(det))
+        hits = len(match(w, det, width, height, mag, radius, epoch, max_det=k)[0])
+        p = 1.0 - math.exp(-k * math.pi * radius ** 2 / (width * height))
+        best = min(best, float(binom.sf(hits - 1, n, p)))
+    return best
+
+
 ZP_MIN_STARS = 3  # matched catalog stars needed for a flux-magnitude zero point
 LIM_FAINT_PCT = 10  # the faint end of the detections: this percentile of their flux
 LIM_BEYOND_MATCHED = 2.0  # a zero-point limit is kept within the faintest matched star and this much fainter
@@ -909,7 +1043,8 @@ def bin_image(a: np.ndarray, k: int) -> np.ndarray:
                       dtype=np.float32)
 
 
-def solve_coarse_fine(gray: np.ndarray, exif, reduce: int, epoch: float, attempts: list[str]) -> Solution | None:
+def solve_coarse_fine(gray: np.ndarray, exif, reduce: int, epoch: float, attempts: list[str],
+                      limits: Limits = NO_LIMITS) -> Solution | None:
     """Coarse-to-fine solve (plan 2026-12-15-coarse-fine): detect and solve (ASTAP) on a CF_BIN x CF_BIN binned
     copy and fit it crudely (``refit`` on the coarse stars, corners included); then measure the stars at the work
     image's own resolution in small windows only (``stars.refine``: the CF_BRIGHT brightest compact coarse blobs and
@@ -939,7 +1074,8 @@ def solve_coarse_fine(gray: np.ndarray, exif, reduce: int, epoch: float, attempt
         return None
     scale = pixel_scale_deg(exif, full_w, full_h)
     trail: list[dict] = []
-    w0 = solve_with_astap(small, scale, full_w, full_h, attempts, det_c1, trail)
+    w0 = solve_with_astap(small, scale, full_w, full_h, attempts, det_c1, trail,
+                          *(() if limits is NO_LIMITS else (limits,)))
     if w0 is None:
         attempts.append("coarse-fine: no plate solution on the binned copy, full resolution")
         return None
@@ -952,6 +1088,7 @@ def solve_coarse_fine(gray: np.ndarray, exif, reduce: int, epoch: float, attempt
     # a crude full-frame fit (corners included) on each agreeing scale's coarse stars; the best one is refined
     crude = None   # (key, scale, WCS, rms)
     for sm in [k for k, v in cscore.items() if v >= CF_SCORE_SHARE * top and v >= 6]:
+        limits.check()
         wc, cci, _, cres = refit(w0, coarse[sm][0].scaled(Rc), full_w, full_h, epoch, [])
         crms = float(np.sqrt(np.mean(cres ** 2))) if len(cres) else float("nan")
         attempts.append(f"coarse-fine: s{sm} crude fit {len(cci)} stars, rms {crms:.2f} px")
@@ -992,7 +1129,7 @@ def solve_coarse_fine(gray: np.ndarray, exif, reduce: int, epoch: float, attempt
     sol = Solution(False, width=full_w, height=full_h, det=det, psf_px=fwhm_estimate(fd) * Rw, attempts=attempts,
                    reduce=reduce)
     sol.trail = trail
-    sol = _verify(sol, [("astap", wc)], {sm: det}, {sm: sol.psf_px}, epoch, attempts, lambda default: default, crms)
+    sol = _verify(sol, [("astap", wc)], {sm: det}, {sm: sol.psf_px}, epoch, attempts, lambda default: default, crms, limits)
     if not sol.solved or sol.grade not in CF_ACCEPT or sol.matched < CF_MIN_MATCH:
         attempts.append(f"coarse-fine: fine fit grade {sol.grade}, {sol.matched} stars, full resolution")
         return None
@@ -1016,16 +1153,41 @@ def solve_coarse_fine(gray: np.ndarray, exif, reduce: int, epoch: float, attempt
 
 
 # ---------------------------------------------------------------- main entry
+DARK_PEAK = 6.0      # grey levels (of 255) above the background: no fainter source counts as seen on a dark photo
+MIN_SOURCES = 8      # fewer sources than this: not worth a solve
+
+
 def solve_gray(gray: np.ndarray, exif, reduce: int, epoch: float = 2026.0, mode: str = "full",
-               fallback=None) -> Solution:
+               fallback=None, *, time_limit_s: float | None = None, cancel=None,
+               near: tuple[float, float] | None = None) -> Solution:
     """Solve the frame ``exif`` describes (``width``, ``height``, ``focal_mm``, ``focal35_mm``) from its grayscale
     pixels ``gray``, already downscaled by ``reduce`` (``reduce_for``); every coordinate is in full-size pixels.
     ``mode``: ``SOLVE_MODES`` (full resolution, fast, coarse-to-fine). ``fallback(gray, full_w, full_h, attempts,
-    scale_deg)``, called when ASTAP finds nothing, returns more candidates: [(solver name, full-size WCS)]."""
+    scale_deg)``, called when ASTAP finds nothing, returns more candidates: [(solver name, full-size WCS)].
+
+    ``time_limit_s`` and ``cancel`` (a ``threading.Event``) end the solve early, a running ASTAP included; the answer
+    is then unsolved with an ``error`` that starts with "stopped:". ``near``: (RA, Dec) in degrees where the camera
+    points; the search starts there, and a wrong position costs time but no solution."""
+    gh, gw = gray.shape
+    if any(abs(n - full / reduce) > max(2, 0.01 * n) for n, full in ((gw, exif.width), (gh, exif.height))):
+        raise ValueError(f"the pixels ({gw} x {gh}, reduced {reduce}x) are not the {exif.width} x {exif.height} photo "
+                         "they are said to be: a rotated or cropped copy would put every label in the wrong place")
+    limits = NO_LIMITS
+    if time_limit_s is not None or cancel is not None or near is not None:
+        limits = Limits(None if time_limit_s is None else time.monotonic() + time_limit_s, cancel, near)
     attempts: list[str] = []
+    try:
+        return _solve(gray, exif, reduce, epoch, mode, fallback, attempts, limits)
+    except SolveStopped as exc:
+        return Solution(False, width=exif.width, height=exif.height, attempts=attempts, reduce=reduce,
+                        error=f"stopped: {exc}")
+
+
+def _solve(gray, exif, reduce: int, epoch: float, mode: str, fallback, attempts: list[str], limits: Limits) -> Solution:
     full_w, full_h = exif.width, exif.height
+    limits.check()
     if mode == "coarse_fine":
-        sol = solve_coarse_fine(gray, exif, reduce, epoch, attempts)
+        sol = solve_coarse_fine(gray, exif, reduce, epoch, attempts, limits)
         if sol is not None:
             return sol
     elif mode == "fast":
@@ -1038,14 +1200,21 @@ def solve_gray(gray: np.ndarray, exif, reduce: int, epoch: float = 2026.0, mode:
     R = full_w / gray.shape[1]
     cell = max(32, gray.shape[1] // 75)
     # Several smoothing scales: sharp stars need ~1 px, defocused discs need several px.
-    dets = {sm: detect(gray, sigma=5.0, smooth=sm, cell=max(cell, int(10 * sm))) for sm in SMOOTH_SCALES}
+    dets = {}
+    for sm in SMOOTH_SCALES:
+        limits.check()
+        dets[sm] = detect(gray, sigma=5.0, smooth=sm, cell=max(cell, int(10 * sm)))
     det_r = dets[SMOOTH_SCALES[0]]
     scale = pixel_scale_deg(exif, full_w, full_h)
     sol = Solution(False, width=full_w, height=full_h, det=det_r.scaled(R), psf_px=fwhm_estimate(det_r) * R,
                    attempts=attempts, reduce=reduce)
     n_found = max(len(d) for d in dets.values())
-    if n_found < 8:
-        sol.error = small_image_hint(full_w, full_h) or f"too few stars ({len(det_r)} sources)"
+    n_seen = max(int((d.peak - d.background >= DARK_PEAK).sum()) for d in dets.values())
+    if n_seen < MIN_SOURCES:     # sensor noise and JPEG blocks of a black frame are "sources" too
+        if np.percentile(gray, 99.9) < 2 * DARK_PEAK:
+            sol.error = f"too few stars: the photo is black or nearly black ({n_seen} sources stand out)"
+        else:
+            sol.error = small_image_hint(full_w, full_h) or f"too few stars ({n_seen} sources stand out)"
         return sol
 
     def failed(default: str) -> str:
@@ -1057,24 +1226,29 @@ def solve_gray(gray: np.ndarray, exif, reduce: int, epoch: float = 2026.0, mode:
         return hint or default
 
     candidates: list[tuple[str, WCS]] = []
-    w0 = solve_with_astap(gray, scale, full_w, full_h, attempts, det_r, sol.trail)
+    w0 = solve_with_astap(gray, scale, full_w, full_h, attempts, det_r, sol.trail,
+                          *(() if limits is NO_LIMITS else (limits,)))
     if w0 is not None:
         candidates.append(("astap", w0))
     elif fallback is not None:
+        limits.check()
         candidates += fallback(gray, full_w, full_h, attempts, scale)
     if not candidates:
-        if not find_astap()[0]:
+        codes = {r.get("exit_code") for r in sol.trail if r.get("kind") == "astap"}
+        if codes and codes <= set(ASTAP_BROKEN):     # every run failed for a reason that is not the photo's
+            sol.error = "; ".join(f"{ASTAP_BROKEN[c]} (exit code {c})" for c in sorted(codes))
+        elif not find_astap()[0]:
             sol.error = "no plate solution (ASTAP not installed)"
         else:
             sol.error = failed("no plate solution")
         return sol
 
     return _verify(sol, candidates, {sm: d.scaled(R) for sm, d in dets.items()},
-                   {sm: fwhm_estimate(d) * R for sm, d in dets.items()}, epoch, attempts, failed)
+                   {sm: fwhm_estimate(d) * R for sm, d in dets.items()}, epoch, attempts, failed, limits=limits)
 
 
 def _verify(sol: Solution, candidates, dets: dict, psfs: dict, epoch: float, attempts: list[str], failed,
-            warm: float | None = None) -> Solution:
+            warm: float | None = None, limits: Limits = NO_LIMITS) -> Solution:
     """Refit each competitive detection scale (``dets``: full-resolution detections per smoothing scale, ``psfs``
     their star widths in full-resolution px) from the solver's WCS and fill ``sol`` with the best fit, or with the
     narrow-field check, or an error."""
@@ -1092,12 +1266,18 @@ def _verify(sol: Solution, candidates, dets: dict, psfs: dict, epoch: float, att
     for sm in [k for k, v in scores.items() if v >= 0.75 * top and v >= 6]:
         det = dets[sm]
         for solver, wc in candidates:
+            limits.check()
             sub_log: list[str] = []
             w, ci, dj, res = refit(wc, det, full_w, full_h, epoch, sub_log, warm)
             attempts.extend(f"[s{sm}] {m}" for m in sub_log)
             if w is None or len(ci) < 6:
                 continue
             rms = float(np.sqrt(np.mean(res ** 2)))
+            chance = chance_match(w, det, full_w, full_h, epoch, rms)
+            if chance > CHANCE_MAX:
+                attempts.append(f"[s{sm}] {len(ci)} matches, rms {rms:.1f}px: a wrong plate would match as well "
+                                f"(chance {chance:.1g}), rejected")
+                continue
             key = (len(ci) >= 20, -rms if len(ci) >= 20 else len(ci))
             if best is None or key > best[0]:
                 best = (key, sm, solver, w, ci, dj, res, det)

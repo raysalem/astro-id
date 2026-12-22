@@ -46,7 +46,8 @@ class FrameConfig:
     solve_mode: str = "full"   # full | fast | coarse_fine (see solve.SOLVE_MODES)
     timezone_set: bool = False  # the zone came from --timezone or the folder's astro-id.toml, not a guess
     clock_camera: str | None = None  # the camera the clock offset is for (astro-id.toml ``clock_camera``); None = all
-    clock_note: str | None = None    # per photo (pipeline._frame_time): "camera_match", "other_camera", "camera_unknown"
+    clock_note: str | None = None    # per photo (pipeline._frame_time): "camera_match", "other_camera", "camera_unknown",
+    #                                  "edit_time" (config.resolve: the photo has only the time the file was changed)
     # 0.13.0, per photo (resolve with ``photo``): which rule gave the time and the site (CONTRACT "time_rule")
     time_rule: str | None = None     # flag | photo_file | folder_photo | hint | xmp | exif_offset | exif (+ sky, clock later)
     site_rule: str | None = None     # flag | photo_file | folder_photo | hint | xmp | exif_gps | folder | None
@@ -482,6 +483,11 @@ def resolve(folder: Path, offset_flag: str | None, tol_flag: str | None, site_fl
         time_rule = "exif_offset" if time_source == "config" else "exif"
     if offset_flag is not None and t_over is None and not photo_offset:
         time_rule = "exif_offset"
+    clock_note = None
+    if t_over is None and getattr(exif, "edit_time", False) and not photo_offset:
+        # only EXIF DateTime (306), when the file was last changed: no camera clock, so the folder's correction does not
+        # apply and the time is never confirmed. A clock_offset stated for this one photo is the user's word on it.
+        offset, time_source, time_rule, clock_note = timedelta(0), "exif", "exif", "edit_time"
     if t_over is None and exif_dt is not None and fixed is None and not (exif_zone is not None and not timezone_set):
         note_at = exif_dt + offset
     zone_note = dst_note(note_at, zone) if note_at is not None else None
@@ -493,6 +499,7 @@ def resolve(folder: Path, offset_flag: str | None, tol_flag: str | None, site_fl
     photo_entry_notes = photoinfo.first(lays, "notes")[1].get("notes")
     return FrameConfig(
         offset=offset,
+        clock_note=clock_note,
         tolerance_min=tol,
         timezone=tz_name,
         site=site,

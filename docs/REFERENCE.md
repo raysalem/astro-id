@@ -32,6 +32,7 @@ or the folder of the executable (a database is present when its `*_0101.*` file 
 or a dataset is missing); `uv run astro-id check` compares the whole setup with the stated minimums
 ([REQUIREMENTS.md](REQUIREMENTS.md)) and exits 0 when every required check passes. The catalogs are cached in
 `%LOCALAPPDATA%\astro-id\data` on Windows and `~/.cache/astro-id/data` elsewhere (override with `ASTRO_ID_DATA`).
+Each file is checked when it arrives and when it is read; a damaged one is downloaded again.
 Sources and licenses: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ## Command-line usage
@@ -47,12 +48,22 @@ uv run astro-id label <photo-or-folder> [--out labeled|sidecar|both] [--to DIR] 
 uv run astro-id site <folder>     # pick the observing site on Google Maps -> astro-id.toml
 uv run astro-id setup             # download data, check ASTAP
 uv run astro-id check             # check the minimum requirements (--facet URL, --offline, --json)
+uv run astro-id --offline solve <file-or-folder>   # never use the internet in this run
 uv run astro-id --version         # the version id, the same as the page header (for tickets)
 ```
 
 `astro-id label` ([guide](GUIDE.md#the-simplest-way-labeled-copies)) writes `<name>_astro.jpg` next to each photo (or `--to DIR`), or with
 `--out sidecar` a `<name>.astro.json`; `astro-label.cmd` (drag and drop, Windows) and `astro-label.sh` wrap it.
 Exit codes of every command: [CONTRACT.md](../CONTRACT.md#exit-codes-read-from-the-code-that-returns-them).
+
+**Offline.** `ASTRO_ID_OFFLINE=1`, or `--offline` before the command, blocks everything that uses the internet: the
+catalogue downloads, the upload to nova.astrometry.net and the elevation and place lookups. (`0`, `false`, `no`, `off`
+or empty = not offline.) A catalogue file that is missing is named in the error: run `astro-id setup` once with the
+internet on. A Facet library and the `astro-id serve` page are not affected. `astro-id check --offline`, after the
+command, skips only the internet check, as before.
+
+**Values that start with a minus** work with a space and with `=`: `--site -33.8,151` and `--site=-33.8,151`,
+`--offset -1h` and `--offset=-1h`. The same holds for `--time` and `--north-angle`.
 
 - A folder is scanned for JPG/JPEG/TIF/PNG and RAW. A RAW file is replaced by its same-stem JPG when
   there is one (RAW+JPG pairs count once); a lone RAW is decoded.
@@ -260,7 +271,8 @@ and GPS (passed as hints), which beat the XMP, the photo's EXIF and the folder (
 | Overlay folder | `--overlay-dir` | - | `<folder>-annotated` |
 | Overlay scores | `--overlay-scores` | - | off |
 | Skip overlay JPG | `--no-overlay` | - | off |
-| Astrometry.net fallback | `--no-fallback` | - | on (needs key) |
+| Astrometry.net fallback | `--no-fallback` | - | on (needs key; off when offline) |
+| No internet (0.15.0) | `--offline` before the command, or `ASTRO_ID_OFFLINE=1` | - | off |
 | Solver pixels | `--solve-source jpg\|raw\|auto` | `solve_source` | `jpg` |
 | Solve speed | `--solve-mode full\|fast\|coarse_fine` | `solve_mode` | `full` |
 | Tag levels | `--tag-levels` | `tag_policy.levels` | 1,2,3,4 |
@@ -417,6 +429,8 @@ library, and is the dev harness for the page. For no Facet at all use [`astro-id
 3. The crop solution is grown to the whole frame: catalog stars are matched outward from the center
    and a TAN-SIP model (up to 4th order) is fitted, with outlier clipping each round, so the corners of
    a 20 mm frame are usable. Projections where the polynomial cannot be trusted are discarded.
+   The fit must also be unlikely to be a chance match: bright catalog stars have to sit on the photo's bright
+   sources more often than a wrong plate would manage (limit 1 in 100,000). Otherwise the photo is not solved.
 4. Grade: **A** = 100+ matched stars and RMS <= 1 px; **B** = 30+ stars and RMS <= 2 px; **C** otherwise
    (RMS in full-resolution pixels).
 
@@ -424,6 +438,17 @@ library, and is the dev harness for the page. For no Facet at all use [`astro-id
 full-frame night and twilight frames: all solve at grade A from 2400 px and keep ~92 % of the full-size
 high-confidence objects; dark-sky frames often solve down to 1600-2000 px, but small clusters and nebulae
 drop out). A failed solve below 2400 px says so: "too few stars at this size ...; use a larger copy".
+
+**Why a photo did not solve.** The error names the reason where it is known:
+
+| Error | Meaning |
+|---|---|
+| `too few stars: the photo is black or nearly black (N sources stand out)` | stopped before ASTAP |
+| `ASTAP could not read the picture astro-id gave it (exit code 16)` | a problem on this computer, not the photo |
+| `ASTAP found no star database (exit code 32)` | install W08 or D50, or set `ASTAP_DB` |
+| `ASTAP could not read its star database (exit code 33)` | install the database again |
+| `stopped: cancelled`, `stopped: time limit reached` | the calling program ended the solve |
+| `no plate solution` | no field size matched, or no match was good enough |
 
 **Several photos at once.** A folder is solved on a pool of worker processes, 4 photos at a time on a
 PC with 16 or more logical cores (fewer cores, fewer workers). The results are the same as one at a time;
@@ -521,7 +546,7 @@ uv run astro-id moon <photo-or-folder> [--time ISO] [--site lat,lon[,elev_m]] [-
    `full`, `gibbous`, `half`, `crescent`, `eclipse-partial`, `eclipse-total`.
 3. **Orientation** (where the Moon's north pole points on the picture), first that applies: `--north-angle` plus the
    axis angle for the time (certainty 1.0; 0.6 without a time); time + site with the camera roll assumed level
-   (image up = zenith, celestial north at minus the parallactic angle; certainty 0.75, or 0.5 with a raw EXIF time
+   (up in the upright photo = zenith, EXIF Orientation applied since 0.15.0, celestial north at minus the parallactic angle; certainty 0.75, or 0.5 with a raw EXIF time
    that no `clock_offset` or `--time` confirms); an albedo fit (a crude
    map of the maria correlated with the disc, the lighting flattened region by region, 2-deg steps; certainty from
    the peak's margin over the best angle more than 30 deg away, at most 0.9; not tried under 40 px). On NASA SVS
@@ -549,5 +574,30 @@ Not yet in the Facet add-on.
 Only when ASTAP fails **and** the environment variable `ASTROMETRY_API_KEY` is set, a downscaled
 grayscale JPG is uploaded to nova.astrometry.net as a private submission
 (`publicly_visible: n`, `allow_commercial_use: n`). The key is read from the environment only and
-never written anywhere. `--no-fallback` disables it.
+never written anywhere. `--no-fallback` or `--offline` disables it. A program that calls `solve_image` uploads only with
+`use_fallback=True`.
+
+## Use from a program
+
+```python
+from astro_id.solve import solve_image
+
+sol = solve_image("frame.jpg", time_limit_s=30, near=(83.8, -5.4))
+```
+
+`solve_image(path, exif=None, use_fallback=False, epoch=2026.0, source=None, raw_crop=None, mode="full", *,
+time_limit_s=None, cancel=None, near=None)` returns a `Solution` (`solved`, `error`, `grade`, `wcs` ...).
+
+| Argument | Meaning |
+|---|---|
+| `path` | a photo file, or the bytes of a JPG, PNG or TIFF (not RAW) |
+| `exif` | size and lens (`imageio.read_exif`); read from the photo when left out |
+| `use_fallback` | may upload a small copy to nova.astrometry.net when ASTAP finds nothing (needs the key, and not offline). Off by default since 0.15.0 |
+| `time_limit_s` | ends the solve after this many seconds, loading the photo included |
+| `cancel` | a `threading.Event`; setting it ends the solve, a running ASTAP too |
+| `near` | (RA, Dec) in degrees where the camera points. The search starts there; a wrong position costs time but no solution |
+
+A stopped solve is an unsolved `Solution` whose `error` starts with `stopped:`. `core.plate_solve`
+([core](../astro_id/core/README.md)) takes the same `time_limit_s`, `cancel` and `near`. Coordinates are
+[stored pixels](DETAILS.md#pixel-space).
 

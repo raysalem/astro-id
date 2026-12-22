@@ -157,6 +157,11 @@ def rgb_pixels(im, width: int, psf_px: float) -> np.ndarray:
     k = bin_factor(cols, rows, width, psf_px)
     if k >= 2 and im.format == "JPEG":
         im.draft("RGB", (cols // k, rows // k))   # DCT scaling: never smaller than asked
+    from .image import eight_bit
+
+    im = eight_bit(im)
+    if im.mode == "F":      # 16-bit gray: no colour, fractions kept
+        return np.repeat(np.asarray(im, dtype=np.float32)[..., None], 3, axis=2)
     return np.asarray(im.convert("RGB"), dtype=np.float32)
 
 

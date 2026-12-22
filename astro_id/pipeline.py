@@ -59,6 +59,8 @@ def empty_frame(path: Path) -> dict:
         "solve_check": None, "assumed_time": None, "made_by": None,
         # 0.12.19: the camera (EXIF Make + Model), the per-camera clock note, and "the zone was this PC's guess"
         "camera": None, "clock": None, "zone_guess": False,
+        # 0.15.0: EXIF Orientation of this photo; every pixel in the result is a stored one, not turned by it
+        "orientation": 1,
         # 0.13.2: the time, zone and site really used, with their rules (astro_id/capture.py, CONTRACT "capture")
         "capture": None,
     }
@@ -68,6 +70,8 @@ WARN_NO_OFFSET = ("no clock offset configured: the EXIF time is used as is, so S
                   "held (not tagged) unless the photo shows them on their own source")
 WARN_OTHER_CAMERA = ("the folder's clock offset is for {clock} and this photo is from {camera}: its EXIF time is "
                      "used as is, so Sun, Moon and planets are held (not tagged) unless the photo shows them")
+WARN_EDIT_TIME = ("this photo has no capture time, only the time its file was last changed (EXIF DateTime), so Sun, Moon "
+                  "and planets are held (not tagged) unless the photo shows them; set the photo's time to fix it")
 WARN_NO_SITE = ("no site (position): Sun, Moon and planets are computed from the geocentre (the Moon can be up to "
                 "~1 deg off, in its position_err_px) and nothing is checked against the horizon; no default site is "
                 "assumed")
@@ -342,6 +346,7 @@ def _frame_time(path: Path, fr: dict, offset_flag, tol_flag, site_flag, time_fla
                         solve_source, solve_mode, photo=path, exif=exif, hint_time=hint_time, hint_site=hint_site)
     fc = _clock_for_camera(fc, getattr(exif, "camera", None), exif.datetime_original is not None)
     fr["camera"] = getattr(exif, "camera", None)
+    fr["orientation"] = getattr(exif, "orientation", 1)
     fr["time_rule"], fr["site_rule"] = fc.time_rule, fc.site_rule
     fr["capture"] = capturemod.base(fc, exif)   # finished in _explain, once the time used is known
     if fc.notes:
@@ -372,6 +377,8 @@ def _frame_time(path: Path, fr: dict, offset_flag, tol_flag, site_flag, time_fla
         _warn(fr, WARN_NO_EXIF_TIME)
     elif fc.clock_note in ("other_camera", "camera_unknown"):
         _warn(fr, WARN_OTHER_CAMERA.format(clock=fc.clock_camera, camera=fr.get("camera") or "an unknown camera"))
+    elif fc.clock_note == "edit_time":
+        _warn(fr, WARN_EDIT_TIME)
     elif fc.time_source == "exif":
         _warn(fr, WARN_NO_OFFSET)
     if fc.site is None:

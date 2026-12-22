@@ -30,7 +30,7 @@ class _Frame:
 def _picture(image) -> Image.Image:
     """A Pillow image the caller may change: a freshly opened file, or a copy."""
     if isinstance(image, (str, PathLike)):
-        return _eight_bit(Image.open(image))
+        return _eight_bit(pixels.open_image(image))
     if isinstance(image, Image.Image):
         return _eight_bit(image.copy())
     a = np.asarray(image)
@@ -42,11 +42,13 @@ def _picture(image) -> Image.Image:
 
 
 def _eight_bit(im: Image.Image) -> Image.Image:
-    """A 16-bit gray picture on the 0-255 scale, fractions kept (Pillow would clip it at 255)."""
-    if not im.mode.startswith("I;16"):
+    """:func:`image.eight_bit` for a file; a float picture the caller made is taken as it is (0-255 scale)."""
+    if im.mode == "F" and not im.format:
         return im
-    with im:
-        return Image.fromarray(np.asarray(im).astype(np.float32) / 257)
+    out = pixels.eight_bit(im)
+    if out is not im:
+        im.close()
+    return out
 
 
 def _gray(im: Image.Image, reduce: int) -> np.ndarray:
@@ -60,14 +62,15 @@ def _focal(image) -> tuple[float | None, float | None]:
     if isinstance(image, Image.Image):
         return pixels.exif_focal(image)
     if isinstance(image, (str, PathLike)):
-        with Image.open(image) as im:
+        with pixels.open_image(image) as im:
             return pixels.exif_focal(im)
     return None, None
 
 
 def plate_solve(image, *, focal_mm: float | None = None, focal35_mm: float | None = None,
                 scale_arcsec: float | None = None, time: datetime | None = None, mode: str = "full",
-                fallback=None) -> Solution:
+                fallback=None, time_limit_s: float | None = None, cancel=None,
+                near: tuple[float, float] | None = None) -> Solution:
     """Solve a picture. ``image``: a path, a Pillow image, a uint8 RGB array, or a grayscale array on a 0-255 scale
     (floats are fine; scale a 12- or 16-bit array first; a 16-bit gray file is scaled here). Pixels are used as stored: an EXIF rotation is not applied.
 
@@ -77,7 +80,8 @@ def plate_solve(image, *, focal_mm: float | None = None, focal35_mm: float | Non
 
     ``time`` sets the epoch for proper motion (default: now). ``mode``: "full", "fast" or "coarse_fine".
     ``fallback(gray, width, height, attempts, scale_deg)`` is called when ASTAP finds nothing and returns
-    [(solver name, WCS in full-size pixels)].
+    [(solver name, WCS in full-size pixels)]. ``time_limit_s``, ``cancel`` (a ``threading.Event``): end the solve early,
+    ``error`` then starts with "stopped:". ``near``: (RA, Dec) in degrees where the camera points, to start there.
 
     Never raises for a picture that does not solve: ``solved`` is False and ``error`` says why. Raises
     :class:`~astro_id.core.data.CatalogMissing` when a catalogue file is not there."""
@@ -95,7 +99,8 @@ def plate_solve(image, *, focal_mm: float | None = None, focal35_mm: float | Non
         return Solution(False, width=w, height=h, reduce=reduce, error=f"picture too small to solve ({w} x {h} px)")
     t = time or datetime.now().astimezone()
     epoch = t.year + (t.timetuple().tm_yday - 0.5) / 365.25
-    sol = solve_gray(gray, _Frame(w, h, focal_mm, focal35_mm), reduce, epoch=epoch, mode=mode, fallback=fallback)
+    sol = solve_gray(gray, _Frame(w, h, focal_mm, focal35_mm), reduce, epoch=epoch, mode=mode, fallback=fallback,
+                     time_limit_s=time_limit_s, cancel=cancel, near=near)
     if sol.solved:   # the evidence for nebulae and galaxies, read by identify_objects
         with _picture(image) as im:
             sol.glow = (glow.measure_pixels(_gray(im, 1), None, sol.width, sol.psf_px) if im.mode == "F"

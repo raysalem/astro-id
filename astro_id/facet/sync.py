@@ -186,12 +186,17 @@ def plan_photo(desired: list[str], manual: set[str], ai: set[str], mine: set[str
 
 def annotation_payload(result: dict, local: bool = False):
     """None = the frame did not solve (remove our row); a dict = store it; ``_UNSET`` = leave it (no payload).
-    ``local``: the payload stays on this computer (the standalone sidecar), so the site step keeps its position."""
+    ``local``: the payload stays on this computer (the standalone sidecar), so the site step keeps its position and
+    the pixels stay the stored ones; Facet shows a photo turned by its EXIF Orientation, so its payload is turned too."""
     if not result.get("solved"):
         return None
     a = result.get("annotations")
     if not (isinstance(a, dict) and a.get("version") == 1):
         return _UNSET
+    if not local:
+        from ..core.render import turn_payload
+
+        a = turn_payload(a, result.get("orientation") or 1)
     q = result.get("quality")
     out = {**a, "quality": q} if isinstance(q, dict) else dict(a)
     cap = result.get("capture")

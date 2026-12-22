@@ -28,6 +28,7 @@ from PIL import ExifTags, Image
 
 from .. import config as cfgmod
 from .. import photoinfo
+from ..core.image import open_image
 from ..imageio import DIRECT_EXT, RAW_EXT, camera_name, exif_gps, load_rgb_preview, select_inputs
 from .base import FacetError
 from .localstore import LIBRARY, LocalStore, load_sidecar, sidecar_path, sidecar_stamp, write_sidecar
@@ -116,7 +117,7 @@ def _capture_exif(path: Path) -> tuple[str | None, list | None, float | None, di
     ``{iso, focal_mm, f}`` (0.5.0, columns of the photo list) plus ``camera`` (0.12.19, ``imageio.camera_name``);
     each None or left out when absent."""
     try:
-        with Image.open(path) as im:
+        with open_image(path) as im:
             ex = im.getexif()
             sub = ex.get_ifd(ExifTags.IFD.Exif) if ex else {}
             raw = sub.get(36867) or sub.get(36868) or (ex.get(306) if ex else None)

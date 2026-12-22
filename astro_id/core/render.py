@@ -6,7 +6,8 @@ from __future__ import annotations
 from PIL import Image, ImageDraw
 
 from . import labels as L
-from .annotations import legend_no_grade
+from .annotations import FACET_LABEL_SCALE, layout_payload, legend_no_grade
+from .image import turn_point, turned_size
 from .overlay import ASTERISM_LINE, COLORS, LINE, _font, _label, legend_box, ring_obstacle
 from .view import GROUP_FIRST, _num, _rank, disc_losers, lines_anchor, settings, visible_items
 
@@ -120,6 +121,38 @@ def screen_layout(payload: dict, view: dict | None, width: int, *, lines: bool =
                            "tier": tier_of.get(col, "candidate")})
     return {"w": width, "h": round(size[1], 1), "lines": out_lines, "marks": out_marks, "labels": out_labels,
             "shown": len(items)}
+
+
+def is_upright(payload: dict) -> bool:
+    """The payload's pixels are those of the upright photo already (``image.upright``, set by :func:`turn_payload`)."""
+    return bool((payload.get("image") or {}).get("upright"))
+
+
+def turn_payload(payload: dict, orientation: int) -> dict:
+    """``payload`` for the picture turned upright (EXIF ``orientation``), marked ``image.upright``, its labels placed
+    anew; the original is not changed. A payload that is marked already, or needs no turn, comes back as it is."""
+    if orientation == 1 or is_upright(payload):
+        return payload
+    w, h = payload["image"]["width"], payload["image"]["height"]
+    up = 0.375 * FACET_LABEL_SCALE * max(w, h)     # label_at is a baseline; the middle of the word is what turns
+
+    def turn(p):
+        return [round(v, 1) for v in turn_point(p[0], p[1], w, h, orientation)]
+
+    items = []
+    for it in payload.get("items") or []:
+        it = dict(it)
+        if _num(it.get("x")) and _num(it.get("y")):
+            it["x"], it["y"] = turn((it["x"], it["y"]))
+        if it.get("label_at"):
+            x, y = turn((it["label_at"][0], it["label_at"][1] - up))
+            it["label_at"] = [x, round(y + up, 1)]
+        if it.get("segments"):
+            it["segments"] = [[turn(a), turn(b)] for a, b in it["segments"]]
+        items.append(it)
+    nw, nh = turned_size(w, h, orientation)
+    return layout_payload({**payload, "image": {**payload["image"], "width": nw, "height": nh, "upright": True},
+                           "items": items})
 
 
 def render_image(im: Image.Image, payload: dict, view: dict | None = None, *, lines: bool = True,

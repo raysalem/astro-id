@@ -109,10 +109,11 @@ def run(args) -> int:
     except ValueError as exc:
         _say(f"bad option: {exc}")
         return 2
+    from . import nova
     from .requirements import RequirementError, require_astap
 
     try:   # the same gate as `solve`: ASTAP missing or older than the minimum stops here, in one sentence
-        require_astap(fallback_ok=not args.no_fallback and bool(os.environ.get("ASTROMETRY_API_KEY")))
+        require_astap(fallback_ok=not args.no_fallback and nova.available())
     except RequirementError as exc:
         _say(str(exc))
         return 2
@@ -155,7 +156,10 @@ def run(args) -> int:
                             None, args.timezone, None, args.min_confidence, None, args.scores, None, False,
                             overlay_lines=not args.no_lines)
         if not fr["solved"]:
-            _say(f"{tag} … not solved: {fr['error'] or 'no plate solution'} (no stars found? check focus/exposure)")
+            why = fr["error"] or "no plate solution"
+            if why == "no plate solution":     # no known reason: say what to look at; a known one stands alone
+                why += " (no stars found? check focus/exposure)"
+            _say(f"{tag} … not solved: {why}")
             failed += 1
             continue
         wrote = []

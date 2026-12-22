@@ -2,6 +2,8 @@
 same table; ``tests/test_help_text.py`` keeps them in step)."""
 from __future__ import annotations
 
+import re
+
 VOCAB = (
     "Words:\n"
     "  object tags  what astro-id finds in a photo (a nebula, a planet, a constellation...)\n"
@@ -37,6 +39,24 @@ EXIT_CODES: dict[str, dict[int, str]] = {
     "facet uninstall": {0: "manifest removed (or there was none)", 2: "Facet data folder not found"},
 }
 ARGPARSE_EXIT = "Every subcommand also exits 2 when the command line itself cannot be parsed."
+
+
+#: options whose value may start with a minus: argparse takes `--site -33.8,151` or `--offset -1h` for a missing value
+MINUS_OPTIONS = frozenset({"--site", "--offset", "--hint-site", "--hint-time", "--time", "--north-angle"})
+
+
+def join_minus(argv: list[str]) -> list[str]:
+    """``--site -33.8,151`` -> ``--site=-33.8,151`` for ``MINUS_OPTIONS``. Only a value that starts with ``-`` and a
+    digit or a point is joined (no option looks like that), and nothing after ``--`` is touched."""
+    out: list[str] = []
+    for i, tok in enumerate(argv):
+        if tok == "--":
+            return out + list(argv[i:])
+        if out and out[-1] in MINUS_OPTIONS and re.match(r"-[\d.]", tok):
+            out[-1] += "=" + tok
+        else:
+            out.append(tok)
+    return out
 
 
 def exit_epilog(*cmds: str) -> str:

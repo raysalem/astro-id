@@ -197,7 +197,7 @@ def test_old_uploader_and_loader_names_still_patch(monkeypatch):
     gray[20:380:40, 20:580:40] += 200
     monkeypatch.setattr("astro_id.imageio.load_gray", lambda *a, **k: calls.append("load") or gray)
     exif = SimpleNamespace(width=600, height=400, focal_mm=20.0, focal35_mm=None)
-    assert not solve.solve_image("x.jpg", exif).solved
+    assert not solve.solve_image("x.jpg", exif, use_fallback=True).solved
     assert calls == ["load", "upload"]
 
 

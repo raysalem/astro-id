@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image
-
 from ._moved import forward
 from .core import glow as _core
+from .core.image import open_image
 
 
 def measure(path: Path, width: int, psf_px: float, crop=None) -> _core.Glow | None:
@@ -21,7 +20,7 @@ def measure(path: Path, width: int, psf_px: float, crop=None) -> _core.Glow | No
             half = _core.bin_factor(width, width, width, psf_px) >= 2
             gray, rgb = load_gray(Path(path), 2 if half else 1, crop=crop), None
         else:
-            with Image.open(path) as im:
+            with open_image(path) as im:
                 rgb = _core.rgb_pixels(im, width, psf_px)
             gray = rgb.mean(axis=2)
     except Exception:  # noqa: BLE001 - no glow evidence is a fallback, never an error (MemoryError included)

@@ -108,6 +108,10 @@ uv run astro-id check
 ```
 
 `setup` downloads the reference data once (it needs internet) and prints where it found ASTAP and its databases.
+
+**In the field.** Run `setup` at home first; after that no internet is needed. To be sure nothing goes online, put
+`--offline` before the command (`uv run astro-id --offline solve <folder>`) or set `ASTRO_ID_OFFLINE=1`. A missing
+data file is then named instead of downloaded.
 It exits 3 when ASTAP or a dataset is missing.
 
 `check` prints one line per requirement: a check mark is fine, a cross is required and failing (with what to do),
@@ -594,12 +598,14 @@ one restart, click **Stop**, then **Open** on Facet's Add-ons page.
 | "too few stars at this size ...; use a larger copy" | Solve the original, or a copy with a long edge of 2400 px or more. |
 | Moon and planets are gray and not tagged (held) | The clock offset is missing: [section 5](#5-time-and-place). |
 | A planet label sits beside the planet | The clock or time zone is off. Use the sky fine-tune in 1. Folder info if it offers one, or set the photo's time in the viewer. |
+| "no capture time, only the time its file was last changed" | An editor or export removed the capture time. Set the photo's real time in the viewer; until then the Sun, Moon and planets are held. |
+| "the photo is black or nearly black" | Nothing to solve: check the exposure, or whether the lens cap was on. |
 | ASTAP not found | `uv run astro-id check` says what it found. Set `ASTAP_PATH` and run again. |
 | Nothing shows on the photo in Facet | Click **Save to Facet**; turn **Sky labels on this photo** On; check the confidence slider and the groups. |
 | "Astro needs one restart to update" | On Facet's Add-ons page click **Stop**, then **Open**. |
 
 Last resort for a photo ASTAP cannot solve: set `ASTROMETRY_API_KEY` and astro-id retries on nova.astrometry.net (a
-downscaled copy is uploaded as a private submission). `--no-fallback` turns it off.
+downscaled copy is uploaded as a private submission). `--no-fallback` turns it off, and so does `--offline`.
 
 ### Solver notes
 
@@ -630,7 +636,8 @@ Tickets go to the [astro-id Issues page on GitHub](https://github.com/raysalem/a
 
 ## 9. Privacy
 
-- **Solving runs on your computer.** After setup, astro-id works offline.
+- **Solving runs on your computer.** After setup, astro-id works offline. `--offline` before the command, or
+  `ASTRO_ID_OFFLINE=1`, blocks everything in the next list that astro-id itself sends or downloads.
 - **What goes online, and only when you use it:**
   - the first-run catalog downloads (and the ASTAP files you install yourself);
   - the elevation lookup when you pick a US site without an elevation in 1. Folder info or `astro-id site`: the
@@ -639,7 +646,8 @@ Tickets go to the [astro-id Issues page on GitHub](https://github.com/raysalem/a
     `capture` block then carries it; otherwise only where the site came from);
   - a place name typed in 1. Folder info: only the typed text goes to OpenStreetMap;
   - Google Maps and Google Earth open in your browser; astro-id fetches nothing from Google;
-  - the astrometry.net fallback, only when `ASTROMETRY_API_KEY` is set: a downscaled copy of the photo is uploaded
+  - the astrometry.net fallback, only when `ASTROMETRY_API_KEY` is set (a program that uses astro-id as a library
+    must also ask for it): a downscaled copy of the photo is uploaded
     as a private submission.
 - **The page** listens only on `127.0.0.1`, this computer.
 - **Your photos are never changed.** astro-id writes copies, a small `.astro-id.json` beside each photo and the

@@ -60,15 +60,16 @@ GRADE_B = {"fwhm_px": 10.0, "elongation": 1.8, "detected": 100}
 
 
 def _load_full(path: Path) -> np.ndarray | None:
-    """Full-resolution grayscale (uint8 for 8-bit files) or None for a RAW (measured on the half-size image)."""
+    """Full-resolution grayscale (uint8 for 8-bit files, float for deeper ones) or None for a RAW (measured on the half-size image)."""
     from .imageio import RAW_EXT
 
     if path.suffix.lower() in RAW_EXT:
         return None
-    from PIL import Image
+    from .core.image import eight_bit, open_image
 
-    with Image.open(path) as im:
-        return np.asarray(im.convert("L"))
+    with open_image(path) as im:
+        im = eight_bit(im)
+        return np.asarray(im if im.mode == "F" else im.convert("L"))
 
 
 def star_shape(img: np.ndarray, x: float, y: float, r_start: float = 4.0, r_max: float = 90.0) -> dict | None:

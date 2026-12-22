@@ -8,8 +8,11 @@ sidecar sends it with `PUT /api/photo/annotations` when Facet has that route (se
 ## What astro-id writes
 
 - `source`: `"astro-id"`; `version`: `1`; `title`: `"Sky annotations"`.
-- `image`: the full-resolution JPG frame (`width`, `height`); every coordinate is in that pixel space, also when
-  the solver read the RAW (`solve_source: raw`).
+- `image`: the full-resolution JPG frame (`width`, `height`) as stored in the file, EXIF Orientation not applied. Every
+  coordinate is in that pixel space, also when the solver read the RAW (`solve_source: raw`). Since 0.15.0 a payload sent
+  to Facet, which shows photos upright, uses the pixels of the upright photo when EXIF Orientation is not 1: `width` and
+  `height` are swapped for 5 to 8, the labels are placed anew, and `image.upright: true` says so. Without that mark the
+  pixels are the stored ones, as in every local sidecar.
 - `legend`: one line, e.g. `2026-11-07 21:57 PST ±15 min · ASTAP grade A · 2452 stars`.
 - `groups`, in this order: `constellation` (Constellations, on), `planet` (Planets & Moon, on), `catalog`
   (Messier / NGC / IC, on), `asterism` (Asterisms, on), `star` (Stars, on since 0.8.1).
