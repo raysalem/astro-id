@@ -101,7 +101,7 @@ def missing_catalogs() -> list[str]:
     names = [EPHEMERIS, "IAU-CSN.txt", "constellationship.fab", *OPENNGC_URLS]
     if not (d / "hipparcos.npz").exists():
         names.append("hip_main.dat")
-    return [n for n in names if not (d / n).is_file()]
+    return [n for n in names if not (d / n).is_file() or not (d / n).stat().st_size]
 
 
 # ---------------------------------------------------------------- Hipparcos

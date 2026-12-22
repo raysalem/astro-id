@@ -68,10 +68,16 @@ moving a file only to sit in a folder adds a forwarder per file and changes noth
 ## Subtasks (owner: Claude)
 | # | What | Status | Review |
 |---|---|---|---|
-| A1 | move the pure modules, forwarders | done | |
-| A2 | split solve, data, glow, overlay, export | done | |
-| A3 | public API, boundary tests, `core` dependency group, docs, 0.14.0 | done | |
-| B1-B5 | the partition, 0.14.1 | done | |
+| A1 | move the pure modules, forwarders | done | reviewed (2026-12-21) |
+| A2 | split solve, data, glow, overlay, export | done | reviewed (2026-12-21) |
+| A3 | public API, boundary tests, `core` dependency group, docs, 0.14.0 | done | reviewed (2026-12-21) |
+| B1-B5 | the partition, 0.14.1 | done | reviewed (2026-12-21) |
+
+## Review (2026-12-21, an agent that did not write the change)
+No change in results, payloads, CLI, logs or downloads. Fixed after it: the uploader and `imageio.load_gray` patch
+through their old names again; `plate_solve` on tiny pictures, 16-bit gray files and an open TIFF's EXIF;
+`missing_catalogs` counts an empty file; four doc lines. Left: a bad flag in a session's `extra_flags` prints a shorter
+usage line on stderr (same error, same exit code).
 
 ## Open for the next dev
 See "Left to make it a separate repo" in `astro_id/core/README.md`.

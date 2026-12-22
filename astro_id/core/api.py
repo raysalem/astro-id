@@ -14,7 +14,7 @@ from .annotations import build_annotations, legend_text
 from .identify import Identification, identify
 from .observer import Site
 from .render import render_image
-from .solve import SOLVE_MODES, Solution, reduce_for, solve_gray
+from .solve import SMOOTH_SCALES, SOLVE_MODES, Solution, reduce_for, solve_gray
 from .tagpolicy import TagPolicy
 
 
@@ -30,9 +30,9 @@ class _Frame:
 def _picture(image) -> Image.Image:
     """A Pillow image the caller may change: a freshly opened file, or a copy."""
     if isinstance(image, (str, PathLike)):
-        return Image.open(image)
+        return _eight_bit(Image.open(image))
     if isinstance(image, Image.Image):
-        return image.copy()
+        return _eight_bit(image.copy())
     a = np.asarray(image)
     if a.ndim == 3 and a.shape[2] == 3 and a.dtype == np.uint8:
         return Image.fromarray(a)
@@ -41,17 +41,35 @@ def _picture(image) -> Image.Image:
     raise ValueError(f"expected a (height, width) array or a uint8 (height, width, 3) array, got {a.dtype} {a.shape}")
 
 
+def _eight_bit(im: Image.Image) -> Image.Image:
+    """A 16-bit gray picture on the 0-255 scale, fractions kept (Pillow would clip it at 255)."""
+    if not im.mode.startswith("I;16"):
+        return im
+    with im:
+        return Image.fromarray(np.asarray(im).astype(np.float32) / 257)
+
+
 def _gray(im: Image.Image, reduce: int) -> np.ndarray:
     if im.mode != "F":
         return pixels.gray_pixels(im, reduce)
     return np.asarray(im.resize((im.width // reduce, im.height // reduce), Image.BOX), dtype=np.float32)
 
 
+def _focal(image) -> tuple[float | None, float | None]:
+    """From the EXIF of the caller's own picture: Pillow's copy of an open TIFF drops it."""
+    if isinstance(image, Image.Image):
+        return pixels.exif_focal(image)
+    if isinstance(image, (str, PathLike)):
+        with Image.open(image) as im:
+            return pixels.exif_focal(im)
+    return None, None
+
+
 def plate_solve(image, *, focal_mm: float | None = None, focal35_mm: float | None = None,
                 scale_arcsec: float | None = None, time: datetime | None = None, mode: str = "full",
                 fallback=None) -> Solution:
     """Solve a picture. ``image``: a path, a Pillow image, a uint8 RGB array, or a grayscale array on a 0-255 scale
-    (floats are fine; scale 12- or 16-bit data first). Pixels are used as stored: an EXIF rotation is not applied.
+    (floats are fine; scale a 12- or 16-bit array first; a 16-bit gray file is scaled here). Pixels are used as stored: an EXIF rotation is not applied.
 
     One hint of the field size makes it fast and reliable, best first: ``scale_arcsec`` (arcsec per pixel at the
     centre), ``focal35_mm`` (35 mm equivalent), ``focal_mm`` (on a full-frame sensor). With none, the focal length
@@ -70,9 +88,11 @@ def plate_solve(image, *, focal_mm: float | None = None, focal35_mm: float | Non
         if scale_arcsec:
             focal35_mm = 36.0 / max(w, h) / math.tan(math.radians(scale_arcsec / 3600))
         elif not (focal_mm or focal35_mm):
-            focal_mm, focal35_mm = pixels.exif_focal(im)
+            focal_mm, focal35_mm = _focal(image)
         reduce = reduce_for(w, h)
         gray = _gray(im, reduce)
+    if min(gray.shape) < max(32, gray.shape[1] // 75, int(10 * max(SMOOTH_SCALES))):   # solve_gray's largest cell
+        return Solution(False, width=w, height=h, reduce=reduce, error=f"picture too small to solve ({w} x {h} px)")
     t = time or datetime.now().astimezone()
     epoch = t.year + (t.timetuple().tm_yday - 0.5) / 365.25
     sol = solve_gray(gray, _Frame(w, h, focal_mm, focal35_mm), reduce, epoch=epoch, mode=mode, fallback=fallback)
