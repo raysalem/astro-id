@@ -1518,7 +1518,7 @@ class App:
         the photos: there it is the photo's ``[photos."name"]`` entry in the folder's data-home file. A file left with
         nothing but ``camera_time`` is removed. Returns ``{file, info}`` (``info`` as the photo rows carry it)."""
         from ..imageio import read_exif
-        from ..sources.localstore import write_atomic
+        from ..fileio import write_atomic
         from ..timeutil import format_offset, get_tz, parse_offset
         from ..folderfile import photo_toml
 

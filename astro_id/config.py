@@ -251,7 +251,7 @@ def write_config(target: Path, cfg: dict) -> Path:
     ``astro-id.json`` in the same folder is renamed to ``astro-id.json.bak`` (never over an existing .bak; a failed
     rename is logged, the TOML wins anyway). Returns the path written."""
     from .folderfile import to_toml
-    from .sources.localstore import write_atomic
+    from .fileio import write_atomic
 
     target = Path(target).with_name(CONFIG_NAME)
     with _WRITE_LOCK:
