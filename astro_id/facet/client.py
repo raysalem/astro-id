@@ -29,6 +29,8 @@ from urllib.parse import quote
 
 import requests
 
+from ..sources.base import FacetError
+
 log = logging.getLogger("astro_id.facet")
 
 DEFAULT_URL = "http://127.0.0.1:5000"
@@ -37,14 +39,6 @@ BATCH_MAX = 1000           # photo_paths per batch write
 # The gallery hides most of a burst / duplicate / bracket set by default; a sidecar wants every frame.
 ALL_FRAMES = {"hide_blinks": "0", "hide_bursts": "0", "hide_duplicates": "0", "hide_brackets": "0",
               "hide_panoramas": "0", "hide_rejected": "0", "collapse_stacks": "0"}
-
-
-class FacetError(RuntimeError):
-    def __init__(self, message: str, status: int | None = None, *, code: str | None = None, issues=None):
-        super().__init__(message)
-        self.status = status
-        self.code = code          # the MCP envelope's error code, when the call went over MCP
-        self.issues = issues
 
 
 class FacetClient:
