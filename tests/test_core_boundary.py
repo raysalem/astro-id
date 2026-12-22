@@ -181,6 +181,26 @@ def test_a_patch_through_the_old_path_changes_what_the_code_calls(monkeypatch):
     assert screen_layout(payload, None, 200)["shown"] == 0
 
 
+def test_old_uploader_and_loader_names_still_patch(monkeypatch):
+    from types import SimpleNamespace
+
+    from astro_id import nova, solve
+
+    calls = []
+    monkeypatch.setenv("ASTROMETRY_API_KEY", "k")
+    monkeypatch.setattr(solve, "solve_with_astrometry_net", lambda *a: calls.append("upload") or [])
+    monkeypatch.setattr(solve, "NOVA", "http://invalid.example")
+    assert nova.NOVA == "http://invalid.example"
+    monkeypatch.setattr(solve, "find_astap", lambda: (None, None))
+    rng = np.random.default_rng(1)
+    gray = rng.normal(10, 1, (400, 600)).astype(np.float32)
+    gray[20:380:40, 20:580:40] += 200
+    monkeypatch.setattr("astro_id.imageio.load_gray", lambda *a, **k: calls.append("load") or gray)
+    exif = SimpleNamespace(width=600, height=400, focal_mm=20.0, focal35_mm=None)
+    assert not solve.solve_image("x.jpg", exif).solved
+    assert calls == ["load", "upload"]
+
+
 def test_app_code_does_not_use_the_old_paths():
     own = {"solve": {"solve_image"}, "glow": {"measure"}, "overlay": {"draw_overlay"}, "export": {"render"}}
     for p in PKG.rglob("*.py"):
@@ -224,6 +244,33 @@ def test_pictures_the_api_takes():
         core.plate_solve(np.zeros((40, 60), np.uint8), mode="turbo")
     a = np.full((4, 6), 10.25)          # a float array keeps its fractions
     assert api._gray(api._picture(a), 1)[0, 0] == pytest.approx(10.25)
+
+
+def test_pictures_too_small_for_the_star_search_are_unsolved():
+    for shape in ((100, 100), (100, 400), (119, 500), (400, 100)):
+        sol = core.plate_solve(np.zeros(shape, np.uint8))
+        assert not sol.solved and "too small" in sol.error
+
+
+def test_sixteen_bit_file_and_tiff_exif(tmp_path):
+    from astro_id.core import api
+
+    a = np.arange(0, 60000, 100, dtype=np.uint16).reshape(20, 30)
+    Image.fromarray(a).save(tmp_path / "a.png")
+    assert np.allclose(api._gray(api._picture(tmp_path / "a.png"), 1), a / 257)
+    from PIL import TiffImagePlugin
+
+    ifd = TiffImagePlugin.ImageFileDirectory_v2()
+    ifd[34665] = {37386: 20.0}
+    Image.new("L", (30, 20)).save(tmp_path / "a.tif", tiffinfo=ifd)
+    with Image.open(tmp_path / "a.tif") as im:
+        assert api._focal(im)[0] == api._focal(tmp_path / "a.tif")[0] == 20.0
+
+
+def test_an_empty_catalogue_file_is_missing(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASTRO_ID_DATA", str(tmp_path))
+    (tmp_path / "NGC.csv").touch()
+    assert "NGC.csv" in core.missing_catalogs()
 
 
 def _needs_astap():
