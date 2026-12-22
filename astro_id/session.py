@@ -238,7 +238,7 @@ def save_folder_config(folders: list[str], opts: SessionOptions, extra: dict | N
 # --------------------------------------------------------------------- solve ---
 
 def _solve_args(target: Path, opts: SessionOptions, site: str | None, time_hint: str | None):
-    from .cli import build_parser
+    from .batch import solve_args
 
     # 0.12.15 (gui-tester): "--offset -9h41m" made argparse read the value as a flag (exit 2, "bad session option: 2");
     # values that may start with "-" (offset, a southern or western site, a time) go as --flag=value
@@ -271,7 +271,7 @@ def _solve_args(target: Path, opts: SessionOptions, site: str | None, time_hint:
     if opts.stack_gap is not None:
         argv += ["--stack-gap", str(opts.stack_gap)]
     argv += [str(x) for x in opts.extra_flags]
-    args = build_parser().parse_args(argv)
+    args = solve_args(argv)
     args.no_report = bool(opts.no_report)
     return args
 
@@ -425,7 +425,7 @@ def run_session(paths: list[str], opts: SessionOptions, emit: Callable[[dict], N
     and done (with the session's cull verdicts and time summary). Returns the done event plus ``results``
     ({path: frame result})."""
     from . import cull as cullmod
-    from .cli import solve_files
+    from .batch import solve_files
 
     solve_files_fn = solve_files_fn or solve_files
     emit = emit or (lambda ev: None)
