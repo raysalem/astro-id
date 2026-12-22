@@ -222,7 +222,7 @@ this photo.** Plate accuracy is never multiplied into `confidence`.
 ## v1 additions (non-breaking, Facet as source of truth)
 
 - `--time <ISO-8601>` (single file only; a folder is a usage error, exit 2): the true local time of that frame, overriding EXIF + offset. With an offset (`2026-11-07T20:34:00-08:00`) it is used as is; a naive value is read in `--timezone`, else the folder's `astro-id.json` timezone, else the zone inferred from the site, else the system zone. The result carries `"time_source": "facet"`; time-dependent IDs are not held (the time is trusted).
-- `--site lat,lon` without elevation looks it up on USGS EPQS (cached per coordinate rounded to 3 decimals); on failure 0 m is used and a warning is logged.
+- `--site lat,lon` without elevation is computed at 0 m and never looked up (0.13.2; 0.15.1: no online elevation lookup anywhere, and the site step's `elev_m` is left out when none was given).
 - Timezone: when `astro-id.toml` has no `timezone` (absent or null) it is inferred from the site lat/lon (timezonefinder), else the system zone. `astro-id site` and the page's site save write no zone (0.13.2: the folder `timezone` is the camera clock's zone and outranks a photo's own site, so the site's zone is never written as one; the solve infers it), never null.
 - Consumers must treat unknown `time_source` values as opaque strings.
 

@@ -424,7 +424,6 @@
   "step1.no_place": "Kein Ort namens „{text}“ gefunden. Versuchen Sie Google Maps und fügen Sie dann die Koordinaten ein.",
   "step1.pick_place": "Ort wählen:",
   "step1.not_listed": "Nicht dabei? In Google Maps suchen",
-  "step1.looking_elev": "Höhe wird gesucht...",
   "step1.checking": "wird geprüft...",
   "step1.elev_unknown": "Höhe unbekannt",
   "step1.elev_m": "{m} m",

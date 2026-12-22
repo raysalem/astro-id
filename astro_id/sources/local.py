@@ -417,6 +417,14 @@ class LocalSource:
         site = cfgmod.site_from_dict(cfgmod.load_config(f).get("site")) if f else None
         return (site.lat, site.lon) if site else None
 
+    def _own_position(self, p: Path, cache: dict) -> bool:
+        """True when the solve takes ``p``'s position from the photo itself (its own astro-id.toml or ``[photos]``
+        entry, its XMP, its EXIF GPS: ``photoinfo.list_site``), so a folder site does not reach it."""
+        f = self._config_for(p, cache)
+        if ("cfg", f) not in cache:
+            cache[("cfg", f)] = cfgmod.load_config(f) if f else {}
+        return photoinfo.list_site(p, cache[("cfg", f)], self._exif(p)[1], None)[1] is not None
+
     def _row(self, p: Path, cache: dict | None = None) -> dict:
         self._sync_index(p)
         k = _key(p)
@@ -676,7 +684,10 @@ class LocalSource:
                      overwrite: bool = False, dry_run: bool = False) -> dict:
         """One site for a whole folder or album, never written outside what was chosen. Per changed photo the target
         is the ``astro-id.toml`` in the photo's own folder (the file the engine reads; parents are never searched),
-        created if missing. A photo that already has a site is skipped unless ``overwrite``. Every target must be
+        created if missing. In an album, a photo whose folder already has its own site is skipped unless
+        ``overwrite``; a folder's own site is replaced when that folder is the scope (B-P22). ``skipped`` also counts
+        the photos whose own position outranks a folder site in the solve (B-P32); a photo whose folder already has
+        this very site is neither changed nor skipped. Every target must be
         inside a granted folder (a single-file root has none): checked, 403, before anything is written."""
         if (path_prefix is None) == (album_id is None):
             raise ValueError("a location is set for a folder or an album, exactly one")
@@ -704,7 +715,11 @@ class LocalSource:
         held: set[str] = set()       # folders with a photo that keeps its own
         for p in photos.values():
             fk = _key(p).rsplit("/", 1)[0]
-            if self._site(p, cache) and not overwrite:
+            # 0.15.1 (B-P22): for a folder, its own file's site is the very thing being set, so it never makes a
+            # photo "keep its own" (the standalone page has no "also replace": the site could not be changed). An
+            # album keeps another folder's own saved site, as previewed (B-P12).
+            have = self._site(p, cache)
+            if album_id is not None and have and not overwrite:
                 skipped += 1
                 held.add(fk)
                 continue
@@ -715,8 +730,11 @@ class LocalSource:
             if not self._dir_allowed(target.parent):
                 raise FacetError("the folder of this photo was not chosen, only the photo; choose the folder to set "
                                  "its location", 403)
-            changed += 1
             targets[_key(target)] = target
+            if self._own_position(p, cache):
+                skipped += 1     # 0.15.1 (B-P32): its own GPS, XMP or file outranks a folder site in the solve
+            elif have is None or (round(have[0], 6), round(have[1], 6)) != (round(lat, 6), round(lon, 6)):
+                changed += 1     # the same site again changes nothing (the source contract's "idempotent")
         if not dry_run:
             with self._lock:
                 for t in targets.values():

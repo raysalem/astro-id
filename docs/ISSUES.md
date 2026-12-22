@@ -27,6 +27,13 @@ Bug records. Entries named B-E (engine), B-P (panel) and B-G (gaps the golden ha
 | B-P18 | Standalone: a restart of astro-id mid-solve left the page on "not answering" until F5 (gate 3 n3 red in every full run) | fixed | |
 | B-P19 | Standalone: after Plate solve some sidecars held the tags but `annotations: {}` (no sky labels), reported as saved | fixed | |
 | B-P20 | Standalone: viewer "Solve again" said "saved" but the sidecar kept older labels (`made_by` 0.12.16, same mtime) | fixed 0.13.3 | plan 2026-12-21-resolve-save |
+| B-P21 | An emptied "Camera clock zone" in 1. Folder info was never saved (the old zone stayed in astro-id.toml) | fixed 0.15.1 | plan 2026-12-22-site-fixes |
+| B-P22 | Standalone: a folder site already set could not be changed ("0 of N will get this location (N keep theirs)") | fixed 0.15.1 | plan 2026-12-22-site-fixes |
+| B-P23 | No page control for `share_site` (the site's position in the labels sent to Facet) | fixed 0.15.1 | plan 2026-12-22-site-fixes |
+| B-P24 | `astro-id site` and the page's site picker still looked the elevation up online (USGS); an unknown one showed "0 m" | fixed 0.15.1 | plan 2026-12-22-site-fixes |
+| B-P32 | Standalone: after a site save "0 kept their own" while the status said "1 with their own GPS" | fixed 0.15.1 | plan 2026-12-22-site-fixes |
+| B-P33 | Standalone: Preview and Save location took about 8 s each | fixed 0.15.1 (with B-P24) | plan 2026-12-22-site-fixes |
+| B-P34 | The Site name box showed a long name scrolled to its end ("ky tests (mixed outings)") | fixed 0.15.1 | plan 2026-12-22-site-fixes |
 | B-E1 | Small | fixed | |
 | B-E2 | A site plus a wrong camera clock | fixed | |
 | B-E3 | Quality grades twilight frames C ("1 stars, HFD None") although they plate-solve at grade A | fixed (one open frame) | |
@@ -499,6 +506,44 @@ Fixed in branch `round2-hunt2` (2026-12-05), each with a test named by its id th
 - H02 (rest): a subfolder whose photos are further down is named with "N photos further down". `test_H02_a_subfolder_...`, panel-local H02.
 Open (next round, cosmetic): R2-11 the first F5 after the page was down shows nothing loaded; R2-12 words while the server is down mid-solve; R2-13 the typed-path error at 390 px is at the screen edge; R2-14 rest (a relative typed path is looked up in the program folder; the viewer's stray dot; a RAW-only folder's badge says JPG); R2-17 Undo on many photos shows no progress.
 
+## B-P21 to B-P24: Folder info site and zone (2026-12-22, FIXED 0.15.1 on branch `site-fixes`, plan docs/plans/2026-12-22-site-fixes.md)
+Owner 2026-12-22: "go" on the open items (B-P21, B-P22 found by the 0.13.2 GUI test; B-P23, B-P24 his requests).
+
+### B-P21 An emptied "Camera clock zone" was never saved
+1. Triage: clear the box in 1. Folder info, Tab: `astro-id.toml` keeps `timezone`.
+2. Narrow (delta): the page sends `tz: ""` (`opts()`); `session_opts` turns it into None and `save_folder_config` sets `timezone` only `if opts.tz` (so since 38159c1, the first save-config): "" meant "no change". No last good: a zone could never be removed from the page. The album setup drops None values the same way.
+3. Documented here.
+4. Hypotheses: H1 the page never sends the change (no: `tz` is in the `offset`/`tol`/`tz` change loop, autosaved); H2 the server reads "" as no change (yes).
+5. Fix: `App.save_config` takes a `tz` key that is present and blank as "remove": `extra["timezone"] = None` for each folder file and `save_album_config(..., drop=("timezone",))` for the album; a caller that sends no `tz` changes nothing; `session_opts` strips blanks. The page shows the saved zone or nothing (`f.timezone || fcfg.timezone || ""`; Facet mode kept the last folder's zone in the box).
+6. Review: other blank keys (`offset` "" = clock right, `notes` "" = removed) already had a meaning; only `tz` read blank as unchanged. An album whose own setup has no zone shows the folder's (as the sky labels and export do), so an autosave never clears a folder's zone it did not show.
+7. Verify: `tests/test_local_serve.py::test_bp21_an_emptied_camera_clock_zone_is_removed` (fails on 0.15.0, passes on 0.15.1); panel-local "B-P21 (0.15.1)".
+
+### B-P22 Standalone: a folder site already set could not be changed
+1. Triage: a folder with a saved site; type another, Preview: "0 of 1 photo will get this location (1 keep theirs)"; Save location wrote nothing.
+2. Narrow (delta): `LocalSource.set_location` skipped a photo when `_site(p)` (the folder file's own site) was set and `overwrite` was off; such a folder went into `kept_folders` and `App._save_site` left it alone. The standalone page hides "also replace" (`#locOverwriteRow`), both since a58efbe (0.5.0, B-P12's album rule). The album case (another folder's own site is kept) is right; the folder case set the very thing it was asked to replace.
+3. Documented here.
+4. Hypotheses: H1 the page sends the old site (no: the server's preview counts 0 changed); H2 `_site` counts the folder's own site as the photo's own (yes); H3 `merge_config` keeps the old site (no: it replaces `site`).
+5. Fix: with `path_prefix` (a folder) no photo is skipped for the folder file's site; with `album_id` B-P12 stays. A photo's own position (EXIF, XMP, its own file) still outranks the folder's in the solve (`photoinfo.list_site`), as before.
+6. Review: Facet mode is not touched (Facet's `set_gps` skips camera GPS). `test_location_reports_the_folders_whose_photos_all_keep_their_site` and `test_local_source.py::test_set_location_writes_folder_site` encoded the folder case; the first now checks the album case, the second that a folder's own site is replaced without "overwrite". The GUI run found the Site name box kept the saved site's name while a new spot was previewed (Save would name the new place after the old one): the page now drops that name for a spot more than about 0.006 degrees away and offers the scope's name (panel-local "B-P22 (0.15.1, GUI run)").
+7. Verify: `tests/test_local_serve.py::test_bp22_a_folder_site_already_set_can_be_changed` (fails on 0.15.0), `test_album_location_leaves_a_folder_with_its_own_site_alone` unchanged and passing.
+
+### B-P23 No page control for `share_site`
+Request, not a defect: `share_site` (0.13.2) could only be typed into the file. Folder info has a checkbox "Send the site's coordinates with the labels", off by default, with a one-line tooltip on privacy; `save_config` writes `share_site = true` under `[settings]` or removes the key; `folder_config` reports it. Tests: `test_bp23_share_site_is_a_folder_setting_saved_from_the_page`; panel-local "B-P23 (0.15.1)".
+
+### B-P24 The site command and the page still looked the elevation up online
+1. Triage: 0.13.2 dropped the USGS lookup for `--site`; `astro-id site` and the page's Preview without an elevation still called `site.fetch_elevation` (`App.elevation`), the manifest listed `epqs.nationalmap.gov`, and `run_site` saved 0 m for a blank answer.
+2. Narrow: callers of `fetch_elevation`: `run_site` and `App._elevation` (`App.location`); 0.15.0 had only made it return None offline. The viewer's "Elevation 0 m" for an unknown one came from `config.site_from_dict` / `parse_site` / `_gps_site` turning a missing elevation into 0.0, which `steps.site_step` reported.
+3. Documented here.
+4. Hypotheses: none to test (a removal); the "0 m" text: H1 the page rounds a missing value (no: `vloc.elev` shows only a number), H2 the engine reports 0.0 (yes).
+5. Fix: `EPQS`, `parse_epqs`, `fetch_elevation`, `App._elevation` / `App.elevation`, the manifest host and the notice are gone; `run_site` asks "Elevation in metres, optional (blank = unknown)" (or the saved one when the spot is kept) and saves none; `App.location` keeps the typed or Google Earth elevation, else none; the page's wait says "checking". `core.observer.Site.elev_known` (False when none was given; not part of equality): the sums still use 0 m, `site_step` leaves `elev_m` out. `geocode` keeps 0.15.0's offline refusal.
+6. Review: the `capture` block keeps `elev_m` 0.0 for an unknown one (CONTRACT shape unchanged); the Python API's `Site(lat, lon)` is still 0 m and known (callers that build a Site say what they mean).
+7. Verify: `tests/test_site.py` B-P24 tests (no lookup left; typed or unknown, never "0 m"; the site step), `tests/test_offline.py` (`astro-id site` opens no socket), `tests/test_facet_addon.py` (no epqs host; a typed decimal stays unknown), panel-local L01.
+
+### B-P32 to B-P34 (panel-polish GUI run, relayed by the coordinator 2026-12-22)
+- **B-P32** "0 kept their own" after a site save on a folder where one photo records GPS, while the status said "1 with their own GPS". 2 Narrow: `LocalSource.set_location` counted as kept only photos whose folder already had a site; a photo's own position (its file, `[photos]`, XMP, EXIF GPS) outranks the folder site in the solve (`photoinfo.list_site`, 0.12.19) and was counted "located". 4-5 H1 the page counts wrong (no: it prints the server's `changed`/`skipped`); H2 the source counts only folder sites (yes). Fix: `_own_position` counts such a photo as kept (the folder site is still written for the others); a folder that already has this very site counts neither (the source contract's "the same site again changes nothing", `test_source_contract.py::test_set_location_fills_missing_only_then_overwrite[local]`, which B-P22 alone had broken). 7 `test_bp32_a_photo_with_its_own_gps_is_counted_as_keeping_it` (fails on 0.15.0: 2 changed, 0 kept).
+- **B-P33** Save location took about 8 s. 2 Narrow (timed in process on a copy of the same 9-photo folder): 0.15.0 Preview 2.03 s and Save 0.30 s with a fast USGS answer, the wait being `fetch_elevation(timeout=8)` on both calls; 0.15.1 Preview 0.01 s, Save 0.03 s, folder reload 0.03 s. Cause: the online elevation lookup (removed by B-P24). 7 `test_bp22_...` fails if `api/location` calls `requests.get`.
+- **B-P34** the Site name box showed the end of a long name: Preview focuses it with the caret at the end. Fix: caret and scroll at the start (`setSelectionRange(0, 0)`). Panel-local "B-P34 (0.15.1)".
+
 ## B-P20 Standalone: "Solve again" said saved, the sidecar kept older labels (2026-12-21, FIXED 0.13.3 on branch `resolve-save`, plan docs/plans/2026-12-21-resolve-save.md)
 **Brief.** gui-tester recheck of 0.13.2, 4 of 14 runs, any width: the viewer's Solve again showed "Solved again and saved: N names at the cut." but `<photo>.astro-id.json` kept `"made_by": "0.12.16"` and its mtime, and the Time tab kept the old rows after reopening. The server log showed the solve ran. Seen on photos 03 and 04 when solved first in a run, and once on 01; a second Solve again on 01 saved.
 **Details.**
@@ -618,10 +663,10 @@ Not changed: a thumbnail that failed while astro-id was down stays a "-" until t
 
 ### Found by the 0.13.2 GUI test (2026-12-21), open, not in lines 0.13.2 changed
 
-- **Emptied "Camera clock zone" is never saved.** Empty the field, Tab: the folder file keeps `timezone`. Cause: `session.py` writes `timezone` only when `opts.tz` is truthy, and `serve.py` turns "" into None. Effect: a zone can be set but not removed from the page.
-- **A folder site already set cannot be changed from the standalone page.** Preview says "0 of 1 photo will get this location (1 keep theirs)". Cause: `sources/local.py` `_site()` counts the folder's own site as the photo keeping its own; the "also replace" box is hidden in standalone.
+- Fixed in 0.15.1 (B-P21): **Emptied "Camera clock zone" is never saved.** Empty the field, Tab: the folder file keeps `timezone`. Cause: `session.py` writes `timezone` only when `opts.tz` is truthy, and `serve.py` turns "" into None. Effect: a zone can be set but not removed from the page.
+- Fixed in 0.15.1 (B-P22): **A folder site already set cannot be changed from the standalone page.** Preview says "0 of 1 photo will get this location (1 keep theirs)". Cause: `sources/local.py` `_site()` counts the folder's own site as the photo keeping its own; the "also replace" box is hidden in standalone.
 - Fixed in 0.13.3 (B-P20): **a tab that died without closing locked writes out** ("astro-id is open in another tab now") until a restart or a folder load: `serve.py` `_tab_refusal` applied the 180 s staleness only to loads; "Set for this photo" was not checked at all.
-- Minor: an elevation lookup that fails shows "elevation unknown" in the preview but "Elevation 0 m" in the Location tab.
+- Fixed in 0.15.1 (B-P24): an elevation lookup that fails shows "elevation unknown" in the preview but "Elevation 0 m" in the Location tab.
 - Fixed in 0.13.2: saving a folder site wrote the site's zone as the folder `timezone` (see DETAILS 0.13.2).
 
 ## B-E12 to B-E23: the independent review and the first library user (2026-12-21, FIXED 0.15.0 on branch `github-issues`, plan docs/plans/2026-12-21-review-issues.md)

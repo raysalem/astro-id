@@ -424,7 +424,6 @@
   "step1.no_place": "Nessun luogo chiamato \"{text}\" trovato. Prova Google Maps, poi incolla le coordinate.",
   "step1.pick_place": "Scegli il luogo:",
   "step1.not_listed": "Non in elenco? Cerca su Google Maps",
-  "step1.looking_elev": "ricerca della quota...",
   "step1.checking": "verifica...",
   "step1.elev_unknown": "quota sconosciuta",
   "step1.elev_m": "{m} m",

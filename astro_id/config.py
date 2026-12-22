@@ -292,13 +292,17 @@ def parse_site(text: str) -> Site:
     lat, lon = float(parts[0]), float(parts[1])
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
         raise ValueError(f"site out of range: {text!r}")
-    return Site(lat, lon, float(parts[2]) if len(parts) == 3 else 0.0)
+    if len(parts) == 3:
+        return Site(lat, lon, float(parts[2]))
+    return Site(lat, lon, 0.0, elev_known=False)
 
 
 def site_from_dict(d: dict | None) -> Site | None:
     if not d or "lat" not in d or "lon" not in d:
         return None
-    return Site(float(d["lat"]), float(d["lon"]), float(d.get("elev_m") or 0.0), d.get("name"))
+    e = d.get("elev_m")
+    known = e not in (None, "")
+    return Site(float(d["lat"]), float(d["lon"]), float(e) if known else 0.0, d.get("name"), elev_known=known)
 
 
 _TZ_CACHE: dict[tuple[float, float], str | None] = {}
@@ -355,7 +359,8 @@ def _site_of(d) -> Site | None:
 
 def _gps_site(g) -> Site | None:
     if isinstance(g, (list, tuple)) and len(g) >= 2:
-        return Site(float(g[0]), float(g[1]), float(g[2]) if len(g) > 2 and g[2] is not None else 0.0)
+        known = len(g) > 2 and g[2] is not None
+        return Site(float(g[0]), float(g[1]), float(g[2]) if known else 0.0, elev_known=known)
     return None
 
 

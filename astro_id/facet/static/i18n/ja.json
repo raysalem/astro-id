@@ -424,7 +424,6 @@
   "step1.no_place": "「{text}」という場所は見つかりませんでした。Google Maps で探して、座標を貼り付けてください。",
   "step1.pick_place": "場所を選んでください:",
   "step1.not_listed": "一覧にありませんか? Google Maps で検索",
-  "step1.looking_elev": "標高を検索中...",
   "step1.checking": "確認中...",
   "step1.elev_unknown": "標高不明",
   "step1.elev_m": "{m} m",

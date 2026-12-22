@@ -10,7 +10,7 @@
 - Clock correction: per-folder `astro-id.toml` (0.13.0; `astro-id.json` before) or `--offset`; time tolerance (default 15 min) evaluated worst-case; Moon-based best-fit time + `time_flag`.
 - Overlay `<stem>_astro.jpg` (3000 px): constellation lines + names, tier-colored circles and `name score` labels, legend with time +/- tolerance and solve grade.
 - `astro-id-report.csv` per folder (one row per object, with worst-case altitude and planet-to-source separation).
-- `astro-id site <folder>`: Google Maps pin -> lat/lon -> USGS elevation -> name -> confirm -> `astro-id.toml`.
+- `astro-id site <folder>`: Google Maps pin -> lat/lon -> elevation typed or unknown (0.15.1: no USGS lookup) -> name -> confirm -> `astro-id.toml`.
 - `astro-id setup`: downloads reference data, reports ASTAP + databases.
 - astrometry.net fallback only when ASTAP fails and `ASTROMETRY_API_KEY` is set (private upload).
 - `astro-id label <photo-or-folder>`: the one-step labeler behind `astro-label.cmd` / `astro-label.sh` ([guide](GUIDE.md#the-simplest-way-labeled-copies)).
@@ -26,7 +26,7 @@
 - Backfill CLI with `--dry-run`, `--min-confidence`, `--db`.
 
 ### Facet as source of truth (2026-11-09)
-- Facet is the source of truth for location and time: per photo GPS (manual or EXIF) becomes `--site`, a manually set capture date becomes `--time` (`time_source: "facet"`). Engine: `--time`/`--timezone`, USGS elevation for `--site lat,lon`, timezone inferred from the site (also fixes `astro-id site` writing `timezone: null`).
+- Facet is the source of truth for location and time: per photo GPS (manual or EXIF) becomes `--site`, a manually set capture date becomes `--time` (`time_source: "facet"`). Engine: `--time`/`--timezone`, USGS elevation for `--site lat,lon` (removed: 0.13.2 for `--site`, 0.15.1 everywhere), timezone inferred from the site (also fixes `astro-id site` writing `timezone: null`).
 
 ### Tag hierarchy + plugin-controlled runs (2026-11-10)
 - Engine tag policy: every object has `level` (1 constellation, 2 Sun/Moon/planet, 3 Messier/NGC/IC, 4 asterism, 5 star), `magnitude`, `parent` (IAU constellation), `member_of` (cluster/asterism) and `taggable`. Defaults: levels 1-4 on, stars off (`--star-mag-limit 1.5` turns the brightest on), `--max-catalog-mag 6.0`, members never tagged next to their group (Pleiades stars under `m45 pleiades`, belt stars under `orion's belt`). `--tag-style kind` gives `constellation/orion`, `planet/jupiter`, `messier/m45 pleiades`.
@@ -142,7 +142,7 @@ Facet side: fix/review-all (merge 494539802), PLUGIN_MCP_REVIEW §3 tag model D.
 - **Batch + one session**: overlays through `set_annotations_batch` (≤200 photos, <9 MB per call); tag adds/removes one call per tag with all its photos; `apply_results` / `remove_all` run inside `client.job()` = one MCP `initialize` per save. `rate_limited` retried after `retry_after_s` (≤3 times, ≤60 s each).
 - **Migration**: ledger schema 2 adds `tag_kind` (`plugin` | NULL). The first model D save of a photo whose ledger tags are plain rows removes all of them (`remove_tags` deletes only astro-id's own rows; `skipped_foreign` rows are reported as `not_removed` and kept in the ledger as `legacy_tags`, schema 3, counted in the save line as "old tag(s) are yours to remove") and re-adds the summary tag as a plugin tag. The next save changes nothing. No DB edits.
 - **Panel**: `names_as` in `api/state` / `api/save` switches wording (`body.names-search`): "Make names searchable at confidence ≥", "Searchable" list, save line "N searchable name(s) … old per-name tag(s) removed". Sky-label controls read `get_annotations {summary: true}` (no geometry); Export still reads the full payload. Help: Tag / Searchable name / Sky labels.
-- **Manifest**: `network` = epqs.nationalmap.gov, nova.astrometry.net, cdsarc.cds.unistra.fr, vizier.cfa.harvard.edu, raw.githubusercontent.com, www.pas.rochester.edu (catalog downloads on first use). No `features` (astro-id adapts at run time). `install --older-facet` omits `network`. Id unchanged (`astro-id`). Setup (JPG/RAW, offset, ±, timezone, save cut, sky-label view, export options) is saved automatically when changed and when solving; the location when confirmed.
+- **Manifest**: `network` = nova.astrometry.net (0.15.1: epqs.nationalmap.gov dropped with the elevation lookup), cdsarc.cds.unistra.fr, vizier.cfa.harvard.edu, raw.githubusercontent.com, www.pas.rochester.edu (catalog downloads on first use). No `features` (astro-id adapts at run time). `install --older-facet` omits `network`. Id unchanged (`astro-id`). Setup (JPG/RAW, offset, ±, timezone, save cut, sky-label view, export options) is saved automatically when changed and when solving; the location when confirmed.
 
 ## Review fixes (2026-11-12, 2ff5948, 94f60e4, fda6c53)
 - Per-photo ledger record in a `finally`; model D adopts `plugin_tags` sourced astro-id; ledger `legacy_tags` (schema 3).
@@ -189,7 +189,7 @@ Facet side: fix/review-all (merge 494539802), PLUGIN_MCP_REVIEW §3 tag model D.
 
 ## Library use, offline and photo input (2026-12-21, 0.15.0)
 - `solve_image` takes a file or the bytes of one, a time limit, a cancel event and the position the camera points at (`core.plate_solve` too, without the bytes). Arguments: [REFERENCE](REFERENCE.md#use-from-a-program). (#4)
-- `ASTRO_ID_OFFLINE=1` or `astro-id --offline <command>`: no download, no upload, no elevation or place lookup; a missing catalogue is named. (#5)
+- `ASTRO_ID_OFFLINE=1` or `astro-id --offline <command>`: no download, no upload, no place lookup (0.15.1: no elevation lookup exists any more); a missing catalogue is named. (#5)
 - A black or nearly black photo stops before ASTAP, and the message says why. (#6)
 - A solve that failed because of ASTAP itself says so, with ASTAP's exit code.
 - 16-bit, 32-bit and float gray photos solve; labeled copies of portrait photos are upright.

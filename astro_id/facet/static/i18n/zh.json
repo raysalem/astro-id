@@ -424,7 +424,6 @@
   "step1.no_place": "没有找到名为“{text}”的地点。请试试 Google Maps，然后粘贴坐标。",
   "step1.pick_place": "请选择地点：",
   "step1.not_listed": "没有列出？在 Google Maps 中搜索",
-  "step1.looking_elev": "正在查找海拔...",
   "step1.checking": "正在检查...",
   "step1.elev_unknown": "海拔未知",
   "step1.elev_m": "{m} 米",

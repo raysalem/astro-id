@@ -85,7 +85,7 @@ EXPORT_KEYS = ("lines", "scores", "legend")   # Export's plain-language options 
 # an add-on process running while the page is read from disk on every load, so after an update the page can be newer
 # than its server. The panel then asks the server to restart itself on the new code (api/restart, keeper.py); only
 # a server too old for that gets the one-line "click Stop, then Open". Bump both together.
-PAGE_VERSION = "2026-12-21.3"
+PAGE_VERSION = "2026-12-22.1"
 # 0.13.0: a local row's site rule (photoinfo.list_site) -> the photo list's gps_source word
 SITE_RULE_SOURCE = {"photo_file": "note", "folder_photo": "note", "xmp": "xmp", "exif_gps": "photo",
                     "folder": "folder-config"}
@@ -471,14 +471,6 @@ def _cut(v) -> int:
     return DEFAULT_MIN_CONFIDENCE if c is None else c
 
 
-def _elevation(lat: float, lon: float):
-    """Ground elevation for a site picked without one (USGS EPQS; None when it cannot be looked up)."""
-    from ..site import fetch_elevation
-
-    try:
-        return fetch_elevation(lat, lon, timeout=8)
-    except Exception:
-        return None
 LOOPBACK = {"127.0.0.1", "localhost", "[::1]"}
 ADDON_ID = "astro-id"
 BRIDGE_MARKER = "<!--ASTRO_BRIDGE-->"
@@ -651,7 +643,6 @@ class App:
         self.at = ""
         self.photos: dict[str, dict] = {}   # last listing, by Facet path
         self.loaded: dict | None = None     # what that listing is (loaded_meta), for a panel opened later
-        self.elevation = _elevation         # (lat, lon) -> metres or None; replaced in tests
         self.export_job: dict = {}          # the last Export run (progress for the panel)
         self._export_lock = threading.Lock()  # one export at a time: the check and the start are one step
         self.update = SelfUpdate(False)     # add-on worker mode replaces it (finish_addon)
@@ -678,6 +669,8 @@ class App:
                 "time_tolerance_min": d.get("time_tolerance_min"), "timezone": d.get("timezone"),
                 "solve_source": d.get("solve_source"), "solve_mode": d.get("solve_mode"), "site": d.get("site"),
                 "cull": d.get("cull"),
+                # 0.15.1 (B-P23): the site's position goes with the labels to Facet only when the folder says so
+                "share_site": d.get("share_site") is True,
                 "labeled_copies": labeled_copies(d), "sky_labels": sky_view(d.get("sky_labels")),
                 "min_confidence": _confidence(d.get("min_confidence")), "export": export_options(d.get("export")),
                 "clock_warning": d.get("clock_warning") if isinstance(d.get("clock_warning"), dict) else None,
@@ -807,7 +800,7 @@ class App:
                       "scores": bool(body.get("overlay_scores"))}
         opts = SessionOptions(offset=(body.get("offset") if body.get("offset") not in (None, "") else None),
                               tolerance_min=float(tol) if tol not in (None, "") else None,
-                              source=body.get("source") or None, tz=body.get("tz") or None,
+                              source=body.get("source") or None, tz=str(body.get("tz") or "").strip() or None,
                               solve_mode=body.get("solve_mode") or None,
                               site=body.get("site") or None, min_confidence=_cut(body.get("min_confidence")),
                               hints=hints, cull=body.get("cull") or None, overlay_dir=body.get("overlay_dir") or None,
@@ -1272,10 +1265,11 @@ class App:
             return None
         return d if isinstance(d, dict) else None
 
-    def save_album_config(self, album_id, setup: dict) -> bool:
-        """Merge ``setup`` into the album's saved setup (None values leave a key as it is); True when it changed."""
+    def save_album_config(self, album_id, setup: dict, drop: tuple = ()) -> bool:
+        """Merge ``setup`` into the album's saved setup (None values leave a key as it is; keys in ``drop`` are
+        removed); True when it changed."""
         cur = self.album_config(album_id) or {}
-        new = {**cur, **{k: v for k, v in setup.items() if v is not None}}
+        new = {k: v for k, v in {**cur, **{k: v for k, v in setup.items() if v is not None}}.items() if k not in drop}
         if new == cur:
             return False
         if callable(getattr(self.client, "save_album_setup", None)):
@@ -1395,9 +1389,8 @@ class App:
                 raise ValueError("no such album")
             name = names[album] or f"album {album}"
             scope_out = {"kind": "album", "album_id": album, "name": name}
+        # 0.15.1 (B-P24): the elevation is the one typed (or a Google Earth URL's); never looked up online, else unknown
         lat, lon, elev = parse_location(str(b.get("text") or ""))
-        if elev is None:
-            elev = self.elevation(lat, lon)
         confirm = bool(b.get("confirm"))
         # Standalone: a folder whose photos all keep their own site (the preview's "keep theirs") is left out of the
         # site file below, unless "also replace" is set; the source reports those folders.
@@ -1484,6 +1477,13 @@ class App:
         if "clock_camera" in b:                 # 0.12.19: the camera the clock offset is for; "" or None = all
             cam = b.get("clock_camera")
             extra["clock_camera"] = " ".join(cam.split())[:80] if isinstance(cam, str) and cam.strip() else None
+        # 0.15.1 (B-P21): the page always sends the Camera clock zone box; emptied, it removes the saved zone (it was
+        # read as "no change", so the old zone stayed). A caller that sends no "tz" changes nothing.
+        clear_tz = "tz" in b and not str(b.get("tz") or "").strip()
+        if clear_tz:
+            extra["timezone"] = None
+        if "share_site" in b:                   # 0.15.1 (B-P23): [settings] share_site; off = the key removed (default)
+            extra["share_site"] = True if b.get("share_site") is True else None
         sk = skip_choice(b.get("skip"))
         if sk is not None and self.grants:
             extra["skip"] = sk                       # standalone: photos marked "skip" / "solve anyway" (0.4.0)
@@ -1505,7 +1505,8 @@ class App:
                      "solve_mode": opts.solve_mode or None,
                      "labeled_copies": extra.get("labeled_copies"), "sky_labels": extra.get("sky_labels"),
                      "min_confidence": cut, "export": extra.get("export")}
-            out["album"] = {"album_id": int(b["album_id"]), "changed": self.save_album_config(b["album_id"], setup)}
+            out["album"] = {"album_id": int(b["album_id"]),
+                            "changed": self.save_album_config(b["album_id"], setup, ("timezone",) if clear_tz else ())}
         return out
 
     PHOTO_INFO_KEYS = ("notes", "time", "clock_offset", "timezone", "site")

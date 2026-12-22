@@ -1,7 +1,7 @@
 """Where and when a photo was taken, as the solver's checks need it."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 
@@ -11,6 +11,8 @@ class Site:
     lon: float
     elev_m: float = 0.0
     name: str | None = None
+    # 0.15.1 (B-P24): False when no elevation was given; the sums use 0 m, the words say "unknown" (never "0 m")
+    elev_known: bool = field(default=True, compare=False)
 
 
 def window(t: datetime, tol_min: float, steps: int = 5) -> list[datetime]:

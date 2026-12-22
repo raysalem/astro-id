@@ -54,8 +54,11 @@ def test_no_upload_offline(is_offline, uploads):
     assert uploads == [] and log == ["astrometry.net: skipped (offline)"]
 
 
-def test_no_elevation_or_place_lookup_offline(is_offline):
-    assert site.fetch_elevation(1.0, 2.0) is None
+def test_no_elevation_or_place_lookup_offline(is_offline, tmp_path):
+    # 0.15.1 (B-P24): no elevation lookup exists; `astro-id site` saves with no socket opened (the fixture checks)
+    assert not hasattr(site, "fetch_elevation")
+    answers = iter(["10, 20", "", "x", "", "y"])
+    assert site.run_site(tmp_path, ask=lambda q: next(answers), say=lambda m: None, open_browser=lambda s: None) == 0
     with pytest.raises(ValueError, match="offline"):
         site.geocode("some place")
 

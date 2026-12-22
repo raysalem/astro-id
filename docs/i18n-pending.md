@@ -290,3 +290,7 @@ Removed from all nine bundles: `local.setup_note` (replaced by `finfo.saved_in` 
 ## 0.15.0
 - `info.src_edit`: new, the info on the photo when its time is only the file's last change
 - `rule.t_edit`: new, a photo with only the time its file was last changed (0.15.0)
+
+## 0.15.1 Folder info site fixes (plan 2026-12-22-site-fixes)
+- `finfo.share_site`: new, Folder info checkbox: send the site's coordinates with the labels (B-P23)
+- `finfo.share_site_tip`: new, its one-line privacy tooltip (B-P23)

@@ -3,7 +3,7 @@ import json
 import pytest
 
 from astro_id.config import Site, parse_site, resolve
-from astro_id.site import merge_config, parse_epqs, parse_latlon, parse_maps_url, run_site
+from astro_id.site import merge_config, parse_latlon, parse_maps_url, run_site
 from conftest import read_cfg
 
 DMS = "32°36'23.0\"N 116°19'26.0\"W"
@@ -36,10 +36,12 @@ def test_maps_url_prefers_pin_over_view():
     assert parse_maps_url("no coords here") is None
 
 
-def test_parse_epqs():
-    assert parse_epqs({"value": "1101.27"}) == pytest.approx(1101.27)
-    assert parse_epqs({"value": -1000000}) is None
-    assert parse_epqs({}) is None
+def test_bp24_no_online_elevation_lookup_is_left():
+    """B-P24 (0.15.1): the USGS lookup is gone everywhere, not only for --site."""
+    import astro_id.site as S
+
+    for name in ("EPQS", "parse_epqs", "fetch_elevation"):
+        assert not hasattr(S, name)
 
 
 def test_merge_keeps_time_settings():
@@ -58,24 +60,41 @@ def _scripted(answers):
 
 
 def test_run_site_non_interactive(tmp_path):
-    rc = run_site(tmp_path, ask=_scripted(["https://www.google.com/maps/@32.6064,-116.3239,15z", "Dark Site",
+    rc = run_site(tmp_path, ask=_scripted(["https://www.google.com/maps/@45.5,7.25,15z", "1100", "Dark Site",
                                            "+2559d11h08m", "y"]),
-                  say=lambda m: None, open_browser=lambda s: None, elevation=lambda lat, lon: 1100.0)
+                  say=lambda m: None, open_browser=lambda s: None)
     assert rc == 0
     cfg = read_cfg(tmp_path / "astro-id.json")
     assert cfg["site"]["name"] == "Dark Site" and cfg["site"]["elev_m"] == 1100.0
     assert cfg["clock_offset"] == "+2559d11h08m"
-    # second run keeps the offset (no offset question) and falls back to a typed elevation
+    # second run keeps the offset (no offset question) and takes a typed elevation
     rc = run_site(tmp_path, ask=_scripted(["10, 20", "1500", "", "y"]), say=lambda m: None,
-                  open_browser=lambda s: None, elevation=lambda lat, lon: None)
+                  open_browser=lambda s: None)
     cfg = read_cfg(tmp_path / "astro-id.json")
     assert rc == 0 and cfg["site"] == {"name": "Dark Site", "lat": 10.0, "lon": 20.0, "elev_m": 1500.0}
     assert cfg["clock_offset"] == "+2559d11h08m"
 
 
+def test_bp24_site_command_elevation_is_typed_or_unknown(tmp_path, _isolated_last_site):
+    """B-P24 (0.15.1): `astro-id site` never asks the internet; a blank elevation is unknown (saved as none, said as
+    "unknown", never "0 m"), a typed one is kept, and a kept spot keeps the elevation typed before."""
+    said = []
+    rc = run_site(tmp_path, ask=_scripted(["45.5, 7.25", "", "Ridge", "+0m", "y"]), say=said.append,
+                  open_browser=lambda s: None)
+    cfg = read_cfg(tmp_path / "astro-id.toml")
+    assert rc == 0 and cfg["site"].get("elev_m") is None
+    assert any("elev unknown" in m for m in said) and not any(" 0 m" in m for m in said)
+    rc = run_site(tmp_path, ask=_scripted(["", "812m", "", "y"]), say=said.append, open_browser=lambda s: None)
+    assert rc == 0 and read_cfg(tmp_path / "astro-id.toml")["site"]["elev_m"] == 812.0
+    asked = []
+    run_site(tmp_path, ask=lambda q: (asked.append(q), {0: "", 1: "", 2: "", 3: "y"}[len(asked) - 1])[1],
+             say=lambda m: None, open_browser=lambda s: None)
+    assert "blank = 812 m" in asked[1] and read_cfg(tmp_path / "astro-id.toml")["site"]["elev_m"] == 812.0
+
+
 def test_run_site_declined_writes_nothing(tmp_path):
-    rc = run_site(tmp_path, ask=_scripted(["1, 2", "N", "", "n"]), say=lambda m: None,
-                  open_browser=lambda s: None, elevation=lambda a, b: 5.0)
+    rc = run_site(tmp_path, ask=_scripted(["1, 2", "", "N", "", "n"]), say=lambda m: None,
+                  open_browser=lambda s: None)
     assert rc == 1 and not (tmp_path / "astro-id.json").exists() and not (tmp_path / "astro-id.toml").exists()
 
 
@@ -155,8 +174,7 @@ def test_parse_location_rejects(bad):
 def _run(tmp_path, answers, opened=None, **kw):
     said = []
     rc = run_site(tmp_path, ask=_scripted(answers), say=said.append,
-                  open_browser=(opened.append if opened is not None else (lambda s: None)),
-                  elevation=lambda a, b: 100.0, **kw)
+                  open_browser=(opened.append if opened is not None else (lambda s: None)), **kw)
     return rc, said
 
 
@@ -169,7 +187,7 @@ def test_no_default_site_constant():
 def test_enter_alone_saves_nothing(tmp_path, _isolated_last_site):
     opened = []
     # Enter at the coordinates prompt is refused (asked again), then Enter at "Save?" declines: nothing written
-    rc, said = _run(tmp_path, ["", "", "5, 6", "", "", ""], opened)
+    rc, said = _run(tmp_path, ["", "", "5, 6", "", "", "", ""], opened)
     assert opened == [None]                       # the map opens on a neutral world view, not on any site
     assert rc == 1                                # Save? [y/N] answered blank = no
     assert not (tmp_path / "astro-id.toml").exists() and not _isolated_last_site.exists()
@@ -185,10 +203,10 @@ def test_neutral_map_url():
 def test_last_used_site_is_suggested(tmp_path):
     a, b = tmp_path / "a", tmp_path / "b"
     a.mkdir(); b.mkdir()
-    rc, _ = _run(a, ["10, 20", "Camp", "+0m", "y"])
+    rc, _ = _run(a, ["10, 20", "", "Camp", "+0m", "y"])
     assert rc == 0
     opened = []
-    rc, said = _run(b, ["", "", "+0m", "y"], opened)         # blank keeps the suggestion (= folder a's site)
+    rc, said = _run(b, ["", "", "", "+0m", "y"], opened)         # blank keeps the suggestion (= folder a's site)
     assert rc == 0 and (opened[0].lat, opened[0].lon, opened[0].name) == (10.0, 20.0, "Camp")
     cfg = read_cfg(b / "astro-id.json")
     assert (cfg["site"]["lat"], cfg["site"]["lon"], cfg["site"]["name"]) == (10.0, 20.0, "Camp")
@@ -197,15 +215,15 @@ def test_last_used_site_is_suggested(tmp_path):
 def test_folder_site_beats_last_used(tmp_path):
     a, b = tmp_path / "a", tmp_path / "b"
     a.mkdir(); b.mkdir()
-    _run(a, ["10, 20", "Camp", "+0m", "y"])
+    _run(a, ["10, 20", "", "Camp", "+0m", "y"])
     (b / "astro-id.json").write_text(json.dumps({"clock_offset": "", "site": {"name": "Own", "lat": 1, "lon": 2, "elev_m": 3}}))
     opened = []
-    _run(b, ["", "", "n"], opened)
+    _run(b, ["", "", "", "n"], opened)
     assert opened[0].name == "Own"
 
 
 def test_declined_save_does_not_remember(tmp_path, _isolated_last_site):
-    _run(tmp_path, ["10, 20", "Camp", "+0m", "n"])
+    _run(tmp_path, ["10, 20", "", "Camp", "+0m", "n"])
     assert not _isolated_last_site.exists()
 
 
@@ -249,3 +267,19 @@ def test_owner_2026_12_06_place_search_parses_nominatim_and_sends_only_the_text(
         site.geocode("grand palisades")
     with pytest.raises(ValueError, match="type a place name"):
         site.geocode("  ")
+
+
+def test_bp24_an_unknown_elevation_is_never_shown_as_0_m(tmp_path):
+    """B-P24 (0.15.1): a site with no elevation is computed at 0 m but reported as unknown: the site step the
+    viewer's Location tab reads carries no elev_m (the tab said "0 m"); a typed 0 stays 0."""
+    from types import SimpleNamespace
+
+    from astro_id.config import parse_site, site_from_dict
+    from astro_id.steps import site_step
+
+    for s in (parse_site("45.5,7.25"), site_from_dict({"lat": 45.5, "lon": 7.25})):
+        assert s.elev_m == 0.0 and s.elev_known is False
+        assert site_step(SimpleNamespace(site=s, site_rule="folder"))["data"].get("elev_m") is None
+    typed = site_from_dict({"lat": 45.5, "lon": 7.25, "elev_m": 0})
+    assert typed.elev_known and site_step(SimpleNamespace(site=typed, site_rule="folder"))["data"]["elev_m"] == 0
+    assert parse_site("45.5,7.25") == parse_site("45.5,7.25,0")      # the sums are the same

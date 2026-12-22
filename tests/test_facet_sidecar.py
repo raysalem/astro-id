@@ -454,7 +454,6 @@ def test_serve_flow_load_gps_solve_recull_review_tag(ui, fake, monkeypatch):
     assert [p["gps_source"] for p in d["photos"]] == ["facet-exif", "none"] and d["raw_companion_field"]
     assert d["photos"][0]["facet_link"].startswith(fake.url + "/photo?path=")
     # R-LOC: a location is set for the whole folder (two photos there have no GPS), after a check and one confirm
-    app.elevation = lambda lat, lon: None
     loc = {"scope": {"folder": ROOT}, "text": "https://www.google.com/maps/@32.61,-116.32,15z"}
     g = _req(url + "api/location", loc)
     assert (g["lat"], g["lon"], g["changed"], g["skipped"], g["confirmed"]) == (32.61, -116.32, 2, 1, False)

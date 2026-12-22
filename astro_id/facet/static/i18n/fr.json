@@ -424,7 +424,6 @@
   "step1.no_place": "Aucun lieu nommé « {text} » n’a été trouvé. Essayez Google Maps, puis collez les coordonnées.",
   "step1.pick_place": "Choisissez le lieu :",
   "step1.not_listed": "Pas dans la liste ? Chercher dans Google Maps",
-  "step1.looking_elev": "recherche de l’altitude...",
   "step1.checking": "vérification...",
   "step1.elev_unknown": "altitude inconnue",
   "step1.elev_m": "{m} m",

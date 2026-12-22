@@ -30,9 +30,9 @@ PERMISSIONS = ["photos.read", "tags.write", "annotations.write", "gps.write"]
 # permission refuses the whole manifest.
 CAPTURE_PERMISSION = "capture.write"
 SLOTS = ["sidebar", "import_hook"]
-# Every host the add-on's backend calls (grep "https://" in astro_id/): USGS elevation for a site's height, the
-# nova.astrometry.net fallback solver (only with ASTROMETRY_API_KEY), and the catalog downloads on first use.
-NETWORK = ["epqs.nationalmap.gov", "nova.astrometry.net", "cdsarc.cds.unistra.fr", "vizier.cfa.harvard.edu",
+# Every host the add-on's backend calls (grep "https://" in astro_id/): the nova.astrometry.net fallback solver (only
+# with ASTROMETRY_API_KEY) and the catalog downloads on first use. 0.15.1 (B-P24): no elevation lookup any more.
+NETWORK = ["nova.astrometry.net", "cdsarc.cds.unistra.fr", "vizier.cfa.harvard.edu",
            "raw.githubusercontent.com", "www.pas.rochester.edu"]
 
 

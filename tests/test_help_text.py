@@ -88,12 +88,12 @@ def test_exit_site(tmp_path):
     from astro_id.site import run_site
 
     assert run_site(tmp_path / "nope", say=lambda s: None) == 2
-    answers = iter(["32.6,-116.3", "", "", "n"])
-    assert run_site(tmp_path, ask=lambda q: next(answers), say=lambda s: None, open_browser=lambda s: None,
-                    elevation=lambda a, b: 100.0) == 1      # declined at Save?
-    answers = iter(["32.6,-116.3", "", "", "y"])
-    assert run_site(tmp_path, ask=lambda q: next(answers), say=lambda s: None, open_browser=lambda s: None,
-                    elevation=lambda a, b: 100.0) == 0
+    answers = iter(["10,20", "", "", "", "n"])
+    assert run_site(tmp_path, ask=lambda q: next(answers), say=lambda s: None,
+                    open_browser=lambda s: None) == 1      # declined at Save?
+    answers = iter(["10,20", "", "", "", "y"])
+    assert run_site(tmp_path, ask=lambda q: next(answers), say=lambda s: None,
+                    open_browser=lambda s: None) == 0
 
 
 def test_exit_session_and_cull(tmp_path, capsys):

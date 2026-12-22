@@ -631,6 +631,8 @@
         <button id="locApply" data-i18n="step1.save">Save location</button> <button class="secondary" id="locCancel" data-i18n="common.cancel">Cancel</button></div>
     </div>
     <div class="row" id="locOverwriteRow"><label class="small"><input type="checkbox" id="locOverwrite"> <span data-i18n="step1.overwrite">also replace GPS the camera recorded</span></label></div>
+    <!-- 0.15.1 (B-P23): share_site in astro-id.toml [settings], default off -->
+    <div class="row"><label class="small" title="Off: the site's coordinates stay on this computer. On: they go into the labels sent to Facet, where anyone who sees them can see where you were." data-i18n-title="finfo.share_site_tip"><input type="checkbox" id="shareSite"> <span data-i18n="finfo.share_site">Send the site's coordinates with the labels</span></label></div>
     <div><span id="locMsg" class="small"></span></div>
 
     <div id="s2" class="fsub">
@@ -860,7 +862,7 @@ $("langSel").onchange = () => {
 };
 // Must equal serve.py PAGE_VERSION. Facet reads this page from disk on every load but keeps the add-on process
 // running, so after an update the page can be newer than its server: the add-on then restarts itself (B.updatePlan).
-const PAGE_VERSION = "2026-12-21.3";
+const PAGE_VERSION = "2026-12-22.1";
 let serverStale = false;
 let updating = null;   // a Promise while Astro restarts itself on new code: every api() call waits for it
 async function api(path, body) {
@@ -1024,7 +1026,7 @@ function opts() {
   if (LOCAL && B.offsetMinutes(off) === null) off = goodOffset ? goodOffset.offset : "";   // T03: never send what cannot be read
   const o = {paths: selected(), offset: LOCAL && B.zeroOffset(off) ? "+00m" : off, tolerance_min: LOCAL && !(Number($("tol").value) >= 0) && goodOffset ? goodOffset.tol : $("tol").value,
              tz: $("tz").value.trim(), source: srcValue(), solve_mode: modeValue(), sky_labels: savedView(), notes: $("folderNotes").value.trim(),
-             min_confidence: saveCut(), export: exportOpts()};
+             share_site: $("shareSite").checked, min_confidence: saveCut(), export: exportOpts()};
   if (LOCAL) o.skip = {skip: [...skipNames], solve: [...solveNames]};
   if (!$("clockCamRow").hidden) o.clock_camera = $("clockCam").value;   // 0.12.19: the camera the offset is for
   if (loadedAlbum) o.album_id = loadedAlbum.id;
@@ -1660,7 +1662,7 @@ function loaded(d) {
     $("offset").value = LOCAL && B.zeroOffset(f.clock_offset) ? "" : (f.clock_offset || "");
     if (f.time_tolerance_min != null) $("tol").value = f.time_tolerance_min;
     clockCamSaved = (fcfg && fcfg.clock_camera) || f.clock_camera || "";
-    if (f.timezone) $("tz").value = f.timezone;
+    $("tz").value = f.timezone || (fcfg && fcfg.timezone) || "";   // 0.15.1 (B-P21): the box is the saved zone (an empty box clears it)
     if (f.solve_source === "raw" || f.solve_source === "jpg") document.querySelector(`input[name="src"][value="${f.solve_source}"]`).checked = true;
     setSolveMode(f.solve_mode);
     const sv = f.sky_labels || (fcfg && fcfg.sky_labels);
@@ -1891,8 +1893,8 @@ $("locCheck").onclick = async () => {
   const scope = locScope();
   $("locConfirm").hidden = true; locPending = null;
   if (!scope) { $("locMsg").innerHTML = `<span class="err">${esc(t("common.load_first"))}</span>`; return; }
-  // standalone: the wait is the elevation lookup on the internet; say so (finding L01)
-  $("locMsg").textContent = LOCAL ? t("step1.looking_elev") : t("step1.checking");
+  // 0.15.1 (B-P24): no elevation lookup on the internet any more (it was the standalone wait, finding L01)
+  $("locMsg").textContent = t("step1.checking");
   const body = {scope, text: $("locText").value, overwrite: $("locOverwrite").checked};
   try {
     const r = await api("api/location", body);
@@ -1901,9 +1903,14 @@ $("locCheck").onclick = async () => {
     $("locSummary").textContent = `${r.lat.toFixed(6)}, ${r.lon.toFixed(6)} · ${elev} · ${t(r.scope.kind === "album" ? "step1.kind_album" : "step1.kind_folder", {name: r.scope.name})} · ` +
       t("step1.will_get", {k: r.changed, n: r.photos}) + (r.skipped ? " " + t("step1.keep_theirs", {n: r.skipped}) : "");
     const fsite = Object.values(folders).map((c) => c && c.site).find((x) => x && x.lat != null);
-    if (!$("locName").value) $("locName").value = (fsite && fsite.name) || (state.last_site && state.last_site.name) || r.scope.name;
+    // 0.15.1 (B-P22 GUI run): a new spot never keeps the saved site's name (Save would give the new place the old name)
+    const sameSpot = (x) => x && x.lat != null && Math.abs(Number(x.lat) - r.lat) < 0.006 && Math.abs(Number(x.lon) - r.lon) < 0.006;
+    // a name the page filled in (the saved site's, the last site's, the scope's) follows the spot; a typed one stays
+    const filled = ["", fsite && fsite.name, state.last_site && state.last_site.name, r.scope.name];
+    if (filled.includes($("locName").value)) $("locName").value = (sameSpot(fsite) && fsite.name) || (sameSpot(state.last_site) && state.last_site.name) || r.scope.name;
     $("locConfirm").hidden = false; $("locMsg").textContent = "";
-    if (LOCAL) $("locName").focus();
+    // B-P34 (0.15.1): the caret at the start, so a long name shows its beginning, not its scrolled end
+    if (LOCAL) { $("locName").focus(); if ($("locName").setSelectionRange) { $("locName").setSelectionRange(0, 0); $("locName").scrollLeft = 0; } }
   } catch (e) { $("locMsg").innerHTML = `<span class="err">${esc(tx(e.message))}</span>` + (LOCAL ? swapHint($("locText").value, e.message) : ""); }
 };
 function swapHint(text, msg) {   // L01: "-116.3, 32.6" is a longitude first: say so
@@ -1955,9 +1962,11 @@ function drawFolderInfo(fcfg) {
   const file = fcfg.file ? String(fcfg.file).replace(/\\/g, "/") : "";
   $("infoFile").textContent = file ? t("finfo.saved_in", {file}) : t("finfo.not_saved");
   $("infoProblem").hidden = !fcfg.problem; $("infoProblem").textContent = fcfg.problem ? t("finfo.problem", {problem: fcfg.problem}) : "";
+  $("shareSite").checked = fcfg.share_site === true;   // 0.15.1 (B-P23): default off
   drawBodiesHint();
 }
 $("folderNotes").addEventListener("change", () => autosave());
+$("shareSite").addEventListener("change", () => autosave());
 
 /* --------------------------------------------------------------- step 2 --- */
 /* 0.12.19 (owner 2026-12-18, folder of 6 cameras on 6 nights: "different dates and times, and same offset"): a clock

@@ -200,7 +200,7 @@ def test_the_old_timeoffset_spelling_is_not_read(tmp_path):
 def test_a_site_flag_is_never_looked_up_online(tmp_path, monkeypatch):
     from astro_id import site as site_mod
 
-    monkeypatch.setattr(site_mod, "fetch_elevation", lambda *a, **k: pytest.fail("looked up online"))
+    assert not hasattr(site_mod, "fetch_elevation")         # 0.15.1 (B-P24): no lookup left anywhere
     fc = cfgmod.resolve(tmp_path, None, None, "32.7,-117.0")
     assert fc.site.elev_m == 0.0 and fc.site_rule == "flag"
     assert cfgmod.resolve(tmp_path, None, None, "32.7,-117.0,140").site.elev_m == 140.0

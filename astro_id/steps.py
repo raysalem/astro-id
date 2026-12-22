@@ -176,7 +176,8 @@ def site_step(fc) -> dict:
     # rounded position stays in ``data`` for the viewer's Location tab and is dropped from Copy solver notes
     return step("site", f"Site set{' ' + where if where else ''}: Sun, Moon and planets "
                         "computed from it and checked against the horizon", site_set=True, lat=_r(s.lat, 2),
-                lon=_r(s.lon, 2), elev_m=_r(getattr(s, "elev_m", None), 0), site_rule=rule)
+                lon=_r(s.lon, 2), elev_m=_r(getattr(s, "elev_m", None), 0) if getattr(s, "elev_known", True) else None,
+                site_rule=rule)
 
 
 # 0.13.0: the words for where a photo's time and site came from (config.resolve; CONTRACT "time_rule")

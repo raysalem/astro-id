@@ -28,7 +28,7 @@ def add_solve_parser(sub) -> None:
                    help="report cut used by consumers (default 65); JSON always lists every object")
     s.add_argument("--offset", help="camera clock offset added to EXIF time, e.g. +2559d11h08m")
     s.add_argument("--time-tolerance", help="time uncertainty, e.g. 15m (default 15m or astro-id.toml)")
-    s.add_argument("--site", help="lat,lon[,elev_m] (elevation is looked up on USGS EPQS when omitted)")
+    s.add_argument("--site", help="lat,lon[,elev_m] (no elevation = unknown, computed at 0 m; never looked up online)")
     s.add_argument("--time", help="true local time of a single photo, ISO-8601 (overrides EXIF + offset; "
                                   "time_source becomes 'facet')")
     s.add_argument("--timezone", help="IANA zone of the camera-local time (EXIF + offset) and of a naive --time "

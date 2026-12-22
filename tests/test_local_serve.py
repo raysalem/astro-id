@@ -648,15 +648,38 @@ def test_two_loads_the_older_one_finishing_last_does_not_replace_the_newer(srv, 
 
 
 def test_location_reports_the_folders_whose_photos_all_keep_their_site(srv):
-    """The write follows the preview's rule: a folder is left alone when every photo of it is skipped."""
+    """The write follows the preview's rule: in an album, a folder is left alone when every photo of it is skipped
+    (0.15.1, B-P22: a folder's own scope replaces its own site, see the next test)."""
     url, _app, (lib, _o, a, b, _c) = srv
     (lib / "astro-id.json").write_text(json.dumps({"site": {"name": "Own", "lat": 10.0, "lon": 20.0}}), encoding="utf-8")
     pre = _req(url + "api/photos", {"path_prefix": str(lib)})
     assert pre["photos"]
-    r = src(_app).set_location(1.0, 2.0, path_prefix=str(lib), dry_run=True)
-    assert r["kept_folders"] and r["changed"] == 0
-    r = src(_app).set_location(1.0, 2.0, path_prefix=str(lib), overwrite=True, dry_run=True)
-    assert r["kept_folders"] == [] and r["changed"] > 0
+    aid = _req(url + "api/local/albums", {"action": "create", "name": "Two", "paths": [str(a), str(b)]})["id"]
+    r = src(_app).set_location(1.0, 2.0, album_id=aid, dry_run=True)
+    assert r["kept_folders"] and (r["changed"], r["skipped"]) == (1, 1)
+    r = src(_app).set_location(1.0, 2.0, album_id=aid, overwrite=True, dry_run=True)
+    assert r["kept_folders"] == [] and r["changed"] == 2
+
+
+def test_bp22_a_folder_site_already_set_can_be_changed(srv, monkeypatch):
+    """B-P22 (0.15.1): a folder with a saved site got "0 of 1 will get this location (1 keep theirs)" and Save location
+    wrote nothing; the standalone page has no "also replace". A folder's own site is what its scope sets. B-P24: a
+    typed position without an elevation keeps it unknown, never looked up."""
+    import requests
+
+    # B-P33: the save waited on the USGS lookup (up to 8 s each for Preview and Save): nothing may go online now
+    monkeypatch.setattr(requests, "get", lambda *a, **k: pytest.fail("api/location went online"))
+    url, _app, (lib, _o, a, _b, _c) = srv
+    (lib / "astro-id.toml").write_text('[folder]\nsite = { name = "Old", lat = 10.0, lon = 20.0, elev_m = 5.0 }\n',
+                                       encoding="utf-8")
+    _req(url + "api/photos", {"path_prefix": str(lib)})
+    body = {"scope": {"folder": key(a).rsplit("/", 1)[0]}, "text": "45.5, 7.25", "name": "New"}
+    pre = _req(url + "api/location", body)
+    assert (pre["changed"], pre["skipped"], pre["elev"]) == (1, 0, None)
+    done = _req(url + "api/location", dict(body, confirm=True))
+    assert done["saved"]
+    site = read_cfg(lib / "astro-id.toml")["site"]
+    assert (site["lat"], site["lon"], site["name"], site.get("elev_m")) == (45.5, 7.25, "New", None)
 
 
 def test_owner_2026_12_14_rows_count_names_by_kind():
@@ -712,3 +735,59 @@ def test_owner_2026_12_14_a_photo_with_no_names_still_returns_its_debug_notes(tm
 
     src = inspect.getsource(serve.App.local_view)
     assert '"labels": None, "calibration": cal' in src
+
+
+def test_bp21_an_emptied_camera_clock_zone_is_removed(srv):
+    """B-P21 (0.15.1): emptying "Camera clock zone" in 1. Folder info saved nothing, so the old zone stayed in
+    astro-id.toml. A blank tz removes it (folder and album setup); a caller that sends no tz changes nothing."""
+    url, app, (lib, _o, a, b, _c) = srv
+    _req(url + "api/photos", {"path_prefix": str(lib)})
+    _req(url + "api/save-config", {"paths": [key(a)], "tz": "Europe/Rome"})
+    assert read_cfg(lib / "astro-id.toml")["timezone"] == "Europe/Rome"
+    _req(url + "api/save-config", {"paths": [key(a)], "offset": "+1h"})            # no tz key: kept
+    assert read_cfg(lib / "astro-id.toml")["timezone"] == "Europe/Rome"
+    _req(url + "api/save-config", {"paths": [key(a)], "tz": ""})                 # what the page sends
+    assert "timezone" not in read_cfg(lib / "astro-id.toml")
+    assert "timezone =" not in (lib / "astro-id.toml").read_text(encoding="utf-8")
+    aid = _req(url + "api/local/albums", {"action": "create", "name": "Z", "paths": [str(a), str(b)]})["id"]
+    _req(url + "api/save-config", {"paths": [key(a)], "album_id": aid, "tz": "UTC"})
+    assert app.album_config(aid)["timezone"] == "UTC"
+    _req(url + "api/save-config", {"paths": [key(a)], "album_id": aid, "tz": ""})
+    assert "timezone" not in (app.album_config(aid) or {})
+
+
+def test_bp23_share_site_is_a_folder_setting_saved_from_the_page(srv):
+    """B-P23 (0.15.1): Folder info's "Send the site with the labels" checkbox writes share_site under [settings]
+    (default off: off removes the key) and the folder listing reports it."""
+    url, _app, (lib, _o, a, _b, _c) = srv
+    d = _req(url + "api/photos", {"path_prefix": str(lib)})
+    assert all(c.get("share_site") is False for c in d["folders"].values() if c)
+    _req(url + "api/save-config", {"paths": [key(a)], "share_site": True})
+    text = (lib / "astro-id.toml").read_text(encoding="utf-8")
+    assert "share_site = true" in text and text.index("[settings]") < text.index("share_site")
+    assert read_cfg(lib / "astro-id.toml")["share_site"] is True
+    d = _req(url + "api/photos", {"path_prefix": str(lib)})
+    assert any(c and c.get("share_site") is True for c in d["folders"].values())
+    _req(url + "api/save-config", {"paths": [key(a)], "share_site": False})
+    assert "share_site" not in read_cfg(lib / "astro-id.toml")
+    from astro_id import config as cfgmod
+    assert cfgmod.resolve(lib, None, None, None).share_site is False
+
+
+def test_bp32_a_photo_with_its_own_gps_is_counted_as_keeping_it(srv):
+    """B-P32 (0.15.1, panel-polish GUI run): on a folder where one photo records GPS, Save location said "0 kept their
+    own" while the status said "1 with their own GPS". The photo's own position outranks a folder site in the solve,
+    so the preview and the save count it as kept; the folder site is still written for the others. The same site
+    again changes nothing."""
+    from test_local_source import _gps_jpg
+    url, _app, (lib, _o, a, _b, _c) = srv
+    _gps_jpg(lib / "phone.jpg", lat=(45, 30, 0), lon=(7, 15, 0), alt=900.0)
+    _req(url + "api/photos", {"path_prefix": str(lib)})
+    body = {"scope": {"folder": key(a).rsplit("/", 1)[0]}, "text": "46.1, 8.4", "name": "Ridge"}
+    pre = _req(url + "api/location", body)
+    assert (pre["changed"], pre["skipped"], pre["photos"]) == (1, 1, 2)
+    done = _req(url + "api/location", dict(body, confirm=True))
+    assert (done["changed"], done["skipped"]) == (1, 1) and done["saved"]
+    assert read_cfg(lib / "astro-id.toml")["site"]["lat"] == 46.1
+    again = _req(url + "api/location", body)
+    assert (again["changed"], again["skipped"]) == (0, 1)

@@ -440,7 +440,6 @@
  "step1.no_place": "No place called \"{text}\" was found. Try Google Maps, then paste the coordinates.",
  "step1.pick_place": "Pick the place:",
  "step1.not_listed": "Not listed? Search Google Maps",
- "step1.looking_elev": "looking up the elevation...",
  "step1.checking": "checking...",
  "step1.elev_unknown": "elevation unknown",
  "step1.elev_m": "{m} m",
@@ -915,6 +914,8 @@
  "finfo.notes": "Notes",
  "finfo.notes_ph": "where, when, what (saved with the folder)",
  "finfo.site": "Site",
+ "finfo.share_site": "Send the site's coordinates with the labels",
+ "finfo.share_site_tip": "Off: the site's coordinates stay on this computer. On: they go into the labels sent to Facet, where anyone who sees them can see where you were.",
  "finfo.open": "Folder info",
  "finfo.bodies": {
   "one": "{n} photo shows the Sun, Moon or a planet: its names need the right time and place.",

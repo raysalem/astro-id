@@ -131,7 +131,7 @@ def test_install_writes_only_the_manifest(tmp_path, monkeypatch):
     assert "url" not in doc["ui"]                                         # start and ui.url are exclusive
     assert re.match(r"^[a-z0-9][a-z0-9_-]*$", doc["id"])                  # Facet's annotation source id shape
     # model D: the hosts the backend calls; no `features` (astro-id adapts to what `status` reports)
-    assert "epqs.nationalmap.gov" in doc["network"] and "nova.astrometry.net" in doc["network"]
+    assert "epqs.nationalmap.gov" not in doc["network"] and "nova.astrometry.net" in doc["network"]  # B-P24
     assert "features" not in doc
     assert "network" not in I.manifest(uv, REPO, older_facet=True)        # an older Facet refuses unknown keys
     # idempotent re-install, then uninstall removes the manifest and its folder only
@@ -369,7 +369,6 @@ def test_thumbnails_only_for_the_current_set_through_the_backend(fake, addon):
 
 def test_location_is_set_for_a_folder_after_one_confirm(fake, addon, tmp_path):
     req, app, _ = addon
-    app.elevation = lambda lat, lon: 1234.0
     req("POST", "/ui/api/scope", {"kind": "import", "run_id": "7", "category": ""})
     earth = "https://earth.google.com/web/@32.6064,-116.3239,1103.5a,780d,35y,0h,0t,0r"
     st, _, d = req("POST", "/ui/api/location", {"scope": {"folder": ROOT}, "text": earth})
@@ -387,9 +386,9 @@ def test_location_is_set_for_a_folder_after_one_confirm(fake, addon, tmp_path):
     assert a["path_prefix"] == ROOT and a["album_id"] is None and a["overwrite"] is False
     st, _, s = req("GET", "/ui/api/state")
     assert s["last_site"] == {"name": "TDS", "lat": 32.6064, "lon": -116.3239, "elev_m": 1103.5}
-    # overwrite replaces camera GPS too; a typed decimal without elevation looks it up
+    # overwrite replaces camera GPS too; a typed decimal without elevation stays unknown (B-P24: never looked up)
     st, _, d = req("POST", "/ui/api/location", {"scope": {"folder": ROOT}, "text": "32.7, -116.4", "overwrite": True})
-    assert d["elev"] == 1234.0 and d["changed"] == 3
+    assert d["elev"] is None and d["changed"] == 3
     assert not any(c[1] == "/api/photo/gps" for c in fake.calls)                  # never the per-photo route
 
 
@@ -428,7 +427,6 @@ def test_location_saves_the_folder_site_for_solving(tmp_path):
         server, box, aenv = SV.build_addon(args, addon_env(fake))
         try:
             app = SV.finish_addon(args, box, aenv)
-            app.elevation = lambda lat, lon: None
             app.scope({}, {"kind": "import", "run_id": "3"})
             r = app.location({}, {"scope": {"folder": root}, "text": "32.6, -116.3", "confirm": True, "name": "TDS"})
             # add-on mode: the site goes to the folder's entry in the data home, seeded from the file beside the
@@ -914,7 +912,6 @@ def test_addon_mode_leaves_the_photo_folder_unchanged(tmp_path, monkeypatch):
         try:
             app = SV.finish_addon(args, box, aenv)
             assert cfgmod.data_home() == data
-            app.elevation = lambda lat, lon: 1000.0
             d = app.scope({}, {"kind": "import", "run_id": "3"})
             # before any save: the old file beside the photos is read (read only)
             assert d["folders"][root]["file"] == f"{root}/astro-id.json"

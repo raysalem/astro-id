@@ -40,7 +40,7 @@ def test_site_without_elevation_is_never_looked_up(monkeypatch):
     """0.13.2 (review 2026-12-21): elevation is optional, default 0 m, never fetched online."""
     import astro_id.site as site_mod
 
-    monkeypatch.setattr(site_mod, "fetch_elevation", lambda lat, lon: pytest.fail("looked up online"))
+    assert not hasattr(site_mod, "fetch_elevation")         # 0.15.1 (B-P24): no lookup left anywhere
     assert resolve(P, None, None, "32.6064,-116.3239").site.elev_m == 0.0
     assert resolve(P, None, None, "32.6064,-116.3239,50").site.elev_m == 50
 

@@ -666,12 +666,13 @@ test("U01 (round 2): after Undo the standalone page says to plate solve again, n
   assert.equal(mk(false).undoScope(), "ticked");
 });
 
-test("L01 (round 2): the location wait names the elevation lookup; a swapped lat/lon gets a hint; Enter previews and saves", () => {
+test("L01 (round 2): the location wait says checking (0.15.1: no elevation lookup); a swapped lat/lon gets a hint; Enter previews and saves", () => {
   const swapHint = new Function("esc", between("function swapHint(text, msg)", '$("locText").addEventListener') + "\nreturn swapHint;")(esc);
   assert.match(swapHint("-116.3239, 32.6064", "latitude out of range"), /Latitude comes first: did you mean 32\.6064, -116\.3239\?/);
   assert.equal(swapHint("32.6, -116.3", "latitude out of range"), "");
-  assert.match(html, /LOCAL \? t\("step1\.looking_elev"\) : t\("step1\.checking"\)/);
-  assert.equal(en["step1.looking_elev"], "looking up the elevation...");
+  // 0.15.1 (B-P24): no elevation lookup on the internet any more, so the wait is a plain check
+  assert.match(html, /\$\("locMsg"\)\.textContent = t\("step1\.checking"\);/);
+  assert.ok(!html.includes("looking_elev") && !("step1.looking_elev" in en));
   assert.match(html, /\$\("locText"\)\.addEventListener\("keydown", \(e\) => \{ if \(e\.key === "Enter" && LOCAL\)/);
 });
 
@@ -1049,4 +1050,35 @@ test("0.13.3 (gui-tester recheck of 0.13.2): Clear in the Time or Location tab s
     assert.match(el.pSaved.innerHTML, /Cleared: this photo uses the folder&#39;s settings again\. Solve again to use it\./);
     assert.doesNotMatch(el.pSaved.innerHTML, /Saved in/);
   }
+});
+
+
+test("B-P23 (0.15.1): Folder info has a share_site checkbox, off by default, with a privacy tooltip, saved by opts()", () => {
+  const box = between('<h3 class="fhead" data-i18n="finfo.site">', '<div id="s2" class="fsub">');
+  assert.match(box, /<input type="checkbox" id="shareSite">/);
+  assert.ok(!/id="shareSite"[^>]*checked/.test(box), "default off");
+  assert.match(box, /data-i18n-title="finfo\.share_site_tip"/);
+  assert.match(en["finfo.share_site_tip"], /stay on this computer/);
+  assert.ok(!en["finfo.share_site_tip"].includes("\n"));
+  assert.match(html, /share_site: \$\("shareSite"\)\.checked/);
+  assert.match(html, /\$\("shareSite"\)\.checked = fcfg\.share_site === true;/);
+  assert.match(html, /\$\("shareSite"\)\.addEventListener\("change", \(\) => autosave\(\)\)/);
+});
+
+test("B-P21 (0.15.1): the Camera clock zone box shows the saved zone or nothing, and its emptied value is sent", () => {
+  assert.match(html, /\$\("tz"\)\.value = f\.timezone \|\| \(fcfg && fcfg\.timezone\) \|\| "";/);
+  assert.match(html, /tz: \$\("tz"\)\.value\.trim\(\)/);
+  assert.match(html, /for \(const id of \["offset", "tol", "tz"\]\) \$\(id\)\.addEventListener\("change"/);
+});
+
+test("B-P22 (0.15.1, GUI run): previewing a new spot over a saved site does not keep the saved site's name", () => {
+  const src = between('$("locCheck").onclick = async () => {', "function swapHint(");
+  assert.match(src, /const filled = \["", fsite && fsite\.name, state\.last_site && state\.last_site\.name, r\.scope\.name\];/);
+  assert.match(src, /if \(filled\.includes\(\$\("locName"\)\.value\)\)/);
+  assert.match(src, /\(sameSpot\(fsite\) && fsite\.name\) \|\| \(sameSpot\(state\.last_site\) && state\.last_site\.name\) \|\| r\.scope\.name/);
+});
+
+test("B-P34 (0.15.1): the Site name box shows the start of a long name after Preview", () => {
+  const src = between('$("locCheck").onclick = async () => {', "function swapHint(");
+  assert.match(src, /\$\("locName"\)\.focus\(\); if \(\$\("locName"\)\.setSelectionRange\) \{ \$\("locName"\)\.setSelectionRange\(0, 0\); \$\("locName"\)\.scrollLeft = 0; \}/);
 });

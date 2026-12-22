@@ -20,7 +20,6 @@ from .config import CONFIG_NAME, Site, find_config, load_config, site_from_dict,
 from .timeutil import parse_offset
 
 LAST_SITE_FILE = "last_site.json"   # in the per-user data folder (data.cache_dir): the site last saved on this machine
-EPQS = "https://epqs.nationalmap.gov/v1/json?x={lon}&y={lat}&units=Meters&wkid=4326"
 
 _NUM = r"[-+]?\d{1,3}(?:\.\d+)?"
 _DMS = re.compile(
@@ -148,28 +147,6 @@ def maps_url(site: Site | None) -> str:
     return f"https://www.google.com/maps/@{site.lat:.5f},{site.lon:.5f},15z/data=!3m1!1e3"
 
 
-def parse_epqs(payload: dict) -> float | None:
-    v = payload.get("value")
-    try:
-        v = float(v)
-    except (TypeError, ValueError):
-        return None
-    return None if v < -1000 else v  # EPQS returns -1000000 outside coverage
-
-
-def fetch_elevation(lat: float, lon: float, timeout: int = 20) -> float | None:
-    import requests
-
-    if offline():
-        return None
-    try:
-        r = requests.get(EPQS.format(lat=lat, lon=lon), timeout=timeout)
-        r.raise_for_status()
-        return parse_epqs(r.json())
-    except Exception:
-        return None
-
-
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 GEOCODE_AGENT = "astro-id/plate-solve (place search)"   # Nominatim's policy: name the application; nothing personal
 
@@ -245,8 +222,8 @@ def open_maps(site: Site | None) -> None:
 
 
 def run_site(folder: Path, ask: Callable[[str], str] = input, say: Callable[[str], None] = print,
-             open_browser: Callable[[Site | None], None] = open_maps,
-             elevation: Callable[[float, float], float | None] = fetch_elevation) -> int:
+             open_browser: Callable[[Site | None], None] = open_maps) -> int:
+    """0.15.1 (B-P24): the elevation is never looked up online; it is typed, or unknown (never 0 m by itself)."""
     folder = Path(folder)
     if not folder.is_dir():
         say(f"not a folder: {folder}")
@@ -277,17 +254,18 @@ def run_site(folder: Path, ask: Callable[[str], str] = input, say: Callable[[str
             break
         except ValueError as exc:
             say(f"  {exc}")
-    elev = elevation(lat, lon)
-    if elev is None:
-        while True:
-            e = ask("Elevation lookup failed. Elevation in meters (blank = 0): ").strip()
-            try:
-                elev = float(e) if e else 0.0
-                break
-            except ValueError:
-                say("  enter a number")
-    else:
-        say(f"Elevation (USGS): {elev:.0f} m")
+    # the saved site's own typed elevation stays when the spot is kept (Site reads a missing one as 0 m: not that)
+    raw = existing.get("site") if isinstance(existing.get("site"), dict) else {}
+    keep = raw.get("elev_m") if current is not None and (lat, lon) == (current.lat, current.lon) else None
+    keep = float(keep) if isinstance(keep, (int, float)) and not isinstance(keep, bool) else None
+    while True:
+        hint = f"blank = {keep:.0f} m" if keep is not None else "blank = unknown"
+        e = ask(f"Elevation in metres, optional ({hint}): ").strip().lower().removesuffix("m").strip()
+        try:
+            elev = float(e) if e else keep
+            break
+        except ValueError:
+            say("  enter a number, or leave it blank")
     default_name = (current.name if current else "") or ""
     name = ask(f"Site name [{default_name}]: ").strip() or default_name or "site"
     offset = None
@@ -301,7 +279,8 @@ def run_site(folder: Path, ask: Callable[[str], str] = input, say: Callable[[str
             except ValueError as exc:
                 say(f"  {exc}")
     site = Site(lat, lon, elev, name)
-    say(f"\n  name {site.name}\n  lat  {lat:.6f}\n  lon  {lon:.6f}\n  elev {elev:.0f} m\n  file {path}")
+    elev_text = "unknown" if elev is None else f"{elev:.0f} m"
+    say(f"\n  name {site.name}\n  lat  {lat:.6f}\n  lon  {lon:.6f}\n  elev {elev_text}\n  file {path}")
     if ask("Save? [y/N] ").strip().lower() not in ("y", "yes"):
         say("Not saved.")
         return 1

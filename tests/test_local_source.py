@@ -261,13 +261,11 @@ def test_set_location_writes_folder_site(lib):
     s = src(db, folder)
     (folder / "astro-id.json").write_text(json.dumps({"timezone": "UTC", "site": {"name": "Spot", "lat": 1, "lon": 2,
                                                                                  "elev_m": 9}}), encoding="utf-8")
+    # 0.15.1 (B-P22): the folder's own site is what its scope sets: replaced without "overwrite" (was: skipped)
+    r = s.set_location(10.5, 20.5, path_prefix=str(folder), dry_run=True)
+    assert r["changed"] == 1 and r["skipped"] == 0 and r["dry_run"] is True and r["scope"] == {"path_prefix": str(folder)}
+    assert read_cfg(folder / "astro-id.json")["site"]["lat"] == 1
     r = s.set_location(10.5, 20.5, path_prefix=str(folder))
-    assert r["changed"] == 0 and r["skipped"] == 1 and r["scope"] == {"path_prefix": str(folder)}   # a only
-    assert read_cfg(folder / "astro-id.json")["site"]["lat"] == 1
-    r = s.set_location(10.5, 20.5, path_prefix=str(folder), overwrite=True, dry_run=True)
-    assert r["changed"] == 1 and r["dry_run"] is True
-    assert read_cfg(folder / "astro-id.json")["site"]["lat"] == 1
-    r = s.set_location(10.5, 20.5, path_prefix=str(folder), overwrite=True)
     cfg = read_cfg(folder / "astro-id.json")
     assert r["changed"] == 1 and cfg["site"] == {"name": "Spot", "lat": 10.5, "lon": 20.5} and cfg["timezone"] == "UTC"
     sub = folder / "sub"

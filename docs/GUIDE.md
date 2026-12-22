@@ -365,8 +365,11 @@ a warning, its stars stay named, and the Sun, Moon and planets stay held until y
 
 Give a site in 1. Folder info, with `--site lat,lon[,elev_m]`, or with `uv run astro-id site <folder>` (it opens
 Google Maps; right-click the spot, copy the coordinates, paste them). An estimate is enough. The elevation is
-optional: a site picked in 1. Folder info or with `astro-id site` offers the USGS lookup (US only); a `--site` without
-one is at 0 m and is never looked up (0.13.2).
+optional: type it after the coordinates (`lat, lon, elev`), or a Google Earth URL carries it; without one it is
+unknown, computed at 0 m, and never looked up online (0.15.1).
+
+Tick **Send the site's coordinates with the labels** in 1. Folder info only if you want the position in the labels
+sent to Facet (`share_site`, off by default): anyone who sees those labels can then see where you were.
 
 A photo that records its own GPS (a phone, a camera with GPS or a phone link) is solved at that position, with the
 altitude it records (else 0 m; a photo's own position is never looked up online). The folder's site is for the
@@ -640,8 +643,6 @@ Tickets go to the [astro-id Issues page on GitHub](https://github.com/raysalem/a
   `ASTRO_ID_OFFLINE=1`, blocks everything in the next list that astro-id itself sends or downloads.
 - **What goes online, and only when you use it:**
   - the first-run catalog downloads (and the ASTAP files you install yourself);
-  - the elevation lookup when you pick a US site without an elevation in 1. Folder info or `astro-id site`: the
-    coordinates go to the USGS (a photo's own GPS and a `--site` are never sent: 0 m without one);
   - the position sent to Facet with the sky labels: never, unless the folder says `share_site = true` (the
     `capture` block then carries it; otherwise only where the site came from);
   - a place name typed in 1. Folder info: only the typed text goes to OpenStreetMap;
@@ -797,7 +798,6 @@ astro-id stands on the work of others. Full credits and terms: [THIRD_PARTY_NOTI
 | NASA NSSDCA | Apollo landing-site positions |
 | NASA's Scientific Visualization Studio | the four Moon test frames |
 | The [Astrometry.net](https://astrometry.net/) project | the optional fallback solver |
-| USGS, The National Map | site elevations in the US |
 | The Python libraries: astropy, numpy, scipy, skyfield, pillow, rawpy (LibRaw), requests, timezonefinder, tzdata, mcp | everything in between |
 
 If you publish labeled copies, credit Stellarium for the figures and OpenNGC for the deep-sky names.

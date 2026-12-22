@@ -57,7 +57,7 @@ uv run astro-id --version         # the version id, the same as the page header 
 Exit codes of every command: [CONTRACT.md](../CONTRACT.md#exit-codes-read-from-the-code-that-returns-them).
 
 **Offline.** `ASTRO_ID_OFFLINE=1`, or `--offline` before the command, blocks everything that uses the internet: the
-catalogue downloads, the upload to nova.astrometry.net and the elevation and place lookups. (`0`, `false`, `no`, `off`
+catalogue downloads, the upload to nova.astrometry.net and the place lookup (there is no elevation lookup, 0.15.1). (`0`, `false`, `no`, `off`
 or empty = not offline.) A catalogue file that is missing is named in the error: run `astro-id setup` once with the
 internet on. A Facet library and the `astro-id serve` page are not affected. `astro-id check --offline`, after the
 command, skips only the internet check, as before.
@@ -87,7 +87,7 @@ One optional, plain-text TOML file per folder (`[folder]`: `notes`, `site`, `tim
 plus `camera_time`, a copy of the camera's time). Examples of both, and the one rule for which time and site are
 used, are in the [user guide](GUIDE.md#remember-it-one-file-per-folder-one-file-per-photo) and
 [CONTRACT](../CONTRACT.md#folder-and-photo-info-files-never-in-the-repo).
-An XMP sidecar (`<photo>.JPG.xmp`, `<photo>.xmp`) is read for its capture time, GPS and description, never written. A Facet-exported sidecar (`facet:DateState`, `facet:CameraDateTimeOriginal`, `facet:TimeCorrection` / `facet:TimeCorrectionSeconds`) gives the corrected time, trusted only while it still equals the camera time plus the correction, and keeps the camera time for display. `photoshop:DateCreated` is a lower fallback, read only in a Facet-written sidecar and only as a full date and time that is not midnight (0.13.2: a date alone is never a capture time). Folder setting `share_site = true` (default off) puts the position into the `capture` block sent to Facet (CONTRACT "capture"). `timezone` takes an IANA name, `UTC` or a fixed offset (`+02:00`). `astro-id facet install --capture-write` adds Facet's `capture.write` permission (PLUGIN_BOUNDARY v0.6.12) so "Set for this photo" writes the time and position to Facet; leave it off for a Facet without it (an unknown permission refuses the manifest).
+An XMP sidecar (`<photo>.JPG.xmp`, `<photo>.xmp`) is read for its capture time, GPS and description, never written. A Facet-exported sidecar (`facet:DateState`, `facet:CameraDateTimeOriginal`, `facet:TimeCorrection` / `facet:TimeCorrectionSeconds`) gives the corrected time, trusted only while it still equals the camera time plus the correction, and keeps the camera time for display. `photoshop:DateCreated` is a lower fallback, read only in a Facet-written sidecar and only as a full date and time that is not midnight (0.13.2: a date alone is never a capture time). Folder setting `share_site = true` (default off; the Folder info checkbox "Send the site's coordinates with the labels", 0.15.1) puts the position into the `capture` block sent to Facet (CONTRACT "capture"). `timezone` takes an IANA name, `UTC` or a fixed offset (`+02:00`). `astro-id facet install --capture-write` adds Facet's `capture.write` permission (PLUGIN_BOUNDARY v0.6.12) so "Set for this photo" writes the time and position to Facet; leave it off for a Facet without it (an unknown permission refuses the manifest).
 A folder with only an older `astro-id.json` is read as before; the first save writes `astro-id.toml` and renames
 the JSON to `astro-id.json.bak`. A file that does not parse is never overwritten.
 
@@ -107,8 +107,8 @@ effect with it: every photo keeps the folder-wide "clock right". Offsets read li
 
 `astro-id site <folder>` opens Google Maps in Chrome at the folder's site (a neutral world view when none is
 known), asks you to paste
-`lat, lon` (right-click the spot in Maps and click the first line to copy it) or a Maps URL, looks up
-the elevation from USGS EPQS (US only; you are asked otherwise), asks for a name, confirms, and
+`lat, lon` (right-click the spot in Maps and click the first line to copy it) or a Maps URL, asks for the
+elevation in metres (optional: blank = unknown, never looked up online; 0.15.1), asks for a name, confirms, and
 writes/merges `astro-id.toml` (keeping any clock offset, tolerance and timezone already there). The suggested
 site is the folder's own, else the last site saved on this machine (`last_site.json` in the data folder, written
 only after a confirmed save); with neither it suggests nothing and asks for coordinates. No default site is ever

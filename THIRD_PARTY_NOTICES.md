@@ -115,13 +115,6 @@ Licenses were checked on each source's own page on 2026-11-15.
 - **Terms:** the service's own terms apply. Reference: Lang, D., Hogg, D. W., Mierle, K., Blanton, M., Roweis, S.
   (2010), *Astrometry.net: Blind astrometric calibration of arbitrary astronomical images*, AJ 139, 1782.
 
-### USGS Elevation Point Query Service
-
-- **Used for:** the elevation of an observing site in the United States (`astro-id site` and the panel's location step).
-- **By:** U.S. Geological Survey, The National Map. https://epqs.nationalmap.gov/
-- **License:** U.S. public domain. Credit: U.S. Geological Survey.
-  https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits
-
 ### Google Maps and Google Earth
 
 The site picker and the panel open Google Maps or Google Earth in your browser so you can find a location. astro-id
