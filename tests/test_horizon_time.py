@@ -18,10 +18,10 @@ import pytest
 
 import test_synthetic as T
 from test_synthetic import stub_astap  # noqa: F401  (fixture)
-from astro_id import confidence as C
 from astro_id import data, solve
 from astro_id.identify import SKY_BELOW_DEG, altitude_window, identify, sky_check
 from astro_id.timeutil import format_offset, parse_offset, window
+from conftest import read_cfg
 
 WRONG_CAMERA = "2019:11:05 18:17:40"   # example 05's camera clock: Leo is far below the horizon then
 OFFSET = format_offset(T.T_TRUE.replace(tzinfo=None) - datetime(2019, 11, 5, 18, 17, 40))
@@ -68,7 +68,7 @@ def test_site_and_wrong_clock_keeps_every_solved_object(wrong_clock_dir, stub_as
     assert hint["code"] == "sky_below_horizon" and hint["field_alt_deg"] < -20 and hint["stars_below_fraction"] > 0.9
     assert hint["time"].startswith("2019-11-05T18:17:40")
     assert any("sky was below the horizon" in w and "clock or the site is probably wrong" in w for w in site["warnings"])
-    assert all(o["confidence"] <= C.EXIF_TIME_CAP for o in _bodies(site))   # planets per the caps
+    assert all(o.get("held") == "clock" and not o["taggable"] for o in _bodies(site))   # held, not tagged
 
 
 def test_confirmed_but_wrong_offset_is_caught_too(wrong_clock_dir, stub_astap, capsys, monkeypatch):
@@ -78,7 +78,7 @@ def test_confirmed_but_wrong_offset_is_caught_too(wrong_clock_dir, stub_astap, c
     site = _solve(capsys, monkeypatch, p, "--offset", "+0m", "--site", SITE)
     assert site["time_source"] == "config" and site["time_hint"]["code"] == "sky_below_horizon"
     assert _solved_by_plate(site) == _solved_by_plate(nosite)
-    assert all(o["confidence"] <= C.EXIF_TIME_CAP for o in _bodies(site))
+    assert all(o.get("held") == "clock" and not o["taggable"] for o in _bodies(site))
     assert not any("no clock offset" in w for w in site["warnings"])
     assert any("sky was below the horizon" in w for w in site["warnings"])
 
@@ -98,7 +98,7 @@ def test_no_site_wrong_clock_unchanged(wrong_clock_dir, stub_astap, capsys, monk
     fr = _solve(capsys, monkeypatch, wrong_clock_dir / "SYN0005.JPG")
     assert fr["time_hint"] is None and not any("horizon at the recorded time" in w for w in fr["warnings"])
     assert any("no site" in w for w in fr["warnings"]) and any("no clock offset" in w for w in fr["warnings"])
-    assert all(o["confidence"] <= C.EXIF_TIME_CAP for o in _bodies(fr))
+    assert all(o.get("held") == "clock" or o.get("placed") == "photo" for o in _bodies(fr))
 
 
 # ---------------------------------------------------------------- the pieces
@@ -136,8 +136,11 @@ def test_time_fit_reports_frames_whose_sky_was_below_the_horizon():
 
 
 def test_panel_time_step_shows_the_clock_hint():
-    html = (Path(__file__).parents[1] / "astro_id" / "facet" / "static" / "index.html").read_text(encoding="utf-8")
-    assert "This photo's sky was below the horizon at the camera's time: the clock is probably wrong. Set the offset, or use Auto." in html
+    static = Path(__file__).parents[1] / "astro_id" / "facet" / "static"
+    html = (static / "index.html").read_text(encoding="utf-8")
+    en = (static / "i18n" / "en.json").read_text(encoding="utf-8")   # the page's English words (docs/DETAILS.md "Panel words")
+    assert "This photo's sky was below the horizon at the camera's time: the clock is probably wrong. Set the offset, or use Auto." in en
+    assert 't("auto.below")' in html
     assert "tf.sky_below" in html
 
 
@@ -148,7 +151,7 @@ def _astap_ready() -> bool:
 
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
-needs_astap = pytest.mark.skipif(not _astap_ready() or not (EXAMPLES / "astro-id.json").exists(),
+needs_astap = pytest.mark.skipif(not _astap_ready() or not (EXAMPLES / "astro-id.toml").exists(),
                                  reason="ASTAP with the W08 database (and examples/) is not installed")
 
 
@@ -159,8 +162,8 @@ def example_solves(tmp_path_factory):
     from astro_id import pipeline
 
     d = tmp_path_factory.mktemp("ex")
-    shutil.copy(EXAMPLES / "astro-id.json", d / "astro-id.json")
-    cfg = json.loads((EXAMPLES / "astro-id.json").read_text(encoding="utf-8"))
+    shutil.copy(EXAMPLES / "astro-id.toml", d / "astro-id.toml")
+    cfg = read_cfg(EXAMPLES / "astro-id.toml")
     fc = cfgmod.resolve(d, None, None, None)
     out = {}
     for name in ("04-orion-rising.jpg", "05-dawn-jupiter-mars.jpg"):
@@ -191,7 +194,7 @@ def test_examples_keep_their_objects_with_a_wrong_clock(example_solves, name, n_
     planets = {o.name for o in ident.objects if o.kind in BODY_KINDS or o.name == "Sun"}
     assert {k: v for k, v in wrong.items() if k not in planets} == {k: v for k, v in nosite.items() if k not in planets}
     assert len(wrong) >= n_all - len(bodies)
-    assert all(wrong[k] <= C.EXIF_TIME_CAP for k in planets)
+    assert all(o.held == "clock" for o in ident.objects if o.name in planets)
     # every plate-solved object of the right-time run is still there at the wrong time, same confidence
     solved = {k: v for k, v in right.items() if k not in bodies}
     assert {k: wrong.get(k) for k in solved} == solved

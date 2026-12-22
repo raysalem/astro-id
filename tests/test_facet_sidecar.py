@@ -12,6 +12,7 @@ from astro_id.facet import sync as S
 from astro_id.facet.client import ALL_FRAMES, FacetClient, FacetError
 from astro_id.facet.ledger import Ledger, data_dir, default_ledger_path, library_key
 from fake_facet import FakeFacet
+from conftest import read_cfg
 
 ROOT = "//nas/Photos/night"
 P1, P2, P3 = f"{ROOT}/A1.JPG", f"{ROOT}/A2.JPG", f"{ROOT}/A3.JPG"
@@ -135,6 +136,48 @@ def test_hints_gps_source_and_dates():
     h = S.facet_hints({"date_taken": "2026:11:07 20:34:00", "date_manually_set": 1})
     assert h == {"site": None, "time": "2026-11-07T20:34:00"}
     assert S.parse_facet_date("2026-11-07T20:34:00") is not None and S.parse_facet_date("garbage") is None
+
+
+def test_hints_carry_a_facet_time_correction():
+    """0.13.1 (Facet PLUGIN_BOUNDARY v0.6.10): date_taken is the corrected time, date_taken_camera the camera's own."""
+    fixed = {"date_taken": "2026:11:07 20:37:00", "date_manually_set": 1, "date_taken_camera": "2026:11:07 20:34:00",
+             "time_correction": "+3m"}
+    h = S.facet_hints(fixed)
+    assert h == {"site": None, "time": "2026-11-07T20:37:00", "camera_time": "2026-11-07T20:34:00", "time_correction": "+3m"}
+    assert S.facet_correction(fixed)["camera"] == "2026-11-07T20:34:00"
+    # corrected without the camera time (a correction older than the record): the time still counts, no reference
+    assert S.facet_hints({"date_taken": "2026:11:07 20:37:00", "date_manually_set": 1, "date_taken_camera": None,
+                          "time_correction": None}) == {"site": None, "time": "2026-11-07T20:37:00"}
+    # 0.13.2: the v0.6.10 name time_offset is not read (renamed before release, no alias); the integer seconds win
+    old = dict(fixed, time_correction=None, time_offset="+3m")
+    assert "time_correction" not in S.facet_hints(old)
+    assert S.facet_hints(dict(fixed, time_correction_seconds=-34860))["time_correction"] == "-9h41m"
+    assert S.correction_text(0) == "0s" and S.correction_text(93905) == "+1d2h5m5s"
+    # not corrected: Facet sends date_taken_camera equal to date_taken; that is the camera clock, no hint
+    same = {"date_taken": "2026:11:07 20:34:00", "date_manually_set": 0, "date_taken_camera": "2026:11:07 20:34:00",
+            "time_correction": None}
+    assert S.facet_hints(same) == {"site": None, "time": None} and S.facet_correction(same) is None
+    # an older Facet sends neither field: exactly the 0.13.0 answer
+    assert S.facet_hints({"date_taken": "2026:11:07 20:34:00", "date_manually_set": 1}) == {"site": None, "time": "2026-11-07T20:34:00"}
+
+
+def test_row_fields_ask_for_the_time_fields_and_fall_back_on_an_older_facet():
+    from astro_id.facet import mcp_client as M
+    assert "time_correction_seconds" in M.ROW_FIELDS and "date_manually_set" in M.ROW_FIELDS
+    calls = []
+
+    class Old(M.McpFacetClient):
+        def __init__(self):
+            pass
+
+        def call(self, tool, args):
+            calls.append(list(args["fields"]))
+            if set(args["fields"]) & set(M.TIME_FIELDS):
+                raise M.FacetError("invalid fields: date_taken_camera", status=422, code="invalid_input")
+            return {"rows": [{"path": "a"}], "has_more": False}
+
+    assert Old().list_photos() == [{"path": "a"}]
+    assert calls == [M.ROW_FIELDS, M.BASE_ROW_FIELDS + M.TIME_FIELD_SETS[1], M.BASE_ROW_FIELDS]          # asked once with the time fields, then as before 0.13.1
 
 
 def test_path_map():
@@ -698,7 +741,7 @@ def test_done_carries_time_fit_and_setup_keeps_export_options(ui, fake, monkeypa
     d.mkdir()
     monkeypatch.setattr(app, "local", lambda p: str(d / p.rsplit("/", 1)[-1]))
     _req(url + "api/save-config", {"paths": [P1], "export": {"lines": False, "scores": True, "legend": True}})
-    assert json.loads((d / "astro-id.json").read_text())["export"] == {"lines": False, "scores": True, "legend": True}
+    assert read_cfg(d / "astro-id.json")["export"] == {"lines": False, "scores": True, "legend": True}
     assert app.folder_config(P1)["export"] == {"lines": False, "scores": True, "legend": True}
 
 

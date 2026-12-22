@@ -1,0 +1,23 @@
+# astro-id folder info. Optional: only used to name the Sun, Moon and planets.
+# Stars, constellations and deep-sky objects are named without any of it.
+#
+# [folder]          for every photo in this folder
+# [settings]        what the astro-id page saved (solve mode, labels, export ...)
+# [photos."name"]   one photo (a file "<photo>.astro-id.toml" beside the photo wins over it)
+#
+# Time used, first that applies: the photo's own file or [photos] time > XMP sidecar time >
+# camera time + clock_offset > camera time as is > dated from the planets > this computer's clock.
+# A real time for one photo goes under [photos."name"] (time = "...") or in its own file.
+# Site used: the photo's own file or [photos] site > XMP sidecar GPS > the photo's GPS > folder site > none.
+# Zone of every time of a photo: its own timezone > the camera's EXIF offset > folder timezone > the site's zone.
+#
+# You can edit this file in any text editor. astro-id rewrites it when it saves:
+# this header stays, other comments you add are not kept.
+
+[folder]
+site = { lat = 32.6064, lon = -116.3239, elev_m = 1100, name = "Tierra del Sol" }   # lat, lon in degrees, elev_m in metres
+timezone = "America/Los_Angeles"   # the zone the camera clock was set to (IANA name, UTC or +hh:mm); the camera's EXIF offset wins
+clock_offset = "+2559d11h08m"   # camera clock error added to every photo's camera time; "" = the clock was right
+
+[settings]
+time_tolerance_min = 15

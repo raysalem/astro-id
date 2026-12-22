@@ -57,6 +57,9 @@ def layout(objects, s: float, size, fs: int, measure_big, measure_small, scores:
 
     marks: (x, y, r, colour, alpha, width_delta); labels: (Placement, font "big"/"small", colour). Labels are placed
     with :func:`astro_id.labels.place`: bodies, then constellation and asterism names, then the rest by confidence."""
+    def _shown_tier(o) -> str:  # a held body (its clock is not confirmed, 2026-12-18) is drawn as a candidate
+        return "candidate" if getattr(o, "held", None) else o.tier
+
     def lab(o) -> str:  # plain names; the confidence only with --overlay-scores
         return f"{o.name} {o.confidence}" if scores else o.name
 
@@ -74,7 +77,7 @@ def layout(objects, s: float, size, fs: int, measure_big, measure_small, scores:
                 continue
             text = o.name.upper() + (f" {o.confidence}" if scores else "")
             reqs.append(((1, -o.confidence, 0.0, o.name), L.Request(n, text, c[0], c[1], mode="centred",
-                                                                slide=sorted(set(inside))), "big", COLORS[o.tier]))
+                                                                slide=sorted(set(inside))), "big", COLORS[_shown_tier(o)]))
             continue
         if kind == "asterism":
             if o.x is None:
@@ -82,7 +85,7 @@ def layout(objects, s: float, size, fs: int, measure_big, measure_small, scores:
             pts = [(x1 * s, y1 * s) for x1, y1, _, _ in o.figure] + [(x2 * s, y2 * s) for _, _, x2, y2 in o.figure]
             _, inside = _centroid_inside(pts, size)
             reqs.append(((2, -o.confidence, 0.0, o.name), L.Request(n, lab(o), o.x * s, o.y * s + fs, mode="centred",
-                                                                slide=sorted(set(inside))), "big", COLORS[o.tier]))
+                                                                slide=sorted(set(inside))), "big", COLORS[_shown_tier(o)]))
             continue
         if o.x is None:
             continue
@@ -90,7 +93,7 @@ def layout(objects, s: float, size, fs: int, measure_big, measure_small, scores:
         if getattr(o, "member_of", None) and not getattr(o, "taggable", True):
             # member of a tagged cluster/asterism: small mark, no label (the group carries the name)
             r = max(3.0, fs * 0.3)
-            marks.append((x, y, r, COLORS[o.tier], 160, -1))
+            marks.append((x, y, r, COLORS[_shown_tier(o)], 160, -1))
             obstacles.append(L.Disc(x, y, r + 1, key=n))
             continue
         if kind == "star" and o.name != "Sun" and (o.mag or 0) > STAR_LABEL_MAG:
@@ -98,10 +101,10 @@ def layout(objects, s: float, size, fs: int, measure_big, measure_small, scores:
         if kind in DSO_KINDS and o.confidence < LIKELY_MIN and (not o.name.startswith("M") or o.confidence < 30):
             continue  # faint NGC/IC and hopeless Messier candidates stay in the JSON/CSV, not on the picture
         r = max(o.radius_px * s, fs * 0.6)
-        marks.append((x, y, r, COLORS[o.tier], 230, 0))
+        marks.append((x, y, r, COLORS[_shown_tier(o)], 230, 0))
         obstacles.append(ring_obstacle(x, y, r, fs, key=n))
         first = 0 if getattr(o, "level", None) == LEVEL_BODY else 3
-        reqs.append(((first, -o.confidence, -r, o.name), L.Request(n, lab(o), x, y, r), "small", COLORS[o.tier]))
+        reqs.append(((first, -o.confidence, -r, o.name), L.Request(n, lab(o), x, y, r), "small", COLORS[_shown_tier(o)]))
 
     reqs.sort(key=lambda t: t[0])
     out = []

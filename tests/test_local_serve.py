@@ -22,6 +22,7 @@ from PIL import Image
 from astro_id.sources.local import LocalSource
 from astro_id.sources.localstore import sidecar_path
 from astro_id.sources.serve_local import build_local
+from conftest import read_cfg
 
 SECRET = "l0cal-s3cret"
 FACET_ENV = ("FACET_URL", "FACET_TOKEN", "FACET_EDITION_PASSWORD", "FACET_USERNAME", "FACET_PASSWORD",
@@ -562,7 +563,7 @@ def test_save_location_keeps_a_named_site_and_an_albums_own_site(srv):
     _req(url + "api/location", {"scope": {"folder": folder}, "text": "32.6, -116.3, 1100", "confirm": True,
                                 "name": "Dark site"})
     assert _req(url + "api/local/sites")["sites"] == [{"name": "Dark site", "lat": 32.6, "lon": -116.3, "elev_m": 1100.0}]
-    assert json.loads((lib / "astro-id.json").read_text(encoding="utf-8"))["site"]["lat"] == 32.6
+    assert read_cfg(lib / "astro-id.json")["site"]["lat"] == 32.6
     aid = _req(url + "api/local/albums", {"action": "create", "name": "Night", "paths": [str(lib)]})["id"]
     _req(url + "api/local/albums", {"action": "load", "id": aid})
     _req(url + "api/location", {"scope": {"album_id": aid}, "text": "1.5, 2.5, 10", "confirm": True, "name": "Spot",
@@ -580,7 +581,8 @@ def test_page_rows_carry_photo_gps_only_when_the_photo_has_it(srv):
     _gps_jpg(lib / "phone.jpg")
     rows = {r["filename"]: r for r in _req(url + "api/photos", {"path_prefix": str(lib)})["photos"]}
     assert rows["phone.jpg"]["photo_gps"][2] == 1128.8 and "photo_gps" not in rows["a.jpg"]
-    assert rows["phone.jpg"]["gps_source"] == "none"                     # offered only, never the solve's site
+    # 0.12.19 (B-E8): the photo's own GPS is its site (was: offered only, never the solve's site)
+    assert rows["phone.jpg"]["gps_source"] == "photo" and rows["a.jpg"]["gps_source"] == "none"
 
 
 def test_album_location_leaves_a_folder_with_its_own_site_alone(srv):
@@ -595,12 +597,12 @@ def test_album_location_leaves_a_folder_with_its_own_site_alone(srv):
     pre = _req(url + "api/location", body)
     assert (pre["changed"], pre["skipped"]) == (1, 1)
     _req(url + "api/location", dict(body, confirm=True))
-    assert json.loads((lib / "astro-id.json").read_text(encoding="utf-8"))["site"] == own     # kept, as previewed
-    sub = json.loads((lib / "sub" / "astro-id.json").read_text(encoding="utf-8"))["site"]
+    assert read_cfg(lib / "astro-id.json")["site"] == own     # kept, as previewed
+    sub = read_cfg(lib / "sub" / "astro-id.json")["site"]
     assert (sub["lat"], sub["lon"], sub["name"]) == (1.5, 2.5, "Album spot")
     # "also replace" is the explicit way to overwrite it
     _req(url + "api/location", dict(body, confirm=True, overwrite=True))
-    assert json.loads((lib / "astro-id.json").read_text(encoding="utf-8"))["site"]["lat"] == 1.5
+    assert read_cfg(lib / "astro-id.json")["site"]["lat"] == 1.5
 
 
 def test_standalone_page_carries_its_mode_in_the_first_byte(srv):
@@ -666,6 +668,40 @@ def test_owner_2026_12_14_rows_count_names_by_kind():
              {"group": "asterism", "score": 66}, {"group": "planet", "score": 79}, {"group": "catalog", "score": 99},
              {"group": "catalog", "score": 10}]
     assert sky_summary({"items": items})["by_kind"] == {"stars": 1, "constellations": 2, "planets": 1, "deep_sky": 1}
+
+
+def test_owner_2026_12_17_counts_say_their_cut_and_carry_no_grade():
+    """0.12.7 owner "counts need to specify at what confidence. is it always 65?": the summary names its cut (the
+    step 4 min_confidence, 65 only when none is set) and sends each kind's scores so the page recounts at the slider;
+    "call grading cull grade and/or remove?": no grade in the list's summary (the quality grade is Culling's)."""
+    from astro_id.facet.serve import DEFAULT_MIN_CONFIDENCE, _cut, sky_summary
+
+    items = [{"group": "star", "score": 85}, {"group": "star", "score": 70}, {"group": "constellation", "score": 66},
+             {"group": "catalog", "score": 90}, {"group": "label"}]
+    payload = {"items": items, "quality": {"grade": "C"}, "legend": "2026-11-07 21:57 PST · ASTAP grade A"}
+    s65 = sky_summary(payload, None)
+    assert DEFAULT_MIN_CONFIDENCE == 65 and s65["cut"] == 65 and "grade" not in s65
+    assert s65["by_kind"] == {"stars": 2, "constellations": 1, "planets": 0, "deep_sky": 1}
+    assert s65["scores"] == {"stars": [85, 70], "constellations": [66], "planets": [], "deep_sky": [90]}
+    s80 = sky_summary(payload, 80)
+    assert s80["cut"] == 80 and s80["by_kind"] == {"stars": 1, "constellations": 0, "planets": 0, "deep_sky": 1}
+    assert s80["names"] == 2
+    # one reader for every cut the server takes: 0 stays 0 (it was turned into 65), junk and absent are the default
+    assert _cut(0) == 0 and _cut("80") == 80 and _cut(None) == 65 and _cut("x") == 65 and _cut(150) == 100
+    src = (Path(__file__).resolve().parents[1] / "astro_id" / "facet" / "serve.py").read_text(encoding="utf-8")
+    assert ") or 65)" not in src
+
+
+def test_owner_2026_12_17_export_info_box_has_no_solve_grade():
+    """0.12.7: Export's info box and the viewer tooltip leave the solve grade out; the stored legend keeps it."""
+    from astro_id.annotations import legend_no_grade
+
+    assert legend_no_grade("2026-11-07 21:57 PST ±15 min · ASTAP grade A · 2452 stars") == \
+        "2026-11-07 21:57 PST ±15 min · ASTAP · 2452 stars"
+    assert legend_no_grade("stack-copy grade C") == "stack-copy"
+    assert legend_no_grade(None) == "" and legend_no_grade("unsolved") == "unsolved"
+    src = (Path(__file__).resolve().parents[1] / "astro_id" / "export.py").read_text(encoding="utf-8")
+    assert "legend_no_grade(payload.get(\"legend\"))" in src
 
 
 def test_owner_2026_12_14_a_photo_with_no_names_still_returns_its_debug_notes(tmp_path):

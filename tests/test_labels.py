@@ -284,3 +284,95 @@ def test_owner_2026_12_06_faintest_star_cuts_stars_only():
     assert settings(payload, {"star_mag": True})["star_mag"] is None
     assert sky_view({"star_mag": 3, "groups": {"star": True}})["star_mag"] == 3
     assert "star_mag" not in sky_view({"star_mag": "3"})
+
+
+# ---- label priority (owner 2026-12-15: "for groups give option on priority to change the order, example image 45:
+# M45 or collection of stars!"; plan 2026-12-15-label-priority) ----
+
+GROUPS5 = [{"id": g, "default": True} for g in ("constellation", "planet", "catalog", "asterism", "star")]
+
+
+def _m45_like():
+    """A synthetic Pleiades: a deep-sky circle, four member stars inside it, a bright star outside, a figure."""
+    items = [{"id": "m45", "label": "M45", "group": "catalog", "shape": "circle", "x": 300, "y": 300, "r": 120,
+              "score": 75}]
+    for n, (dx, dy) in enumerate([(0, 0), (40, 30), (-50, -20), (20, -60)]):
+        items.append({"id": f"s{n}", "label": f"Star{n}", "group": "star", "shape": "point", "x": 300 + dx,
+                      "y": 300 + dy, "r": 10, "score": 75, "member_of": "m45", "values": {"mag": 3.0}})
+    items.append({"id": "far", "label": "Farstar", "group": "star", "shape": "point", "x": 800, "y": 600, "r": 10,
+                  "score": 75, "values": {"mag": 1.0}})
+    items.append({"id": "tau", "label": "Taurus", "group": "constellation", "shape": "lines", "score": 90,
+                  "segments": [[[600, 100], [900, 200]], [[900, 200], [950, 500]]]})
+    return {"image": {"width": 1200, "height": 800}, "groups": GROUPS5, "items": items}
+
+
+def _labels(payload, view):
+    lay = E.screen_layout(payload, view, 1200)
+    return sorted(l["text"] for l in lay["labels"]), len(lay["marks"])
+
+
+def test_label_order_default_is_none_and_normalised():
+    p = _m45_like()
+    assert E.default_order(p) == ["planet", "constellation", "asterism", "catalog", "star"]
+    assert E.settings(p, {})["order"] is None
+    assert E.settings(p, {"order": E.default_order(p)})["order"] is None          # the default list = no order
+    assert E.settings(p, {"order": "star"})["order"] is None                      # not a list
+    # unknown ids dropped, repeats dropped, missing groups appended in the default order
+    assert E.settings(p, {"order": ["star", "bogus", "star", 3]})["order"] == [
+        "star", "planet", "constellation", "asterism", "catalog"]
+
+
+def test_label_priority_m45_or_its_stars():
+    """Deep-sky first: one M45 label, no member-star labels. Stars first: the member stars' labels, no M45 label
+    (its circle still draws). With no order the result is today's (members hidden, M45 named)."""
+    p = _m45_like()
+    today, marks_today = _labels(p, {})
+    assert today == ["Farstar", "M45", "TAURUS"] and marks_today == 2
+    dso, marks = _labels(p, {"order": ["catalog", "star"]})
+    assert dso == ["Farstar", "M45", "TAURUS"] and marks == 2
+    stars, marks = _labels(p, {"order": ["star", "catalog"]})
+    assert stars == ["Farstar", "Star0", "Star1", "Star2", "Star3", "TAURUS"]
+    assert marks == 6                                      # M45's circle and the four members' markers all draw
+    # show_members with deep-sky first: the members draw, but the disc rule keeps their names off
+    shown, marks = _labels(p, {"order": ["catalog", "star"], "show_members": True})
+    assert shown == ["Farstar", "M45", "TAURUS"] and marks == 6
+
+
+def test_label_priority_members_follow_rank_only_with_an_order():
+    p = _m45_like()
+    ids = lambda view: [it["id"] for it in E.visible_items(p, E.settings(p, view))]   # noqa: E731
+    assert ids({}) == ["m45", "far", "tau"]
+    assert ids({"order": ["catalog", "star"]}) == ["m45", "far", "tau"]
+    assert ids({"order": ["star", "catalog"]}) == ["m45", "s0", "s1", "s2", "s3", "far", "tau"]
+
+
+def test_disc_rule_is_pairwise_and_skips_lines_and_equal_ranks():
+    items = [{"group": "catalog", "shape": "circle", "x": 0, "y": 0, "r": 50},
+             {"group": "star", "shape": "point", "x": 10, "y": 0, "r": 10},
+             {"group": "star", "shape": "point", "x": 60, "y": 0, "r": 10},           # outside the circle
+             {"group": "catalog", "shape": "circle", "x": 20, "y": 20, "r": 15},     # same rank as the big circle
+             {"group": "constellation", "shape": "lines", "x": 0, "y": 0}]
+    assert E.disc_losers(items, ["catalog", "star"]) == {1}
+    assert E.disc_losers(items, ["star", "catalog"]) == {0}
+    assert E.disc_losers(items, ["constellation", "catalog", "star"]) == {1}     # lines never suppress
+
+
+def test_label_priority_orders_placement():
+    """Two labels with room for one: the group ranked first keeps its name (today: planets before stars)."""
+    items = [{"id": "a", "label": "Plan", "group": "planet", "shape": "point", "x": 100, "y": 50, "r": 2, "score": 50},
+             {"id": "b", "label": "Star", "group": "star", "shape": "point", "x": 104, "y": 50, "r": 2, "score": 90}]
+    big = lambda t: (120, 45)   # noqa: E731
+
+    def kept(order):
+        _m, labs = E.layout_items(items, 1.0, (260, 110), 12, big, big, lambda it, upper=False: it["label"],
+                                  marker_floor=2, order=order)
+        return [p.text for p, _f, _c in labs if p.box is not None]
+    assert kept(None) == ["Plan"]
+    assert kept(["star", "planet", "constellation", "asterism", "catalog"]) == ["Star"]
+
+
+def test_sky_view_keeps_the_order():
+    from astro_id.facet.serve import sky_view
+
+    assert sky_view({"order": ["star", "catalog", "star", 3, ""]})["order"] == ["star", "catalog"]
+    assert "order" not in sky_view({"order": "star"})

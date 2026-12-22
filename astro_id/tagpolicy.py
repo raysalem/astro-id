@@ -67,7 +67,7 @@ def parse_levels(v) -> tuple[int, ...]:
 
 def make_policy(cfg: dict | None = None, levels=None, star_mag_limit=None, max_catalog_mag=None,
                 tag_style=None) -> TagPolicy:
-    """Flags override astro-id.json ``tag_policy`` which overrides the defaults."""
+    """Flags override astro-id.toml ``tag_policy`` which overrides the defaults."""
     cfg = dict(cfg or {})
     lv = parse_levels(levels if levels is not None else cfg.get("levels"))
     sml = star_mag_limit if star_mag_limit is not None else cfg.get("star_mag_limit")

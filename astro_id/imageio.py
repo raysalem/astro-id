@@ -60,6 +60,53 @@ class ExifInfo:
     exposure_s: float | None
     lens: str | None = None
     utc_offset: timedelta | None = None  # EXIF OffsetTimeOriginal (36881) or OffsetTime (36880)
+    camera: str | None = None             # EXIF Make + Model as one name (camera_name), for the clock offset
+    gps: list | None = None               # 0.13.0: the photo's own GPS, [lat, lon] or [lat, lon, elev_m] (exif_gps)
+
+
+def exif_gps(ex) -> list | None:
+    """EXIF GPS IFD -> [lat, lon] or [lat, lon, elev_m]; None when absent, (0, 0) or unreadable. No N/S or E/W
+    reference: None (the hemisphere is not guessed)."""
+    import math
+
+    try:
+        g = ex.get_ifd(ExifTags.IFD.GPSInfo) if ex else {}
+        if not g or 2 not in g or 4 not in g or not g.get(1) or not g.get(3):
+            return None
+
+        def deg(v, ref):
+            d, m, s = (float(x) for x in v)
+            out = d + m / 60 + s / 3600
+            return -out if str(ref or "").strip("\x00 ").upper() in ("S", "W") else out
+        lat, lon = deg(g[2], g.get(1)), deg(g[4], g.get(3))
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180) or (lat == 0 and lon == 0):
+            return None
+        out = [round(lat, 6), round(lon, 6)]
+        if 6 in g:
+            alt = float(g[6])
+            if math.isfinite(alt):
+                out.append(round(-alt if g.get(5) in (1, b"\x01") else alt, 1))
+        return out
+    except Exception:
+        return None
+
+
+def camera_name(make, model) -> str | None:
+    """One name for the camera body from EXIF Make (271) and Model (272): the model, led by the make's first word
+    when the model does not already start with one of its words ("NIKON CORPORATION" + "NIKON D5500" -> "NIKON D5500",
+    "Panasonic" + "DC-G9" -> "Panasonic DC-G9"). None when neither is recorded. A clock offset belongs to one camera
+    clock (0.12.19), so photos are matched on this name."""
+    def clean(v):
+        if isinstance(v, bytes):
+            v = v.decode("latin-1", "replace")
+        return " ".join(str(v).replace("\x00", " ").split()) if v not in (None, "") else ""
+    mk, md = clean(make), clean(model)
+    if not md:
+        return mk[:80] or None
+    words = [w for w in mk.split(" ") if len(w) > 1]
+    if words and not any(md.upper().startswith(w.upper()) for w in words):   # "EASTMAN KODAK" + "KODAK C183": kept
+        md = f"{words[0]} {md}"
+    return md[:80]
 
 
 def _rational(v) -> float | None:
@@ -101,7 +148,7 @@ def read_exif(path: Path) -> ExifInfo:
     lens = sub.get(42036)
     lens = str(lens).strip("\x00 ") or None if lens else None
     return ExifInfo(dt, _rational(sub.get(37386)), _rational(sub.get(41989)), w, h, _rational(sub.get(33434)), lens,
-                    _exif_offset(sub))
+                    _exif_offset(sub), camera_name(ex.get(271), ex.get(272)) if ex else None, exif_gps(ex))
 
 
 def _read_exif_raw(path: Path) -> ExifInfo:
@@ -114,13 +161,15 @@ def _read_exif_raw(path: Path) -> ExifInfo:
             dt = datetime.strptime(str(dto), "%Y:%m:%d %H:%M:%S") if dto else None
             fl, f35, et = _rational(sub.get(37386)), _rational(sub.get(41989)), _rational(sub.get(33434))
             uo = _exif_offset(sub)
+            cam = camera_name(ex.get(271), ex.get(272))
+            gps = exif_gps(ex)
     except Exception:
-        dt = fl = f35 = et = uo = None
+        dt = fl = f35 = et = uo = cam = gps = None
     import rawpy
 
     with rawpy.imread(str(path)) as r:
         w, h = r.sizes.iwidth, r.sizes.iheight
-    return ExifInfo(dt, fl, f35, w, h, et, utc_offset=uo)
+    return ExifInfo(dt, fl, f35, w, h, et, utc_offset=uo, camera=cam, gps=gps)
 
 
 def raw_twin(jpg: Path) -> Path | None:

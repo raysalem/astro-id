@@ -7,13 +7,13 @@
 - `astro-id solve <file-or-folder>`: plate-solves night-sky photos (ASTAP + W08 on a central ~30 deg crop, then a full-frame TAN-SIP refit to Hipparcos that grows ring by ring into the corners).
 - Identifies Messier + bright NGC/IC (OpenNGC), IAU-named stars to mag 4.5, the 88 constellations (Stellarium modern stick figures), Sun/Moon/planets (DE421, topocentric).
 - 0-100 confidence per object; tiers high >= 80, likely >= 65, candidate < 65; every object is in the JSON, consumers filter.
-- Clock correction: per-folder `astro-id.json` or `--offset`; time tolerance (default 15 min) evaluated worst-case; Moon-based best-fit time + `time_flag`.
+- Clock correction: per-folder `astro-id.toml` (0.13.0; `astro-id.json` before) or `--offset`; time tolerance (default 15 min) evaluated worst-case; Moon-based best-fit time + `time_flag`.
 - Overlay `<stem>_astro.jpg` (3000 px): constellation lines + names, tier-colored circles and `name score` labels, legend with time +/- tolerance and solve grade.
 - `astro-id-report.csv` per folder (one row per object, with worst-case altitude and planet-to-source separation).
-- `astro-id site <folder>`: Google Maps pin -> lat/lon -> USGS elevation -> name -> confirm -> `astro-id.json`.
+- `astro-id site <folder>`: Google Maps pin -> lat/lon -> USGS elevation -> name -> confirm -> `astro-id.toml`.
 - `astro-id setup`: downloads reference data, reports ASTAP + databases.
 - astrometry.net fallback only when ASTAP fails and `ASTROMETRY_API_KEY` is set (private upload).
-- `astro-id label <photo-or-folder>`: the one-step labeler behind `astro-label.cmd` / `astro-label.sh` ([SIMPLE](SIMPLE.md)).
+- `astro-id label <photo-or-folder>`: the one-step labeler behind `astro-label.cmd` / `astro-label.sh` ([guide](GUIDE.md#the-simplest-way-labeled-copies)).
 - `astro-id check` (alias `doctor`): minimum requirements (Python, uv, ASTAP + database, optionally a Facet), exit 0 when all required ones pass; the Facet panel shows the same rules as one line when something is missing.
 
 ## Moon close-ups (2026-11-15, first version)
@@ -84,7 +84,7 @@
 ## Panel restructure: Setup / Run, Save to Facet, sky-label view (2026-11-12, 6b7ad5c)
 - **A. Setup for this folder or album**: 1 Photos (Folder | Album, Solve from JPG/RAW), 2 Location, 3 Time offset, then one **Save setup**: every folder's `astro-id.json` and, when loaded from an album, the album's own setup. Loading an album pre-fills from its album setup first, else from its folders' `astro-id.json`.
 - Album setup store: the ledger's `meta` table (SQLite in the add-on data dir), key `album_setup:<album id>`, scoped by Facet library; JSON `{clock_offset, time_tolerance_min, timezone, solve_source, labeled_copies, sky_labels}`. Merged on save (an unset value keeps the stored one).
-- **B. Run**: 4 Plate solve (labeled-copies options here) writes nothing to Facet; 5 Results: per photo thumbnail, solved?, grade, objects found (name + confidence, expandable), then **Save to Facet** (tags + sky labels; safe to repeat, the ledger makes a re-save a no-op); 6 Sky labels; 7 Culling (low priority, collapsed).
+- **B. Run**: 4 Plate solve (labeled-copies options here) writes nothing to Facet; 5 Results: per photo thumbnail, solved?, objects found (name + confidence, expandable), then **Save to Facet** (tags + sky labels; safe to repeat, the ledger makes a re-save a no-op); 6 Sky labels; 7 Culling (low priority, collapsed).
 - **Save cut + ticks + Help (becf6a0)**: step 5 "Save names at confidence ≥" (0-100, step 5, default 65) is sent as `min_confidence` to `api/save` (overrides the solve's cut for the tags) and saved as `min_confidence` in `astro-id.json` / the album setup; `folder_config` returns it. Results rows have tick boxes (failed unticked); `api/save` gets `paths`. `api/review-tags` refuses (400) before a Save and covers only `Job.saved_paths`. Header **Help** swaps `<main>` for a help section (`[data-help]` links jump to an anchor).
 - **Sky labels** (step 6): shown when the photo open in Facet (`context.photo`) has astro-id sky labels. Show sky labels (starts off), the payload's groups, Min confidence (payload score), the payload's metrics (Max magnitude), Show scores. Every change and every new context posts `annotation_view` (PLUGIN_BOUNDARY §6c). The view, minus Show, is saved with the setup (`sky_labels` in `astro-id.json` / album setup).
 - Routes: `POST api/save` (`{paths?}` -> reports + counts), `GET api/annotations?path=` (payload groups / metrics / score, no geometry), `api/job` adds `saved` and `done.review`; `api/save-config` takes `album_id`, `labeled_copies`, `sky_labels`; `api/photos` with `album_id` returns `album_config`.
@@ -171,3 +171,18 @@ Facet side: fix/review-all (merge 494539802), PLUGIN_MCP_REVIEW §3 tag model D.
   its own site in its setup.
 - Time (2026-11-20): an empty offset means 0; **Camera clock now** + **Compute offset** works the offset out from what
   the camera shows now.
+
+## Label priority (2026-12-15, 0.11.0)
+- Sky labels > Groups > Label priority: the groups in the order their names are placed, ▲/▼ per group (buttons, keyboard and phone friendly). Default = the old order (Planets & Moon, Constellations, Asterisms, then the payload's other groups).
+- Higher groups name first; inside a Messier / NGC circle the higher group keeps its names (M45 or its stars). Saved per folder in `sky_labels.order`; the standalone viewer and Export follow it; Facet's own overlay does not (it places by confidence). Rule: [DETAILS](DETAILS.md) decision 2026-12-15 "Label priority".
+
+## Solve speed (2026-12-15, 0.12.0)
+- 3. Plate solve > Speed: Full resolution (default), Fast (decimated, may lose accuracy), Coarse-to-fine; one-line hint each, saved per folder (`solve_mode`), also `--solve-mode` and the golden harness `--solve-mode`.
+- Coarse-to-fine: binned solve and crude fit, the best stars measured at full resolution in windows, warm refit; falls back to full resolution when it cannot hold grade A or B. Measured trade-offs: [REFERENCE](REFERENCE.md#solve-speed-solve_mode).
+
+## Folder info and per-photo notes (2026-12-20, 0.13.0)
+- Solve needs nothing filled in. 1. Folder info (optional, closed): folder notes, site, camera clock; steps renumbered (standalone 1-3, Facet 1-5).
+- `astro-id.toml` per folder (`[folder]`, `[settings]`, `[photos."name"]`), plain text with a header that explains it; `astro-id.json` migrates to `.bak` on the first save; a damaged file is never overwritten.
+- `<photo>.astro-id.toml` per photo (time or clock offset, zone, site, notes, `camera_time`), written by the viewer's Set for this photo; XMP sidecars read (time, GPS, description).
+- One rule for time and site, shown per photo (viewer Rule line; frame `time_rule`, `site_rule`, `notes`); the CLI reads the same files.
+- Viewer: Set for this photo, Clear, Photo notes, Solve again in place; notes in the info box; a results line opens Folder info when a photo shows the Sun, Moon or planets; the mixed-folder warning only then.

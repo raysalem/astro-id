@@ -10,6 +10,15 @@ Backlog, one line each. Status as of 2026-11-15 (main = 8c8ee5c, the Moon releas
 - [ ] Decide what to do with the `local-main-work` branch on the remote (its history holds a private address; no history rewrite without the owner's word). · opened 2026-11-15
 
 ## Engine
+- [ ] Stack representative mode: a photo with its own time or site (`<photo>.astro-id.toml`, `[photos]`) should never be a stack copy reusing another frame's bodies (Fable, plan 2026-12-20-photo-notes; the default `--stack-mode all` is not affected). - opened 2026-12-20
+- [ ] Notes (folder and per photo) in `astro-id-report.csv` and the results file; RAW/JPG twin keys in `[photos]` (plan 2026-12-20-photo-notes). - opened 2026-12-20
+- [ ] Add-on mode: warn when an `astro-id.toml` beside the photos is ignored because the data-home entry has one (Fable, plan 2026-12-20-photo-notes). - opened 2026-12-20
+- [ ] Add-on mode: a `<photo>.astro-id.toml` beside the photo outranks the `[photos]` entry the viewer writes there; say so in `info.problem` (review 2026-12-20). - opened 2026-12-20
+- [ ] Panel polish from the 0.13.0 GUI run (plan 2026-12-20-photo-notes): Folder info file line still names astro-id.json until a reload after the first save migrates it; Folder notes box narrow (placeholder clipped); step 1 heading wraps at 390 px and repeats "(optional ...)" in its status; the mixed-folder warning repeats in the Time tab of a photo with its own time; an unknown elevation shows "0 m"; the tab-busy message shows twice; a thumbnail 404 burst on a fast folder switch. - opened 2026-12-20
+- [ ] Owner's call: the XMP description shows only as the Photo notes placeholder; a visible read-only line and the info box are the alternative. - opened 2026-12-20
+- [ ] Facet proposal: Facet's XMP export writes `exif:DateTimeOriginal` (with offset) and GPS, so standalone astro-id reads them from the sidecar (plan 2026-12-20-photo-notes). - opened 2026-12-20
+- [ ] Planet positions in `identify.body_positions` are apparent (aberration) against an astrometric solve: up to ~20" (13-30 px on a 0.6"/px telephoto). Switch to astrometric once the star-marker and label branches have merged (DETAILS gotcha 2026-12-15). - opened 2026-12-15
+- [ ] Planet date search for a photo whose EXIF date the sky contradicts (a camera never set): today only photos with no EXIF time are searched (plan 2026-12-15-planet-date). - opened 2026-12-15
 - [ ] Horizon-based time pin (foreground/sky boundary, fit altitude 0). Only the Moon pins `best_fit_time` today.
 - [ ] Solve across photos to pin time and location together, with an error bar, offered as "Use" like Auto time. · opened 2026-11-15
 - [ ] Twilight/foreground frames do not solve: a bright-object solve could match planets and 1st-magnitude stars at a known time.

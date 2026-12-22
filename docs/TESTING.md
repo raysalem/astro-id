@@ -2,7 +2,7 @@
 
 1. Install uv, then `uv sync --frozen` (Python 3.12).
 2. `uv run pytest -q -rs` runs the Python suite (734 pass and 4 skip on 2026-12-05); `-rs` lists what skipped and why.
-3. `node --test tests/js/bridge.test.js`, `panel.test.js` and `panel-local.test.js` (under `tests/js/`) run the JS tests (Node 22 LTS).
+3. `node --test tests/js/bridge.test.js`, `panel.test.js`, `panel-local.test.js` and `i18n.test.js` (under `tests/js/`) run the JS tests (Node 22 LTS). `i18n.test.js` checks the panel words: every key used exists in `static/i18n/en.json`, the markup English equals it, and every other bundle has the same keys and placeholders (docs/DETAILS.md "Panel words"). The panel suites load the English words through `tests/js/i18n-env.js`.
 4. Tests that need a Facet checkout (`facet_contract`) skip when none is found; the suite does not need ASTAP.
 5. CI is `.github/workflows/ci.yml`, on push to main, pull requests and manual dispatch.
 6. Job `tests` runs steps 1-3 on ubuntu-latest and windows-latest; on Linux it first runs `uv run python tools/check_docs.py`

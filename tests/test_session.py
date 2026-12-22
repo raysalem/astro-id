@@ -10,6 +10,7 @@ from PIL import Image
 from astro_id import cli, session
 from astro_id.session import SessionOptions, plan_jobs, preview_one, run_session, save_folder_config, time_summary
 from test_synthetic import frame_dir, stub_astap  # noqa: F401  (fixtures)
+from conftest import read_cfg
 
 
 def jpg(path: Path, camera_time="2019:11:05 09:31:59"):
@@ -71,8 +72,8 @@ def test_save_folder_config_merges_and_never_copies_parent(folder, tmp_path):
     opts = SessionOptions(offset="+2559d11h10m", tolerance_min=5, tz="America/Los_Angeles")
     written = save_folder_config([str(folder), str(sub), str(sub)], opts)
     assert len(written) == 2
-    top = json.loads((folder / "astro-id.json").read_text(encoding="utf-8"))
-    child = json.loads((sub / "astro-id.json").read_text(encoding="utf-8"))
+    top = read_cfg(folder / "astro-id.json")
+    child = read_cfg(sub / "astro-id.json")
     assert top["clock_offset"] == "+2559d11h10m" and top["time_tolerance_min"] == 5 and top["site"]["lat"] == 32.6
     assert "site" not in child and child["clock_offset"] == top["clock_offset"]   # a parent's file is never read
     assert save_folder_config([str(folder)], opts) == []    # unchanged: not rewritten
@@ -146,7 +147,7 @@ def test_run_session_hint_time_is_a_single_file_job(folder):
     seen = []
 
     def fake_solve(files, args, stack_cfg, on_frame):
-        seen.append((list(files), args.time, args.site))
+        seen.append((list(files), args.hint_time, args.hint_site))   # 0.13.0: hints rank below the photo's files
         for f in files:
             on_frame(_fake_frame(f))
     run_session([a, b], SessionOptions(hints={a: {"time": "2026-11-07T21:00:00", "site": "33,-116,900"}}),
@@ -231,7 +232,7 @@ def test_save_folder_config_keeps_file_type_and_overlay(tmp_path):
     d.mkdir()
     opts = SessionOptions(offset="+1h", tolerance_min=5, source="raw")
     save_folder_config([str(d)], opts, {"overlay": {"on": True, "lines": False, "scores": True}})
-    saved = json.loads((d / "astro-id.json").read_text(encoding="utf-8"))
+    saved = read_cfg(d / "astro-id.json")
     assert saved["solve_source"] == "raw"
     assert saved["overlay"] == {"on": True, "lines": False, "scores": True}
     assert saved["time_tolerance_min"] == 5
@@ -245,3 +246,13 @@ def test_overlay_lines_flag_reaches_the_engine():
     args = _solve_args(Path("x.jpg"), opts, None, None)   # parsed `astro-id solve` namespace
     assert args.no_overlay_lines is True
     assert _solve_args(Path("x.jpg"), SessionOptions(), None, None).no_overlay_lines is False
+
+
+def test_negative_offset_site_and_time_reach_the_engine():
+    """0.12.15 (gui-tester, folder offset -9h41m): "--offset -9h41m" was read as a flag by argparse and every photo
+    failed with "bad session option: 2"; values that start with "-" now go as --flag=value."""
+    from astro_id.session import _solve_args
+    args = _solve_args(Path("x.jpg"), SessionOptions(offset="-9h41m"), "-33.87,-70.4", "2026-01-01T00:00:00Z")
+    # 0.13.0: a session site and time are hints (--hint-site / --hint-time), below the photo's own files
+    assert args.offset == "-9h41m" and args.hint_site == "-33.87,-70.4" and args.hint_time == "2026-01-01T00:00:00Z"
+    assert args.site is None and args.time is None

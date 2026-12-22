@@ -18,7 +18,7 @@ solved, grade, and the tags at confidence 80 and up. `tags` are asserted by the 
 and the Moon >= 80); `borderline` (80-84) is informational; `scores` records each listed tag's confidence in that run.
 
 ## Brief
-Test input and README pictures: the five sky frames (settings in `astro-id.json`, results in `expected.json`) and four NASA Moon frames in [moon/](#moon-photos-moon).
+Test input and README pictures: the five sky frames (settings in `astro-id.toml`, results in `expected.json`) and four NASA Moon frames in [moon/](#moon-photos-moon).
 
 ## Tests
 - CI job `examples`: solves this folder, checks it with `tests/check_examples.py`, then runs `tests/test_moon.py`. Steps: [Reproduce](#reproduce). Needs ASTAP + W08.
@@ -31,7 +31,7 @@ Install astro-id, ASTAP and the W08 star database first (see the main README), t
 uv run astro-id solve examples/
 ```
 
-`examples/astro-id.json` supplies the settings: the camera clock was off by `+2559d11h08m`, a 15-minute time
+`examples/astro-id.toml` supplies the settings: the camera clock was off by `+2559d11h08m`, a 15-minute time
 tolerance, timezone America/Los_Angeles and the site (32.6064, -116.3239, 1100 m). Overlays go to
 `examples-annotated/` (ignored by git); add `--overlay-dir examples/annotated` to redraw the copies here, or
 `--json` for the full result.
@@ -64,7 +64,7 @@ uv run astro-id moon examples/moon/08-nasa-svs-waxing-gibbous.jpg --time 2026-11
 ```
 
 These are not real camera photos: they show the method on clean, known frames. A real photo needs the same disc
-size (about 250 px for craters) and a time; see the [manual](../docs/MANUAL.md#photos-of-the-moon-astro-id-moon).
+size (about 250 px for craters) and a time; see the [guide](../docs/GUIDE.md#6-moon-close-ups).
 
 ## License
 

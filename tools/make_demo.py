@@ -6,8 +6,8 @@ Run from the repo root (needs ASTAP + W08, like `astro-id solve`; about a minute
 (ffmpeg on PATH is used if imageio-ffmpeg is not installed.)
 
 Every label in the video is real output: frames 04 (Orion rising) and 05 (dawn, Jupiter and Mars) are solved four
-times with `astro-id solve` into build/demo/<run>/, each run with its own astro-id.json:
-    full      site + clock offset (examples/astro-id.json)
+times with `astro-id solve` into build/demo/<run>/, each run with its own astro-id.toml:
+    full      site + clock offset (examples/astro-id.toml)
     nosite    clock offset only
     nooffset  site only (camera clock taken as is)
     neither   neither (timezone only)
@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from astro_id.config import Site  # noqa: E402
 from astro_id.export import render, settings, visible_items  # noqa: E402
+from astro_id import config as cfgmod  # noqa: E402
 from astro_id.identify import altitudes  # noqa: E402
 
 EX, OUT, WORK = ROOT / "examples", ROOT / "docs" / "img", ROOT / "build" / "demo"
@@ -35,7 +36,7 @@ SRC_W = 3200                  # working width for full-frame zooms (scene 2)
 LEGEND = (0.215, 0.86)        # the solver's legend box: x < 21.5 % of the width, y > 86 % of the height
 PW, PH = 900, 600             # picture pane (3:2) of the control scenes; card column to its right, caption below
 F4, F5 = "04-orion-rising.jpg", "05-dawn-jupiter-mars.jpg"
-CFG = json.loads((EX / "astro-id.json").read_text(encoding="utf-8"))
+CFG = cfgmod.read_config(EX / "astro-id.toml")   # 0.13.0: the folder file is TOML
 SITE = CFG["site"]
 RUNS = {
     "full": CFG,
@@ -58,7 +59,7 @@ def solve_runs(reuse):
         if not (reuse and rf.exists()):
             shutil.rmtree(d, ignore_errors=True)
             (d / "in").mkdir(parents=True)
-            (d / "in" / "astro-id.json").write_text(json.dumps(cfg), encoding="utf-8")
+            cfgmod.write_config(d / "in" / "astro-id.toml", cfg)
             for f in (F4, F5):
                 shutil.copy2(EX / f, d / "in" / f)
             print("solving", k, "...", flush=True)

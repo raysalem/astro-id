@@ -21,6 +21,7 @@ PLANETS = [  # (display name, ephemeris key, kind, fallback magnitude)
     ("Moon", "moon", "moon", -10.0), ("Sun", "sun", "star", -26.7),
 ]
 BRIGHT_BODY_MAG = 2.0  # bodies at least this bright must coincide with one of the brightest sources
+MOON_PARALLAX_DEG = 0.95  # the Moon's largest geocentric parallax: its position error without a site (accuracy)
 STAR_MAG_MAX = 4.5  # named stars fainter than this are not reported (clutter)
 
 
@@ -47,6 +48,11 @@ class Obj:
     style: str = "plain"
     hips: tuple[int, ...] = ()  # star: its HIP id; asterism: member HIP ids
     placed: str | None = None  # "photo": a planet put on its detected disc by a clear time fit
+    confirmed: str | None = None  # deep-sky object the photo confirms (B-G9): "pair" | "shape" | "seen"
+    # plate accuracy, never in ``confidence`` (2026-12-18): how far the label may sit from the object, and why a
+    # body is held from tagging ("clock": its place rests on a clock that is not confirmed)
+    position_err_px: float | None = None
+    held: str | None = None
 
     @property
     def tier(self) -> str:
@@ -65,8 +71,12 @@ class Obj:
             "level": int(self.level),
             "magnitude": None if self.mag is None or self.level == TP.LEVEL_CONSTELLATION
             else round(float(self.mag), 2),
-            "parent": self.parent, "member_of": self.member_of, "taggable": bool(self.taggable),
+            "parent": self.parent, "member_of": self.member_of,
+            "taggable": bool(self.taggable) and not self.held,
+            **({"position_err_px": round(float(self.position_err_px), 1)} if self.position_err_px is not None else {}),
+            **({"held": self.held} if self.held else {}),
             **({"placed": self.placed} if self.placed else {}),
+            **({"confirmed": self.confirmed} if self.confirmed else {}),
         }
 
 
@@ -289,7 +299,8 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
              policy: TP.TagPolicy | None = None, min_confidence: int = 65, clock_default: bool = False) -> Identification:
     """``clock_default``: the clock offset is the page's untouched default (+0m from a folder setup), so a clear
     planet fit may still overrule it (0.8.1: the standalone page saves +0m before the user ever looks at 2. Time)."""
-    q = C.solve_quality(sol.grade)
+    # 2026-12-18: every confidence below is visibility only (confidence.py, THE RULE); the plate's grade, the fit
+    # error and the clock stay on the accuracy side (Solve check, position_err_px, held)
     times = window(t_true, tol_min)
     epoch = t_true.year + (t_true.timetuple().tm_yday - 0.5) / 365.25
     psf = max(sol.psf_px, 2.0)
@@ -320,6 +331,7 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
 
     # ---- named stars
     names = data.star_names()
+    star_terms: dict[int, int] = {}   # id(Obj) -> hip, for _star_discs
     hips = [h for h, (_, v) in names.items() if v <= STAR_MAG_MAX and h in hip_index]
     if hips:
         ii = np.array([hip_index[h] for h in hips])
@@ -335,16 +347,17 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
             err = sol.local_error(x[k], y[k])
             blob = None if seen else _star_blob(sol, x[k], y[k], bx, by, brad)
             # B-G6: a bright star the fit skipped (clipped, or its glow merged with a nebula: Antares) that sits on
-            # a bright source's blob is seen, and its position is as certain as that blob is wide
-            p = C.position_certainty(err, psf if blob is None else max(psf, blob))
+            # a bright source's blob is seen
             dd = 1.0 if seen or blob is not None else C.detectability(vmag, lim)
             m = C.horizon_margin(None if amin is None or seen else float(amin[k]))
-            objs.append(Obj(name, "star", C.combine(q, p, dd, m), float(x[k]), float(y[k]),
+            objs.append(Obj(name, "star", C.combine(dd, m, seen or blob is not None), float(x[k]), float(y[k]),
                             alt_min=None if amin is None else float(amin[k]), mag=vmag, level=TP.LEVEL_STAR,
-                            ra=float(cra[ii[k]]), dec=float(cdec[ii[k]]), hips=(h,)))
+                            ra=float(cra[ii[k]]), dec=float(cdec[ii[k]]), hips=(h,), position_err_px=err))
+            star_terms[id(objs[-1])] = h
 
     # ---- deep-sky objects
     dsos = data.deep_sky()
+    seen_dsos: list[tuple] = []  # (Obj, DSO, fit error) of every seen one, for _dso_confirm
     if dsos:
         ra = np.array([o.ra for o in dsos])
         dec = np.array([o.dec for o in dsos])
@@ -358,20 +371,24 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
             sc = local_scale_deg(sol, x[k], y[k])
             r_px = (o.size_arcmin / 60 / 2) / sc
             err = sol.local_error(x[k], y[k])
-            p = C.position_certainty(err, max(r_px, psf))
             seen = _dso_seen(sol, x[k], y[k], r_px, err, psf) or _glow_seen(sol, o, x[k], y[k], r_px, err, psf)
             dd = 1.0 if seen else C.detectability(C.extended_mag(o.vmag, o.size_arcmin, psf_arcmin), lim)
             m = C.frame_margin(fraction_inside(sol, x[k], y[k], r_px)) * C.horizon_margin(
                 None if amin is None else float(amin[k]))
-            objs.append(Obj(o.name, o.kind, C.combine(q, p, dd, m), float(x[k]), float(y[k]), radius_px=r_px,
+            objs.append(Obj(o.name, o.kind, C.combine(dd, m, seen), float(x[k]), float(y[k]), radius_px=r_px,
                             alt_min=None if amin is None else float(amin[k]), mag=o.vmag, level=TP.LEVEL_CATALOG,
-                            ra=o.ra, dec=o.dec))
+                            ra=o.ra, dec=o.dec, position_err_px=err))
+            if seen:
+                seen_dsos.append((objs[-1], o, err))
+        # B-G9: name the evidence for a seen object whose footprint, pair or shape the photo confirms
+        _dso_confirm(sol, seen_dsos, psf)
 
     # ---- Sun, Moon, planets (time-dependent)
     bx, by, bflux = bright_sources(sol)
     brad = bright_radii(sol)
-    # unconfirmed clock, or a clock the photo itself contradicts: bodies are at most "candidate"
-    cap = C.EXIF_TIME_CAP if (time_source not in ("config", "facet") or sky_wrong) else None
+    # unconfirmed clock, or a clock the photo itself contradicts: a body's place rests on an unchecked time, so it is
+    # held from tagging (plate accuracy: ``held``), whatever the photo shows there (2026-12-18, was a 64 cap)
+    hold = "clock" if (time_source not in ("config", "facet") or sky_wrong) else None
 
     def bodies(t_b: datetime):
         """Sun, Moon and planets at time ``t_b``: (objects, checks, Moon best fit, planet fits)."""
@@ -395,9 +412,11 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
             err = math.hypot(sol.local_error(x[mid], y[mid]), spread)
             sc = local_scale_deg(sol, x[mid], y[mid])
             bright = mag <= BRIGHT_BODY_MAG
+            # without a site the Moon's geocentric place can be up to MOON_PARALLAX_DEG off (accuracy)
+            par_px = MOON_PARALLAX_DEG / sc if (key == "moon" and site is None) else 0.0
             if bright:  # Moon, Venus, Jupiter...: must be one of the brightest sources, within 0.5 deg
                 cx_, cy_ = bx, by
-                search = max(3 * err, 0.5 / sc)
+                search = max(3 * err, 0.5 / sc) + par_px
             else:  # Uranus, Neptune, faint Mercury: any detection, but only within the fit error
                 cx_, cy_ = sol.det.x, sol.det.y
                 search = max(3 * err, 2 * psf)
@@ -413,16 +432,26 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
                 checks[name] = {"pred_x": float(x[mid]), "pred_y": float(y[mid]), "src_x": float(cx_[j]),
                                 "src_y": float(cy_[j]), "sep_deg": round(sep_deg, 3), "found": bool(found),
                                 "bright": bright}
-            size = max(psf, spread, (0.25 / sc) if key == "moon" else 0.0)
-            p = C.position_certainty(err if not found else min(err, dist_j), size)
-            dd = 1.0 if found else 0.5 * C.detectability(mag, lim)
-            bonus = 1.1 if (found and bright) else 1.0
+            # visibility (2026-12-18, review): a body counts as shown only on its own source: the Moon on a bright
+            # source in its search, a planet on a source that is not a catalog star within its fit error (B-G4).
+            # Not shown: 0.5 x detectability; a bright body with no detection at all near its spot is not in this
+            # photo there: 0.
+            seen = found and (key == "moon" or _on_planet_source(sol, float(x[mid]), float(y[mid]), float(cx_[j]),
+                                                                 float(cy_[j]), psf))
+            if seen:
+                dd = 1.0
+            elif bright and not _any_detection(sol, float(x[mid]), float(y[mid]), max(3 * err, 2 * psf) + par_px):
+                dd = 0.0
+            else:
+                dd = 0.5 * C.detectability(mag, lim)
+            if name in checks:
+                checks[name]["seen"] = bool(seen)
             m = C.horizon_margin(None if alt is None else float(alt.min()))
-            site_cap = None if site is not None else (C.NO_SITE_MOON_CAP if key == "moon" else C.NO_SITE_CAP)
-            caps = [c for c in (cap, site_cap) if c is not None]
-            conf = C.combine(q, p, dd, m, bonus, min(caps) if caps else None)
+            conf = C.combine(dd, m, seen)
+            pos_err = math.hypot(min(err, dist_j) if found else err, par_px)
             objs_b.append(Obj(name, kind, conf, float(x[mid]), float(y[mid]), alt_min=None if alt is None else float(alt.min()),
-                            sep_deg=sep_deg, mag=mag, level=TP.LEVEL_BODY, ra=float(ra[mid]), dec=float(dec[mid])))
+                            sep_deg=sep_deg, mag=mag, level=TP.LEVEL_BODY, ra=float(ra[mid]), dec=float(dec[mid]),
+                            position_err_px=pos_err, held=hold))
             if key == "moon" and found:
                 best_fit = moon_best_fit_time(sol, cx_[j], cy_[j], t_b, site)
             if key not in ("moon", "sun"):
@@ -440,21 +469,20 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
     # Lock on the strongest object, then do the rest (owner 2026-12-13): a clear fit that disagrees with the
     # clock puts that planet on its disc, and every other moving body is computed at the fitted time. Stars
     # and deep-sky objects do not depend on the time. An ambiguous fit changes nothing (warning only).
-    # Only an unconfirmed (EXIF) clock is overruled: an offset the user set, Facet's date or --time is kept and the
-    # fit only warns (review 2026-12-13).
-    if planet_fit is not None and planet_fit.clear and planet_fit.outside and (time_source == "exif" or clock_default):
+    # Only an unconfirmed clock (EXIF, or "clock" = no photo time, the PC clock, B-E6) is overruled: an offset the
+    # user set, Facet's date or --time is kept and the fit only warns (review 2026-12-13).
+    if planet_fit is not None and planet_fit.clear and planet_fit.outside \
+            and (time_source in ("exif", "clock") or clock_default):
         planet_fit.applied = True
         body_objs, checks, best_fit, _ = bodies(planet_fit.best_fit_time)
         for o in body_objs:
             if o.name == planet_fit.body:
                 o.x, o.y, o.placed, o.sep_deg = planet_fit.src_x, planet_fit.src_y, "photo", 0.0
-                # 0.8.1: it sits on its own disc, found by the photo, so the unconfirmed-clock cap (candidate, 64) no
-                # longer applies to it; quality and the no-site cap still do (photo 01: 64 -> 79 without a site)
-                # (review: the horizon margin and a sky that contradicts the clock still apply)
-                caps = [c for c in (None if site is not None else C.NO_SITE_CAP,
-                                    C.EXIF_TIME_CAP if sky_wrong else None) if c is not None]
-                o.confidence = max(o.confidence, C.combine(q, 1.0, 1.0, C.horizon_margin(o.alt_min), 1.1,
-                                                           min(caps) if caps else None))
+                # 0.8.1: it sits on its own disc, found by the photo, so it is shown (visibility) and its place no
+                # longer rests on the unconfirmed clock: not held, unless the sky contradicts the clock
+                o.confidence = max(o.confidence, C.combine(1.0, C.horizon_margin(o.alt_min)))
+                o.held = "clock" if sky_wrong else None
+                o.position_err_px = sol.local_error(o.x, o.y)
     # 0.8.1 owner "Venus, circle is smaller than the object; Mars is just very small": a planet found on a
     # detected disc gets a ring sized from that disc (its glow in the photo), not the fixed minimum.
     # Lock on: a bright planet near its predicted spot whose glow the photo plainly shows (much brighter than the
@@ -471,22 +499,20 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
     for o in body_objs:
         if o.kind == "planet" and o.x is not None and (o.placed == "photo" or (checks.get(o.name) or {}).get("found")):
             o.radius_px = max(o.radius_px, _disc_radius(sol, o.x, o.y, psf))
-    # B-G4: the photo shows the planet. A bright planet already placed on its own glow (the lock-on above: far
-    # brighter and larger than the stars, on no catalog star), or whose spot at the photo's own time is on a
-    # source that is not a star within the fit error, has been seen there, so the unconfirmed-clock cap
-    # (candidate, 64) no longer applies to it, as for a clock fit that placed it (0.8.1). A folder with "+00m" in
-    # astro-id.json lifted the cap through the config; a plain folder did not (Venus 03, Mars 04 at 64).
-    if cap is not None and not sky_wrong:
-        for o in body_objs:
-            if o.kind != "planet" or o.mag is None or o.mag > BRIGHT_BODY_MAG or o.x is None:
-                continue
-            ch = checks.get(o.name) or {}
-            if "pred_x" not in ch:
-                continue
-            if o.placed == "photo" or (ch.get("found") and _on_planet_source(
-                    sol, ch["pred_x"], ch["pred_y"], ch["src_x"], ch["src_y"], psf)):
-                site_cap = None if site is not None else C.NO_SITE_CAP
-                o.confidence = max(o.confidence, C.combine(q, 1.0, 1.0, C.horizon_margin(o.alt_min), 1.1, site_cap))
+    # B-G4: the photo shows the planet. A bright planet placed on its own glow (the lock-on above: far brighter and
+    # larger than the stars, on no catalog star), or whose spot at the photo's own time is on a source that is not a
+    # star within the fit error, has been seen there: it is shown (visibility 100 x margin) and its name no longer
+    # rests on the unconfirmed clock, so it is not held, as for a clock fit that placed it (0.8.1).
+    for o in body_objs:
+        if o.kind != "planet" or o.mag is None or o.mag > BRIGHT_BODY_MAG or o.x is None:
+            continue
+        ch = checks.get(o.name) or {}
+        if "pred_x" not in ch:
+            continue
+        if o.placed == "photo" or ch.get("seen"):
+            o.confidence = max(o.confidence, C.combine(1.0, C.horizon_margin(o.alt_min)))
+            if not sky_wrong:
+                o.held = None
     objs.extend(body_objs)
 
     # ---- constellations
@@ -505,7 +531,7 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
             continue
         pos = {h: (x[n], y[n]) for n, h in enumerate(figure_hips)}
         n_matched = sum(1 for n, h in enumerate(figure_hips) if inf[n] and _star_seen(sol, h, matched, x[n], y[n], bx, by, brad))
-        conf = C.constellation_confidence(q, n_matched, len(figure_hips), int(inf.sum()))
+        conf = C.constellation_confidence(n_matched, len(figure_hips), int(inf.sum()))
         figure = []
         figure_sky = []
         for a, b in segs:
@@ -536,7 +562,7 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
             continue
         unfit = None if amin is None or fit.all() else amin[~fit]   # the margin judges only members the fit missed
         m = C.horizon_margin(None if unfit is None else float(np.min(unfit)))
-        conf = C.combine(q, 1.0, frac, m)
+        conf = C.combine(frac, m)
         vis = [n for n in range(len(members)) if inf[n]]
         order = list(range(len(members))) + ([0] if aname in TP.ASTERISM_CLOSED else [])
         figure = [(float(x[a]), float(y[a]), float(x[b]), float(y[b])) for a, b in zip(order, order[1:])
@@ -550,6 +576,14 @@ def identify(sol: Solution, t_true: datetime, tol_min: float, site: Site | None,
                         alt_min=None if amin is None else float(np.min(amin)),
                         ra=float(np.degrees(np.arctan2(np.mean(np.sin(rr)), np.mean(np.cos(rr)))) % 360),
                         dec=float(np.mean(cdec[ii]))))
+
+    # B-G7: a named star whose own disc the photo shows is drawn on it
+    _star_discs(sol, objs, star_terms, cra, cdec, cat, bx, by, brad)
+
+    # a solve without an A/B/C grade is no plate: it names nothing (plate rule, not a factor in each number)
+    if sol.grade not in C.PLATE_GRADES:
+        for o in objs:
+            o.confidence = 0
 
     _hierarchy(objs, cra, cdec, hip_index, policy or TP.TagPolicy(), min_confidence)
 
@@ -613,6 +647,92 @@ def _star_blob(sol: Solution, x: float, y: float, bx, by, brad) -> float | None:
     r = max(3 * sol.local_error(x, y), 2 * sol.psf_px)
     hit = np.hypot(np.asarray(bx) - x, np.asarray(by) - y) <= r + np.asarray(brad)
     return float(np.max(np.asarray(brad)[hit])) if hit.any() else None
+
+
+STAR_DISC_OFF = 0.5       # B-G7: a star's own blob has its centroid within this share of its radius of the star,
+STAR_DISC_PAIR_MAG = 1.0  # ... no other catalogue star to STAR_DISC_CAT_MAG on it less than this many mag fainter,
+STAR_DISC_CAT_MAG = 6.5   # ... (a close pair or a cluster core share one blob), no Sun, Moon or planet on it,
+STAR_DISC_MAX = 0.04      # ... and a radius of at most this share of the frame width (wider: nebula or Milky Way)
+STAR_DISC_RING = 1.5      # the ring drawn round it: this many times the disc's radius (the glow outside the core)
+
+
+def bright_discs(sol: Solution, n: int = 150) -> np.ndarray:
+    """Visible disc radius (px, full resolution) of each of the ``n`` brightest sources: a uniform disc at the
+    source's peak (above the background) that holds its flux, sqrt(flux / (pi x peak)). Unlike ``bright_radii``
+    (the 5-sigma pixel count) it does not grow with the faint halo: Aldebaran on a clipped frame 50 px (the
+    half-light ring; blob 68 px), a small trailed star on a dark, long-PSF frame 7 px (blob 30 px)."""
+    d = sol.det
+    o = bright_order(sol, n)
+    if not len(o):
+        return np.zeros(0)
+    above = np.maximum(np.asarray(d.peak, float)[o] - float(getattr(d, "background", 0.0) or 0.0), 1.0)
+    scale = float(getattr(d, "scale", 1.0) or 1.0)   # flux and peak are per work-image pixel
+    return scale * np.sqrt(np.maximum(np.asarray(d.flux, float)[o], 0.0) / (math.pi * above))
+
+
+def _own_blob(sol: Solution, x: float, y: float, vmag: float | None, bx, by, brad, others) -> int | None:
+    """Index of the bright source whose blob is this star's own disc, or None (B-G7).
+
+    The nearest of the bright sources whose blob reaches the star's spot (the B-G6 reach: max(3 fit errors, 2 PSF)
+    plus the blob radius ``brad``), kept only when it is the star's disc and not a shared or extended glow: its
+    centroid within STAR_DISC_OFF of its radius of the spot (a clipped star's centroid sits off the projection by
+    the local fit error, Aldebaran 0.28; a star merged with a nebula or a faint patch is further off: Antares 0.83,
+    a trailed star on a halo 0.59), radius at most STAR_DISC_MAX of the frame width, and no entry of ``others``
+    (rows x, y, V of the other catalogue stars to STAR_DISC_CAT_MAG, and the Sun, Moon and planets as V = -inf)
+    within its radius of the centroid brighter than ``vmag`` + STAR_DISC_PAIR_MAG."""
+    bx, by, brad = np.asarray(bx, float), np.asarray(by, float), np.asarray(brad, float)
+    if len(bx) == 0 or len(brad) != len(bx):
+        return None
+    reach = max(3 * sol.local_error(x, y), 2 * sol.psf_px)
+    dist = np.hypot(bx - x, by - y)
+    hit = np.nonzero(dist <= reach + brad)[0]
+    if not len(hit):
+        return None
+    j = int(hit[np.argmin(dist[hit])])
+    cx, cy, r = float(bx[j]), float(by[j]), float(brad[j])
+    if dist[j] > STAR_DISC_OFF * r or r > STAR_DISC_MAX * sol.width:
+        return None
+    o = np.asarray(others, float).reshape(-1, 3)
+    if len(o):
+        near = np.hypot(o[:, 0] - cx, o[:, 1] - cy) <= r
+        if np.any(o[near, 2] < (99.0 if vmag is None else vmag) + STAR_DISC_PAIR_MAG):
+            return None
+    return j
+
+
+def _star_ring(sol: Solution, disc_r: float) -> float:
+    """Marker radius for a star drawn on its own disc: STAR_DISC_RING x the visible disc (``bright_discs``), at
+    most STAR_DISC_MAX of the frame width. The payload keeps its 10 px floor for stars."""
+    return float(min(STAR_DISC_RING * disc_r, STAR_DISC_MAX * sol.width))
+
+
+def _star_discs(sol: Solution, objs: list[Obj], stars: dict, cra, cdec, cat, bx, by, brad) -> None:
+    """B-G7, in place: a named star whose own disc the photo shows (``_own_blob``) is drawn on that disc (x, y =
+    the blob's centroid) with a ring that encloses it (``radius_px`` = ``_star_ring``). Placement only: its
+    confidence is its visibility, already set (the grade-B lift for a confirmed figure went with the grade factor,
+    2026-12-18). ``stars``: id(Obj) -> hip."""
+    if not stars or len(bx) == 0:
+        return
+    disc = bright_discs(sol, len(bx))
+    sel = np.nonzero(np.asarray(cat.vmag) <= STAR_DISC_CAT_MAG)[0]
+    sx, sy = project(sol, cra[sel], cdec[sel])
+    ok = in_frame(sol, sx, sy, STAR_DISC_MAX * sol.width)
+    sel, sx, sy = sel[ok], sx[ok], sy[ok]
+    shp = np.asarray(cat.hip)[sel]
+    sv = np.asarray(cat.vmag, float)[sel]
+    bodies = np.array([(o.x, o.y, -np.inf) for o in objs
+                       if o.level == TP.LEVEL_BODY and o.x is not None and o.y is not None], float).reshape(-1, 3)
+    for o in objs:
+        hip = stars.get(id(o))
+        if hip is None:
+            continue
+        mine = shp == hip
+        others = np.r_[np.c_[sx[~mine], sy[~mine], sv[~mine]].reshape(-1, 3), bodies]
+        j = _own_blob(sol, o.x, o.y, o.mag, bx, by, brad, others)
+        if j is None:
+            continue
+        o.x, o.y = float(bx[j]), float(by[j])
+        o.radius_px = _star_ring(sol, float(disc[j]))
 
 
 DSO_RESOLVED_PSF = 3.0  # a deep-sky object counts as "seen" only when its radius is this many PSFs or more,
@@ -706,6 +826,59 @@ def _glow_seen(sol: Solution, o, x: float, y: float, r_px: float, err: float, ps
         if (np.hypot(cx - at[0], cy - at[1]) <= halo).any():
             return False
     return (g.excess(x, y, r_px, at=at) or -1.0) >= GLOW_Z
+
+
+def _dso_sane(sol: Solution, psf: float) -> bool:
+    """B-G9: the frame may lift a deep-sky object only when the solve has a grade, a fit error under one PSF and
+    the star-free image was measured."""
+    return (sol.grade in C.PLATE_GRADES and sol.rms_px is not None and sol.rms_px <= psf
+            and getattr(sol, "glow", None) is not None)
+
+
+def _catalog_angle(sol: Solution, o) -> float | None:
+    """The catalogue position angle (north through east) of ``o`` as a long-axis angle in the image (deg from +x
+    towards +y, 0-180): the direction to a point 0.05 deg along it."""
+    if o.pa_deg is None:
+        return None
+    pa, s = math.radians(o.pa_deg), 0.05
+    ra2 = o.ra + s * math.sin(pa) / max(math.cos(math.radians(o.dec)), 1e-6)
+    x, y = project(sol, np.array([o.ra, ra2]), np.array([o.dec, o.dec + s * math.cos(pa)]))
+    return math.degrees(math.atan2(float(y[1] - y[0]), float(x[1] - x[0]))) % 180.0
+
+
+def _dso_confirm(sol: Solution, seen: list[tuple], psf: float) -> None:
+    """B-G9, in place: each seen deep-sky object (``seen``: (Obj, DSO, fit error)) whose glow footprint matches its
+    catalogue place and size (``confidence.dso_footprint_ok``) gets ``confirmed`` = why (``confidence.dso_confirmed``):
+    "pair" when a second such object sits at the catalogue offset from it (``dso_pair_ok``), "shape" when it is big
+    and of the catalogue shape (``dso_shape_ok``), else "seen". Evidence only since 2026-12-18 (a seen object is
+    already at visibility 100 x margin). Nothing on a frame that fails ``_dso_sane``."""
+    if not seen or not _dso_sane(sol, psf):
+        return
+    g = sol.glow
+    short = min(sol.width, sol.height)
+    ok = []  # (Obj, DSO, Footprint)
+    for ob, o, err in seen:
+        r = ob.radius_px
+        fp = g.footprint(ob.x, ob.y, r, C.DSO_FOOT_Z)
+        if fp is None:
+            continue
+        reach = max(3.0 * err, 2.0 * psf, DSO_CENTRED * r)
+        if C.dso_footprint_ok(math.hypot(fp.x - ob.x, fp.y - ob.y), reach, fp.a, r, fp.peak_z, fp.clipped):
+            ok.append((ob, o, fp))
+    for ob, o, fp in ok:
+        pair = any(C.dso_pair_ok((f2.x - fp.x, f2.y - fp.y), (o2.x - ob.x, o2.y - ob.y), psf)
+                   for o2, _d, f2 in ok if o2 is not ob)
+        big = 2.0 * ob.radius_px >= C.DSO_BIG_SHARE * short
+        ratio = None if not o.minor_arcmin or not o.size_arcmin else o.minor_arcmin / o.size_arcmin
+        shape = big and C.dso_shape_ok(fp.a, fp.b, fp.angle_deg, ratio, _catalog_angle(sol, o))
+        ob.confirmed = C.dso_confirmed(True, pair, shape)
+
+
+def _any_detection(sol: Solution, x: float, y: float, reach: float) -> bool:
+    """True when any detected source sits within ``reach`` px of (x, y) (a bright body that is not shown on its own
+    source may still be there, merged or faint: visibility 0.5 x detectability, not 0)."""
+    dx, dy = np.asarray(sol.det.x, float), np.asarray(sol.det.y, float)
+    return bool(len(dx)) and float(np.hypot(dx - x, dy - y).min()) <= reach
 
 
 def _on_planet_source(sol: Solution, px: float, py: float, sx: float, sy: float, psf: float) -> bool:

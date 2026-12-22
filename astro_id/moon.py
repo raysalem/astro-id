@@ -791,8 +791,8 @@ def add_parser(sub) -> None:
                                    "~60 px) gets no names, and says what size it would need. See docs/PLAN-moon.md.",
                        epilog=exit_epilog("moon"))
     m.add_argument("target", help="photo or folder")
-    m.add_argument("--time", help="true time of the photo, ISO-8601 (default: EXIF time + astro-id.json clock_offset)")
-    m.add_argument("--site", help="lat,lon[,elev_m] (default: astro-id.json site)")
+    m.add_argument("--time", help="true time of the photo, ISO-8601 (default: the photo's own time, else EXIF time + astro-id.toml clock_offset)")
+    m.add_argument("--site", help="lat,lon[,elev_m] (default: the photo's own site or GPS, else astro-id.toml site)")
     m.add_argument("--timezone", help="IANA zone of a naive --time or of the EXIF time")
     m.add_argument("--north-angle", type=float,
                    help="direction of celestial north on the photo, degrees counter-clockwise from up")
@@ -808,20 +808,22 @@ def add_parser(sub) -> None:
 
 
 def _frame_time(path: Path, args):
-    """(true time or None, site or None): --time, else EXIF time + astro-id.json clock_offset/timezone."""
+    """(true time or None, site or None): --time, else the photo's own file / ``[photos]`` / XMP time, else EXIF time
+    + astro-id.toml clock_offset/timezone (the same rule as ``solve``, config.resolve)."""
     from .config import resolve
     from .imageio import read_exif
     from .timeutil import true_time
 
-    cfg = resolve(path.parent, None, None, args.site, args.time, args.timezone)
+    ex = read_exif(path)
+    cfg = resolve(path.parent, None, None, args.site, args.time, args.timezone, photo=path, exif=ex)
     site = cfg.site
     if cfg.time_override is not None:
         return cfg.time_override, site, True
-    ex = read_exif(path)
     if ex.datetime_original is None:
         return None, site, False
     # an EXIF time with no clock_offset stated anywhere is unconfirmed (as for the Sun, Moon and planets in solve)
-    return (true_time(ex.datetime_original, cfg.offset, cfg.timezone, ex.utc_offset, cfg.timezone_set), site,
+    return (true_time(ex.datetime_original, cfg.offset, cfg.timezone,
+                      ex.utc_offset if ex.utc_offset is not None else cfg.xmp_zone, cfg.timezone_set), site,
             cfg.time_source != "exif")
 
 

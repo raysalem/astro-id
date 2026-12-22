@@ -4,6 +4,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const {en} = require("./i18n-env.js");   // t, th, tx, raw: the page's word helpers, English
+const EN = JSON.stringify(en);   // the English words (moved out of the page into i18n/en.json)
 
 const html = fs.readFileSync(path.join(__dirname, "..", "..", "astro_id", "facet", "static", "index.html"), "utf8");
 const B = require(path.join(__dirname, "..", "..", "astro_id", "facet", "static", "bridge.js"));
@@ -206,7 +208,7 @@ function loadPanel(extra) {
     + " loadedLabel = 'L', loadedAlbum = null, bridge = null, skyView = {}, rule = null, LOCAL = S.LOCAL, state = {default_rule: {thresholds: {}}}, timeSet = false, unsaved = false, saveClean = false, locPending = 'x', drawPreviewBtn = () => {}, rowState = new Map(), goodOffset = null;\n"
     + "const closeViewer = () => {}, drawRows = () => { S.rows = (S.rows || 0) + 1; };\n"
     + "const solvePoller = {stop() { S.stopped = true; }}, undoMark = new Map(), undoClose = () => {}, drawCull = () => { S.culled = true; };\n"
-    + "const drawAuto = () => {}, drawResults = () => {}, drawExport = () => {}, drawLoc = () => {}, drawTime = () => {}, openOnly = () => {}, drawSky = () => {}, postView = () => {}, showSaveCut = () => {}, drawRule = () => {}, srcValue = () => 'jpg', restLabel = () => {}, applyLastRun = () => {}, loadSkips = () => {}, drawSkipInfo = () => {};\n"
+    + "const drawAuto = () => {}, drawResults = () => {}, drawExport = () => {}, drawLoc = () => {}, drawTime = () => {}, openOnly = () => {}, drawSky = () => {}, postView = () => {}, showSaveCut = () => {}, drawRule = () => {}, srcValue = () => 'jpg', setSolveMode = () => {}, restLabel = () => {}, applyLastRun = () => {}, loadSkips = () => {}, drawSkipInfo = () => {};\n"
     + "const selected = () => photos.filter((p) => p._on).map((p) => p.path);\n"
     + src + "\nreturn {loaded, drawSetupLine, locText, locBadge, resetForLoad, sidecarNote, set(p, f) { photos = p; folders = f || {}; }, get v() { return {timeSet, unsaved, locPending}; }};");
   const S2 = Object.assign({LOCAL: true}, extra || {});
@@ -241,18 +243,18 @@ test("open message (owner 2026-12-06, 0.3.2): a folder with no saved setup does 
   };
   const none = run({f: null, fcfg: null}, [row(false), row(false)]);
   assert.doesNotMatch(none, /setup is loaded/);
-  assert.match(none, /no saved setup yet, so it starts from the defaults \(clock 0\); nothing carried over from the last folder\. Set its location in step 1\./);
+  assert.match(none, /no saved setup yet, so it starts from the defaults \(clock 0\); nothing carried over from the last folder\. Its location is optional: set it in 1\. Folder info if a photo shows the Moon or planets\./);
   assert.doesNotMatch(run({f: null, fcfg: null}, [row(true)]), /Set its location/);
   const saved = {f: {clock_offset: "+1h"}, fcfg: {file: "x", clock_offset: "+1h", site: {lat: 32, lon: -116}}};
   assert.match(run(saved, [row(false)]), /Its saved setup is loaded; nothing carried over/);
-  assert.match(run({f: {clock_offset: "+1h"}, fcfg: {file: "x"}}, [row(false)]), /Its saved setup is loaded \(no saved location\);.*Set its location in step 1\./);
+  assert.match(run({f: {clock_offset: "+1h"}, fcfg: {file: "x"}}, [row(false)]), /Its saved setup is loaded \(no saved location\);.*Its location is optional: set it in 1\. Folder info/);
 });
 
 test("no-GPS wording (owner 2026-12-05, 0.3.1): a folder whose photos carry no GPS says so in plain words, not 'not set yet'", () => {
   const p = loadPanel();
   p.page.loaded({photos: [row(false), row(false)], folders: {}});
-  assert.equal(p.page.locBadge().text, "no GPS in these 2 photos: set the location below");
-  assert.equal(p.page.locBadge().warn, true);
+  assert.equal(p.page.locBadge().text, "no GPS in these 2 photos (optional: only for the Moon and planets)");
+  assert.equal(p.page.locBadge().warn, false, "0.13.0: a site is optional, never a warning");
 });
 
 test("the location counts are honest (G6); round 2: the standalone setup line holds hints only, the badges say the setup", () => {
@@ -265,7 +267,7 @@ test("the location counts are honest (G6); round 2: the standalone setup line ho
   assert.equal(p.page.locBadge().text, "1 of 2 have a location");
   assert.doesNotMatch(p.el.folderinfo.innerHTML, /location:/);
   p.page.loaded({photos: [row(false), row(false)], folders: {}});
-  assert.match(p.el.folderinfo.innerHTML, /New folder: set the location, then plate solve\./);
+  assert.match(p.el.folderinfo.innerHTML, /New folder: plate solve it \(time and place are optional\)\./);
 });
 
 test("a photo with a damaged sidecar is flagged in the setup line and the results note (G7)", () => {
@@ -284,7 +286,7 @@ test("Facet mode: loaded() does not reset or rewrite the setup line (LOCAL false
 });
 
 test("local help variant: Facet help hidden in local mode, help anchors map to the local ids, no Facet wording in it", () => {
-  const local = html.slice(html.indexOf('<div id="helpLocal"'), html.indexOf('<div class="row"><button id="helpBack2">'));
+  const local = html.slice(html.indexOf('<div id="helpLocal"'), html.indexOf('<div class="row"><button id="helpBack2"'));
   assert.ok(local.length > 500);
   assert.ok(!/facet/i.test(local), "the local help never says Facet");
   for (const id of ["hl-what", "hl-flow", "hl-sliders", "hl-export", "hl-auto", "hl-cull", "hl-undo"]) assert.ok(local.includes(`id="${id}"`), id);
@@ -295,9 +297,11 @@ test("local help variant: Facet help hidden in local mode, help anchors map to t
 test("local wording (round 2 storyboard): Export is step 4 and says nothing about Facet", () => {
   const p = localPanel({"api/pick": {path: null, dirs: [], roots: []}, "api/recent": {recent: []}, "api/local/albums": {albums: []}}, S);
   p.page.initLocal();
-  assert.equal(p.el.s6.querySelector().firstChild.nodeValue, "4. Export labeled copies ");
+  assert.equal(p.el.s6.querySelector().firstChild.nodeValue, "3. Export labeled copies ");
   assert.equal(p.el.exNote.textContent, "No new solve; nothing saved changes.");
-  assert.match(html, /\$\{LOCAL \? "Draws" : "Burns what <b>5\. Sky labels<\/b> shows:"\}/);
+  assert.match(html, /th\(LOCAL \? "export\.draws" : "export\.burns"/);
+  assert.equal(en["export.draws"], "Draws {groups}");
+  assert.equal(en["export.burns"], "Burns what <b>4. Sky labels</b> shows: {groups}");
 });
 
 test("header mode label is shown in local mode only", () => {
@@ -310,7 +314,7 @@ test("step 1 badge agrees with the setup line when only some photos have a locat
   const f = {a: {site: {name: "Tierra", lat: 1, lon: 2}, file: "x"}};
   p.page.set([row(true), row(true), row(true), row(false), row(false)], f);
   assert.equal(p.page.locBadge().text, "3 of 5 have a location");
-  assert.equal(p.page.locBadge().warn, true);
+  assert.equal(p.page.locBadge().warn, false);   // 0.13.0: an optional site never warns (gui-tester)
   assert.equal(p.page.locText(), "location: 3 of 5 photos");
   p.page.set([row(true), row(true)], f);
   assert.equal(p.page.locBadge().text, "Tierra · all 2 photos");
@@ -358,15 +362,23 @@ test("saved locations: listed on start, one click fills the box and previews, x 
 });
 
 test("markup: location Preview and Save location; offset placeholder 0; camera clock; photo GPS offer", () => {
-  const loc = between('<details class="step" id="s1">', '<details class="step" id="s2">');
+  // 0.13.0: steps 1 and 2 are one optional box, 1. Folder info (closed: never opened by the page by itself)
+  const loc = between('<details class="step" id="s1">', '<div id="s2" class="fsub">');
+  assert.match(html, /<summary>1\. <span data-i18n="step1\.title">Folder info<\/span> <span class="muted small" data-i18n="step1\.optional">\(optional: only for the Moon and planets\)<\/span>/);
+  assert.match(loc, /id="folderNotes"/);
   assert.match(loc, /id="locCheck"[^>]*>Preview</);
-  assert.match(loc, /id="locApply">Save location</);
+  assert.match(loc, /id="locApply"[^>]*>Save location</);
   assert.match(loc, /id="photoGps" hidden/);
   assert.match(loc, /id="siteList" hidden/);
-  const time = between('<details class="step" id="s2">', '<fieldset><legend>Auto');
-  assert.match(time, /id="offset" size="13" placeholder="0"/);
-  assert.match(time, /type="datetime-local" id="camNow"/);
-  assert.match(time, /id="camCompute">Compute offset</);
+  const time = between('<div id="s2" class="fsub">', '<details class="step" id="s3">');
+  assert.match(time, /id="offset" size="13" placeholder="0" hidden/);
+  // owner 2026-12-16: one table (camera, your correction, sky fine-tune, used); the camera clock behind a link
+  for (const k of ["step2.row_camera", "step2.row_yours", "step2.row_auto", "step2.row_used"]) assert.match(time, new RegExp(`data-i18n="${k}"`));
+  assert.match(time, /name="corrMode" value="real" id="modeReal" checked/);
+  assert.match(time, /type="datetime-local" id="realTime"/);
+  assert.match(time, /id="camOpen"[^>]*>Don't know the real time\? Read the camera's clock now</);
+  assert.match(time, /<div id="camBox" hidden>[\s\S]*type="datetime-local" id="camNow"[\s\S]*id="camCompute"[^>]*>Compute offset</);
+  assert.ok(!/offset_help/.test(time), "the long offset help is gone (its example is in Help)");
   assert.ok(!/if \(!\$\("locText"\)\.value\) \$\("locText"\)\.value = siteText\(last\)/.test(html), "a remembered site is never filled in by itself");
 });
 
@@ -494,7 +506,7 @@ test("U7 (gate 3): drawAuto puts the hint in step 4 in standalone, nothing in Fa
     mk($, esc, plural, tf, local)();
     return el;
   };
-  assert.match(run(true, {sky_below: 2, frames: 0}).belowHint.textContent, /sky was below the horizon .*Set the offset in 2\. Time/);
+  assert.match(run(true, {sky_below: 2, frames: 0}).belowHint.textContent, /sky was below the horizon .*Set the offset in 1\. Folder info \(Time\)/);
   assert.equal(run(true, {sky_below: 0, frames: 0}).belowHint.textContent, "");
   assert.equal(run(false, {sky_below: 2, frames: 0}).belowHint.textContent, "");
 });
@@ -541,7 +553,8 @@ test("F2/D6 (gate 4): after a save Save rests (outline, off), the status says Sa
   assert.match(html, /const clean = LOCAL && saveClean;/);
   assert.match(html, /\$\("saveFacet"\)\.className = clean \? "secondary" : "";/);
   assert.match(html, /\$\("saveCount"\)\.textContent = review\.length && !clean \?/);
-  assert.match(html, /LOCAL && saveClean \? `Saved \$\{plural\(savedN, "photo"\)\}\./);
+  assert.match(html, /LOCAL && saveClean \? t\("results\.saved_local", \{n: savedN\}\)/);
+  assert.equal(t("results.saved_local", {n: 2}), "Saved 2 photos.");
   assert.match(html, /if \(d\.photos\) \{ saveClean = true; savedN = d\.photos; drawResults\(\); \}/);
   for (const handler of ['$("saveScore").oninput = () => { saveClean = false;', "saveClean = false;\n    $(\"resAll\")"])
     assert.ok(html.replace(/\r/g, "").includes(handler), handler);
@@ -567,7 +580,7 @@ test("F2 (round 2): Browse is the one filled button until a folder is loaded; ev
 });
 
 test("U18 (gate 4): the last step is titled Culling, not 'Culling (low priority)'", () => {
-  assert.match(html, /<summary>Culling <span class="st" id="st7">/);
+  assert.match(html, /<summary><span data-i18n="cull\.title">Culling<\/span> <span class="st" id="st7">/);
   assert.doesNotMatch(html, /low priority/);
 });
 
@@ -582,7 +595,8 @@ test("I9/I16: every standalone load carries its number, and an answer the server
 });
 
 test("U3 (round2b): standalone has no bare 'setup saved' line above the setup line; Facet mode keeps its note", () => {
-  assert.equal((html.match(/LOCAL \? "" : "· setup saved"/g) || []).length, 2);
+  assert.equal((html.match(/LOCAL \? "" : t\("setup\.saved_dot"\)/g) || []).length, 2);
+  assert.equal(en["setup.saved_dot"], "· setup saved");
   assert.doesNotMatch(html, /\(LOCAL \? "" : "· "\) \+ "setup saved"/);
 });
 
@@ -609,7 +623,8 @@ test("I9: Open on a previous run rests while the File Explorer window is open (i
 });
 
 test("U7 (round3): after a save the step 4 badge says saved, not 'not saved'", () => {
-  assert.match(html, /\(saveClean \? `\$\{savedN\} saved` : "not saved"\)/);
+  assert.match(html, /\(saveClean \? t\("solve\.n_saved", \{n: savedN\}\) : t\("rows\.not_saved"\)\)/);
+  assert.equal(t("solve.n_saved", {n: 3}), "3 saved");
 });
 
 test("H03 (round 2): previous runs name each folder as 'parent › name' with the full path on hover", async () => {
@@ -655,24 +670,26 @@ test("L01 (round 2): the location wait names the elevation lookup; a swapped lat
   const swapHint = new Function("esc", between("function swapHint(text, msg)", '$("locText").addEventListener') + "\nreturn swapHint;")(esc);
   assert.match(swapHint("-116.3239, 32.6064", "latitude out of range"), /Latitude comes first: did you mean 32\.6064, -116\.3239\?/);
   assert.equal(swapHint("32.6, -116.3", "latitude out of range"), "");
-  assert.match(html, /LOCAL \? "looking up the elevation\.\.\." : "checking\.\.\."/);
+  assert.match(html, /LOCAL \? t\("step1\.looking_elev"\) : t\("step1\.checking"\)/);
+  assert.equal(en["step1.looking_elev"], "looking up the elevation...");
   assert.match(html, /\$\("locText"\)\.addEventListener\("keydown", \(e\) => \{ if \(e\.key === "Enter" && LOCAL\)/);
 });
 
 test("K01 (round 2): the Culling rule uses plain words and the badge says keep · review · reject (standalone only)", () => {
   const w = new Function(between("const RULE_WORDS", "const STEPS") +"\nreturn {RULE_WORDS, THRESH_WORDS};")();
-  assert.equal(w.RULE_WORDS.stars, "Star count");
-  assert.match(w.THRESH_WORDS.stars_min, /reject below this many stars/);
-  assert.match(html, /LOCAL \? `keep \$\{n\.keep\} · review \$\{n\.review\} · reject \$\{n\.reject\}`/);
+  assert.equal(t(w.RULE_WORDS.stars), "Star count");
+  assert.match(t(w.THRESH_WORDS.stars_min), /reject below this many stars/);
+  assert.match(html, /\$\("st7"\)\.textContent = LOCAL \? counts :/);
+  assert.equal(t("cull.counts", {keep: 1, review: 2, reject: 3}), "keep 1 · review 2 · reject 3");
 });
 
 test("C01 (round 2): Apply tag says in a sentence what was tagged and why unsolved frames were left alone", () => {
-  assert.match(html, /did not solve, so nothing is saved for/);
-  assert.match(html, /No frame is flagged review or reject, so nothing was tagged\./);
+  assert.match(EN, /did not solve, so nothing is saved for/);
+  assert.match(EN, /No frame is flagged review or reject, so nothing was tagged\./);
 });
 
 test("T04 (round 2): Compute offset with the box still at this computer's time asks for the camera's time", () => {
-  assert.match(html, /that is this computer's time: type the date and time the camera shows, then Compute/);
+  assert.match(EN, /that is this computer's time: type the date and time the camera shows, then Compute/);
 });
 
 test("address decision 2026-12-05: F5 memory is kept by the server (api/local/at), the address stays the bare port", async () => {
@@ -693,8 +710,8 @@ test("address decision 2026-12-05: F5 memory is kept by the server (api/local/at
 
 test("D01 / n-lifecycle (round 2): while astro-id is not answering, the solve poll says so in standalone words and keeps asking", () => {
   const src = between("async function poll() {", "if (sent !== after)");
-  assert.match(src, /if \(LOCAL && e\.stale\) \{ \$\("solveinfo"\)\.textContent = B\.STALE_LOCAL; return true; \}/);
-  assert.ok(src.indexOf("LOCAL && e.stale") < src.indexOf('$("st3").textContent = "error"'), "before the poll gives up");
+  assert.match(src, /if \(LOCAL && e\.stale\) \{ \$\("solveinfo"\)\.textContent = tx\(B\.STALE_LOCAL\); return true; \}/);
+  assert.ok(src.indexOf("LOCAL && e.stale") < src.indexOf('$("st3").textContent = t("solve.error_badge")'), "before the poll gives up");
 });
 
 // B-P18: the page's api() run against a scripted fetch. A refused fetch counts toward "stale" in bridge.js (shared
@@ -755,8 +772,9 @@ test("n-lifecycle (address decision 2026-12-05): F5 after a restart of 'astro-id
 });
 
 test("G01 (round 2): the photos' own GPS is offered in plain words, the badge says so, and the overwrite box is hidden in standalone", () => {
-  assert.match(html, /\$\("photoGps"\)\.textContent = LOCAL \? `Use the photos' own GPS: /);
-  assert.match(html, /their own GPS: use it/);
+  assert.match(html, /\$\("photoGps"\)\.textContent = t\(LOCAL \? "step1\.use_own_gps"/);
+  assert.equal(t("step1.use_own_gps", {lat: 1, lon: 2, n: 3}), "Use the photos' own GPS: 1, 2 (3 photos)");
+  assert.match(EN, /their own GPS: use it/);
   assert.match(html, /body\.local #locOverwriteRow[^{]*\{ display:none !important; \}/);
 });
 
@@ -781,11 +799,12 @@ test("D01 (bug hunt 2, partly): errors in the load box use the standalone words 
 
 test("R2-16 / P01 (bug hunt 2): an Export folder gets no 'New folder' line; a missing single photo is called a photo", () => {
   assert.match(html, /fresh && photos\.length && !c\.exportFolder \?/);
-  assert.match(html, /r\.missing\) return r\.photo \? "photo not found \(moved\?\)/);
+  assert.match(html, /r\.missing\) return r\.photo \? t\("recent\.photo_missing"\)/);
+  assert.match(en["recent.photo_missing"], /^photo not found \(moved\?\)/);
 });
 
 test("H02 (bug hunt 2, partly): a subfolder whose photos are further down says how many lie below it", () => {
-  const end = '" · set up" : ""}`';
+  const end = '" · " + t("sub.set_up") : ""}`';
   const line = between("const subWord = (x) =>", end) + end;
   const subWord = new Function("plural", "return " + line.replace("const subWord = ", "") + ";")(plural);
   assert.equal(subWord({count: 0, below: 4}), "4 photos further down");
@@ -797,13 +816,14 @@ test("R2-05 (bug hunt 2, owner default 2026-12-05): after Stop, Plate solve fini
   assert.match(src, /const rest = LOCAL \? body\.paths\.filter\(\(p\) => !savedPath\(p\)\) : body\.paths;/);
   assert.match(src, /if \(LOCAL && restOnly && rest\.length && rest\.length < body\.paths\.length\) body\.paths = rest;/);
   const lbl = between("function restLabel()", "function savedPath");
-  assert.match(lbl, /Solve the \$\{plural\(left, "photo"\)\} left/);
+  assert.match(lbl, /t\("solve\.rest", \{n: left\}\)/);
+  assert.equal(t("solve.rest", {n: 1}), "Solve the 1 photo left");
 });
 
 test("R2-05 / R2-14 (bug hunt 2): a stopped or lost run offers 'Solve the N left'; 'all saved' never sits above 'not saved'", () => {
   const src = between("function solveEnded(d)", "/* ------------------------------------------------ standalone: the photo viewer");
   assert.match(src, /if \(!d\.done \|\| d\.done\.stopped\) restLabel\(\);/);
-  assert.match(src, /saved === ok && !notSaved \? "all saved"/);
+  assert.match(src, /saved === ok && !notSaved \? t\("solve\.all_saved"\)/);
 });
 
 test("R2-07 / R2-15 (bug hunt 2): a load that hands back the folder's last run redraws its rows, Done line and culling", () => {
@@ -818,11 +838,13 @@ test("R2-02 (bug hunt 2, owner default 2026-12-05): the page names its tab (wind
   assert.match(html, /const API = B\.makeApi\(\(u, o\) => fetch\(u, o\), NONCE, TAB\);/);
   assert.match(html, /const tabPoller = B\.makePoller\(async \(\) => \{ await api\("api\/local\/tab", \{\}\)\.catch\(\(\) => \{\}\); return !serverStale; \}, 15000\);/);
   assert.match(html, /if \(LOCAL\) tabPoller\.start\(\);/);
-  assert.match(between("async function api(path, body)", "\n}"), /if \(e\.tab && LOCAL\) \$\("loadinfo"\)\.innerHTML = `<span class="warn">\$\{esc\(e\.message\)\}<\/span>`;/);
+  assert.match(between("async function api(path, body)", "\n}"), /if \(e\.tab && LOCAL\) \$\("loadinfo"\)\.innerHTML = `<span class="warn">\$\{esc\(tx\(e\.message\)\)\}<\/span>`;/);
 });
 
 test("R2-14 (bug hunt 2): the For-folder choice counts '1 photo', not '(1 photos)'", () => {
-  assert.match(html, /o\.textContent = `folder \$\{f\.split\("\/"\)\.pop\(\) \|\| f\} \(\$\{plural\(k, "photo"\)\}\)`;/);
+  assert.match(html, /o\.textContent = t\("step1\.scope_folder", \{name: f\.split\("\/"\)\.pop\(\) \|\| f, n: k\}\);/);
+  assert.equal(t("step1.scope_folder", {name: "astro", n: 1}), "folder astro (1 photo)");
+  assert.equal(t("step1.scope_folder", {name: "astro", n: 2}), "folder astro (2 photos)");
 });
 
 test("R2-05 (bug hunt 2, behaviour): restLabel offers the rest only when some photos are saved and some are not", () => {
@@ -868,5 +890,163 @@ test("skip (owner 2026-12-06, 0.4.0): a daytime exposure is skipped, a choice on
 test("machine check 2026-12-06 (0.4.0): one photo without GPS reads 'this photo', not 'these 1 photo'", () => {
   const p = loadPanel();
   p.page.loaded({photos: [row(false)], folders: {}});
-  assert.equal(p.page.locBadge().text, "no GPS in this photo: set the location below");
+  assert.equal(p.page.locBadge().text, "no GPS in this photo (optional: only for the Moon and planets)");
+});
+
+test("solve speed (0.12.0, owner 2026-12-15): step 3 has the three choices, full first; the setup sends and restores solve_mode", () => {
+  const sel = html.slice(html.indexOf('<select id="solveMode">'), html.indexOf("</select>", html.indexOf('<select id="solveMode">')));
+  assert.deepEqual([...sel.matchAll(/<option value="([a-z_]+)"/g)].map((m) => m[1]), ["full", "fast", "coarse_fine"]);
+  assert.ok(html.indexOf('id="solveMode"') > html.indexOf('id="s3"') && html.indexOf('id="solveMode"') < html.indexOf('id="s4"'));
+  assert.match(html, /solve_mode: modeValue\(\)/);
+  assert.match(html, /setSolveMode\(f\.solve_mode\)/);
+});
+
+// 0.12.7 owner (2026-12-17) "call grading cull grade and/or remove? ... counts need to specify at what confidence.
+// is it always 65?": no solve grade in the list, the results or the viewer meta; "Cull grade" only in Culling; the
+// step 3 counts are names at the step 4 cut, said above the table and in each header's tooltip.
+function rowsTable(cut, rowState, ph) {
+  const src = between("function rowInfo(p) {", '$("rows").addEventListener');
+  const el = {}, heads = ["stars", "constellations", "planets", "deep_sky", "names"].map((k) => ({dataset: {sort: k}, title: ""}));
+  const $ = (id) => (el[id] = el[id] || {hidden: false, textContent: "", innerHTML: "", value: "", tBodies: [{innerHTML: "", querySelectorAll: () => []}]});
+  const doc = {querySelectorAll: (sel) => sel === "#rows th[data-cut-tip]" ? heads : []};
+  const mk = new Function("$", "esc", "photos", "LOCAL", "rowState", "solvingNow", "skipWhy", "viewerOn", "vPath", "hhmm", "base",
+    "shutter", "queueThumb", "drawSolveBadge", "saveCut", "document",
+    src + "\nreturn {rowInfo, drawRows, byKindAt, drawCutHeads};");
+  const k = mk($, esc, ph, true, rowState, null, () => null, () => false, () => null, () => "21:00", (x) => x.split("/").pop(),
+    String, () => {}, () => {}, () => cut, doc);
+  return {k, el, heads};
+}
+const SKY = {found: 6, cut: 65, by_kind: {stars: 2, constellations: 1, planets: 0, deep_sky: 1},
+             scores: {stars: [90, 70, 40], constellations: [66], planets: [], deep_sky: [85]}};
+
+test("grade labels (0.12.7): the step 3 list has no Grade column and no grade cell; Culling says Cull grade", () => {
+  const rows = html.slice(html.indexOf('<table id="rows">'), html.indexOf("</table>", html.indexOf('<table id="rows">')));
+  const res = html.slice(html.indexOf('<table id="results">'), html.indexOf("</table>", html.indexOf('<table id="results">')));
+  const cull = html.slice(html.indexOf('<table id="cull">'), html.indexOf("</table>", html.indexOf('<table id="cull">')));
+  for (const t of [rows, res]) { assert.doesNotMatch(t, /grade/i); }
+  assert.match(cull, /data-i18n="col\.cull_grade">Cull grade<\/th>/);
+  assert.doesNotMatch(html, /col\.grade|viewer\.grade|data-sort="grade"/);
+  const ph = [{path: "/n/06.jpg", filename: "06.jpg"}];
+  const {k, el} = rowsTable(65, new Map([["/n/06.jpg", {state: "done", saved: true, row: {status: "solved", grade: "C", sky: SKY}}]]), ph);
+  k.drawRows();
+  const tr = el.rows.tBodies[0].innerHTML;
+  assert.doesNotMatch(tr, />C</, "the solve grade is not drawn");
+  assert.equal(k.rowInfo(ph[0]).grade, undefined);
+});
+
+test("grade labels (0.12.7): the viewer meta has no grade; Solver notes call it Solve check; the tooltip legend drops it", () => {
+  const meta = between("// 0.12.7 owner \"call grading cull grade", "drawCalibration(d.calibration, d.debug);");
+  assert.doesNotMatch(meta, /calibration\.grade|d\.grade|viewer\.grade/);
+  assert.match(meta, /\.replace\(\/ grade \[A-Z\]\\b\/, ""\)/);
+  assert.match(html, /\[t\("debug\.solve_check"\), c\.grade \?/);
+  assert.equal(en["debug.solve_check"], "Solve check");
+  assert.match(html, /t\("log\.objects", \{objects: ev\.objects\}\)/);
+  assert.doesNotMatch(en["export.legend"], /grade/);
+});
+
+test("count cut (0.12.7): the counts are names at the step 4 cut; 80 recounts every row and the header says 80", () => {
+  const ph = [{path: "/n/02.jpg", filename: "02.jpg", sky: SKY}];
+  const at65 = rowsTable(65, new Map(), ph);
+  assert.deepEqual(at65.k.byKindAt(SKY), {stars: 2, constellations: 1, planets: 0, deep_sky: 1});
+  at65.k.drawRows();
+  assert.equal(at65.el.rowsCut.textContent, "Counts are names at confidence ≥ 65, saved with this folder:");
+  assert.equal(at65.heads[0].title, "named stars at confidence 65 or more");
+  assert.equal(at65.heads[4].title, "names at confidence 65 or more");
+  const at80 = rowsTable(80, new Map(), ph);
+  assert.deepEqual(at80.k.byKindAt(SKY), {stars: 1, constellations: 0, planets: 0, deep_sky: 1});
+  at80.k.drawRows();
+  assert.equal(at80.el.rowsCut.textContent, "Counts are names at confidence ≥ 80, saved with this folder:");
+  assert.equal(at80.heads[2].title, "Sun, Moon and planets at confidence 80 or more");
+  assert.match(at80.el.rows.tBodies[0].innerHTML, /<td class="n narrow"><button class="link" data-view="0">2<\/button><\/td>/, "Names = 1 + 0 + 0 + 1");
+  // an older server without scores: its by_kind stands
+  assert.deepEqual(at80.k.byKindAt({by_kind: {stars: 5}}), {stars: 5});
+  // the step 4 slider recounts the rows; a loaded cut does too
+  assert.match(html, /\$\("saveScore"\)\.oninput = \(\) => \{[^}]*drawRows\(\); \};/);
+  assert.match(html, /\$\("saveScore"\)\.value = cut; showSaveCut\(\); if \(LOCAL\) drawRows\(\);/);
+  assert.doesNotMatch(html, /confidence 65\+/);
+});
+
+test("counts slider (0.12.9): standalone shows a slider beside the counts note; it moves the saved cut", () => {
+  assert.match(html, /<span id="rowsCut"><\/span> <input type="range" id="rowsCutRange" min="0" max="100" step="5"/);
+  assert.match(html, /\$\("rowsCutRange"\)\.hidden = !LOCAL;/);
+  assert.match(html, /\$\("rowsCutRange"\)\.oninput = \(\) => \{ \$\("saveScore"\)\.value = \$\("rowsCutRange"\)\.value; \$\("saveScore"\)\.oninput\(\); \};/);
+  assert.match(html, /\$\("rowsCutRange"\)\.addEventListener\("change", autosave\);/);
+  assert.equal(en["rows.cut_aria"], "Count names at confidence at or above");
+});
+
+test("viewer tabs (0.12.17): Export tab ticks save through step 6's ticks; the Change / More links open steps 1, 2 and 6", () => {
+  // owner 2026-12-18 "... export label ... as tabs": the export options in the tab reuse step 6's state, saved with the folder
+  assert.match(html, /for \(const id of \["exLines", "exScores", "exLegend"\]\) \$\(id\)\.addEventListener\("change", autosave\);/);
+  const tick = between("function vExportTick(e) {", "$(\"vp-export\").addEventListener");
+  assert.match(tick, /\$\(ex\)\.checked = e\.target\.checked;\s*\$\(ex\)\.dispatchEvent\(new Event\("change"\)\);/);
+  assert.match(html, /\$\("vLocGo"\)\.onclick = \(\) => openStep\(1\);\s*\$\("vTimeGo"\)\.onclick = \(\) => openStep\(2\);\s*\$\("vExGo"\)\.onclick = \(\) => openStep\(6\);/);
+  const open = between("function openStep(n) {", "$(\"vLocGo\")");
+  assert.match(open, /openOnly\(n\)/);
+  // one photo through the normal export, the step 6 view and options
+  const one = between("async function exportOne() {", "$(\"vExBtn\").onclick");
+  assert.match(one, /api\("api\/export", \{paths: \[path\], view: savedView\(\), options: exportOpts\(\)\}\)/);
+  // the step 6 step number the link names is the export step
+  assert.match(html, /<summary>5\. <span data-i18n="step6\.title">Export labeled copies<\/span>/);
+  assert.equal(en["vex.more"], "More in step {n}");
+});
+
+test("Export tab link (0.12.19): names the number the Export step shows (4 in standalone, 6 in the Facet panel)", () => {
+  // coordinator 2026-12-18: the link read "More in step 6" while standalone titles the step "4. Export labeled copies"
+  assert.match(html, /\$\("vExGo"\)\.textContent = t\("vex\.more", \{n: stepNo\("s6"\)\}\)/);
+  assert.doesNotMatch(html, /id="vExGo" data-i18n=/);   // a language switch must not put the fixed text back
+  assert.match(html, /replace\(\/\^\\d\\\.\/, "3\."\)/);   // localWords renumbers Export to 3. (0.13.0)
+  const src = between("function stepNo(id) {", "function drawVExport() {");
+  const stepNo = new Function("$", "return " + src.trim().replace(/^function stepNo\(id\) \{/, "function (id) {"))(
+    (id) => ({querySelector: () => ({textContent: id === "s6" ? "3. Export labeled copies " : "5. Export"})}));
+  assert.equal(stepNo("s6"), "3");
+  assert.equal(new Function("$", "return " + src.trim().replace(/^function stepNo\(id\) \{/, "function (id) {"))(() => ({}))("s6"), "5",
+    "no summary (the test harness, the Facet panel's default): 5");
+});
+
+test("viewing (0.12.18): the closed setup steps hide while the viewer is open; a step a tab link opens still shows", () => {
+  assert.match(html, /body\.viewing details\.step:not\(#sv\):not\(\[open\]\) \{ display:none; \}/);
+  assert.match(html, /\$\("sv"\)\.hidden = false; \$\("sv"\)\.open = true; openOnly\(0\);\s*document\.body\.classList\.add\("viewing"\);/);
+  assert.match(html, /\$\("sv"\)\.hidden = true; vIdx = -1; \+\+vSeq;\s*document\.body\.classList\.remove\("viewing"\);/);
+});
+
+test("step 1 badge (0.12.19): photos with their own GPS use it; the badge says so and asks a site for the rest", () => {
+  const p = loadPanel();
+  p.page.loaded({photos: [row(true, {gps_source: "photo", photo_gps: [47.6, 6.9]}), row(false), row(false)], folders: {}});
+  assert.equal(p.page.locBadge().text, "1 of 3 photos use their own GPS; set a site below for the rest");
+  assert.equal(p.page.locBadge().warn, false);   // 0.13.0: optional, never amber
+  p.page.set([row(true, {gps_source: "photo", photo_gps: [47.6, 6.9]}), row(true, {gps_source: "folder-config"})],
+    {a: {site: {name: "Tierra", lat: 1, lon: 2}, file: "x"}});
+  assert.equal(p.page.locBadge().text, "Tierra · all 2 photos · 1 with their own GPS");
+  assert.match(html, /const GPS_WORDS = \{"photo": "gps\.photo",/);
+  assert.equal(en["gps.photo"], "photo GPS");
+});
+
+test("step 2 badge (0.12.19, gui-tester D2): a fit made in this PC's guessed zone is no suggestion", () => {
+  const t = timePanel(true);
+  t.el.offset = {value: ""}; t.el.tol = {value: "15"};
+  t.page.tf = {frames: 1, offset: "-9h41m", zone_guess: true};
+  t.page.drawTime();
+  assert.equal(t.el.st2.textContent, "camera clock right ±15 min · JPG");
+  t.page.tf = {frames: 1, offset: "+28m"};
+  t.page.drawTime();
+  assert.match(t.el.st2.textContent, / · Auto has a suggestion$/);
+});
+
+test("0.13.3 (gui-tester recheck of 0.13.2): Clear in the Time or Location tab says Cleared, not \"Saved in\" a removed file", async () => {
+  const src = between("let pSavedFor = null;", "function photoTimeBody()");
+  const el = {};
+  const $ = (id) => (el[id] = el[id] || {innerHTML: "", textContent: "", querySelector: () => ({})});
+  const answers = [];
+  const mk = new Function("$", "esc", "api", "vPath", "photos", "showViewerPhoto", "resolveOne",
+    src + "\nreturn {savePhotoInfo};");
+  const k = mk($, esc, async () => answers.shift(), () => "D:/n/a.jpg", [{path: "D:/n/a.jpg"}], () => {}, () => {});
+  answers.push({file: "D:/n/a.jpg.astro-id.toml", info: {time: "2026-01-01T22:00:00"}});
+  await k.savePhotoInfo({time: "2026-01-01T22:00:00"});
+  assert.match(el.pSaved.innerHTML, /Saved in a\.jpg\.astro-id\.toml\. Solve again to use it/);
+  for (const clear of [["time", "clock_offset", "timezone"], ["site"]]) {
+    answers.push({file: null, info: {}});
+    await k.savePhotoInfo({clear});
+    assert.match(el.pSaved.innerHTML, /Cleared: this photo uses the folder&#39;s settings again\. Solve again to use it\./);
+    assert.doesNotMatch(el.pSaved.innerHTML, /Saved in/);
+  }
 });

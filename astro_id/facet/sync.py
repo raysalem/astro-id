@@ -184,8 +184,9 @@ def plan_photo(desired: list[str], manual: set[str], ai: set[str], mine: set[str
 
 # ---------------------------------------------------------- annotations ---
 
-def annotation_payload(result: dict):
-    """None = the frame did not solve (remove our row); a dict = store it; ``_UNSET`` = leave it (no payload)."""
+def annotation_payload(result: dict, local: bool = False):
+    """None = the frame did not solve (remove our row); a dict = store it; ``_UNSET`` = leave it (no payload).
+    ``local``: the payload stays on this computer (the standalone sidecar), so the site step keeps its position."""
     if not result.get("solved"):
         return None
     a = result.get("annotations")
@@ -193,7 +194,12 @@ def annotation_payload(result: dict):
         return _UNSET
     q = result.get("quality")
     out = {**a, "quality": q} if isinstance(q, dict) else dict(a)
-    cal = calibration(result)
+    cap = result.get("capture")
+    if isinstance(cap, dict):
+        # 0.13.2 (review 2026-12-21): the time, zone and site rule really used, beside quality (ANNOTATIONS.md);
+        # the position only when the folder opted in (share_site)
+        out["capture"] = cap
+    cal = calibration(result, keep_site=local)
     if cal:
         out["calibration"] = cal
     return out
@@ -201,16 +207,26 @@ def annotation_payload(result: dict):
 
 CALIBRATION_KEYS = ("solver", "solve_source", "grade", "stars", "rms_px", "fov_deg", "center_ra_deg", "center_dec_deg",
                     "true_time", "time_source", "time_tolerance_min", "best_fit_time", "best_fit_delta_min",
-                    "time_flag", "time_hint", "planet_fit", "steps")
+                    "time_flag", "time_hint", "planet_fit", "steps",
+                    # 0.12.8 owner "the debug should be tiered": tier 1 (steps.explain), beside the old keys
+                    "verdict", "summary", "cause_code", "cause", "next_step", "solve_trust", "solve_check",
+                    "assumed_time", "made_by")
 
 
-def calibration(result: dict) -> dict:
+def calibration(result: dict, keep_site: bool = True) -> dict:
     """0.7.0 owner "share your calibration notes in the viewer for future debug": how the photo was solved and
     timed (solver, grade, catalog stars, fit error, field, time source and any fitted clock offset) plus the
     frame's warnings, saved with its labels so the viewer can show them later."""
     cal = {k: result[k] for k in CALIBRATION_KEYS if result.get(k) not in (None, "", [])}
     if isinstance(cal.get("steps"), list):   # 0.8.0 owner "a rationale for each photo ... debuggable": the engine's trail
         cal["steps"] = [s for s in cal["steps"] if isinstance(s, dict) and s.get("text")][:12]
+        cap = result.get("capture")
+        if not keep_site and not (isinstance(cap, dict) and isinstance(cap.get("site"), dict)):
+            # 0.13.2 (review 2026-12-21, privacy): the position leaves this computer only when the folder opted in
+            # (share_site); otherwise the site step names its rule only
+            from ..steps import no_coordinates
+
+            cal["steps"] = [{**s, **no_coordinates(s)} if s.get("stage") == "site" else s for s in cal["steps"]]
     w = [str(x)[:300] for x in (result.get("warnings") or []) if x][:12]
     if w:
         cal["warnings"] = w
@@ -248,16 +264,54 @@ def parse_facet_date(value) -> datetime | None:
     return None
 
 
+# Facet's names for the correction (PLUGIN_BOUNDARY v0.6.11): text, integer seconds preferred. The v0.6.10 name
+# time_offset is not read (0.13.2: Facet renamed it before release, with no alias)
+TIME_TEXT_KEYS = ("time_correction",)
+TIME_SECONDS_KEY = "time_correction_seconds"
+from ..photoinfo import correction_text  # noqa: E402  (one spelling of the correction text)
+
+
+def facet_correction(photo: dict) -> dict | None:
+    """What a Facet time correction says (0.13.1, Facet PLUGIN_BOUNDARY v0.6.10): ``{"time": corrected 'YYYY-MM-DDTHH:MM:SS',
+    "camera": the camera's own time or None, "correction": '+3m' or None}``, or None when the photo's date is the
+    camera's. Corrected = ``date_manually_set``, or a ``date_taken_camera`` that differs from ``date_taken`` (the
+    camera time is equal to ``date_taken`` when not corrected). An older Facet sends neither field: as before."""
+    dt = parse_facet_date(photo.get("date_taken"))
+    cam = parse_facet_date(photo.get("date_taken_camera"))
+    if dt is None or not (photo.get("date_manually_set") or (cam is not None and cam != dt)):
+        return None
+    secs = photo.get(TIME_SECONDS_KEY)
+    text = next((photo[k].strip() for k in TIME_TEXT_KEYS if isinstance(photo.get(k), str) and photo[k].strip()), None)
+    if isinstance(secs, int) and not isinstance(secs, bool):
+        text = correction_text(secs)          # the integer wins when Facet sends both
+    # Facet times are naive local wall time, never UTC: the solve reads this with the folder or site zone like EXIF
+    return {"time": dt.strftime("%Y-%m-%dT%H:%M:%S"),
+            "camera": cam.strftime("%Y-%m-%dT%H:%M:%S") if cam is not None else None,
+            "correction": text}
+
+
 def facet_hints(photo: dict) -> dict:
     """Session hints from what Facet holds: its GPS (manual or EXIF) as the site, and the capture date as the true
-    time only when it was corrected in Facet (``date_manually_set``); an uncorrected date is the camera clock."""
+    time only when it was corrected in Facet (``date_manually_set``, or a ``date_taken_camera`` that differs); an
+    uncorrected date is the camera clock. A correction also carries ``camera_time`` and ``time_correction`` (shown for
+    reference; the solve ranks only ``time``, rule ``hint``; the viewer reads the same two values from the photo row)."""
     h: dict = {"site": None, "time": None}
     if _valid_gps(photo.get("gps_latitude"), photo.get("gps_longitude")):
         h["site"] = f"{photo['gps_latitude']:.6f},{photo['gps_longitude']:.6f}"
-    if photo.get("date_manually_set"):
-        dt = parse_facet_date(photo.get("date_taken"))
-        if dt is not None:
-            h["time"] = dt.strftime("%Y-%m-%dT%H:%M:%S")
+        own = photo.get("photo_gps")
+        # 0.12.19 (standalone rows carry photo_gps): the photo's own GPS is the position used, with the elevation it
+        # records, else 0 m. Never the online elevation lookup: a position read from a photo's file is not sent out
+        # by itself (a site the user types or saves still is looked up, docs/GUIDE.md Privacy)
+        if (isinstance(own, list) and len(own) >= 2
+                and abs(own[0] - photo["gps_latitude"]) < 1e-6 and abs(own[1] - photo["gps_longitude"]) < 1e-6):
+            h["site"] += f",{own[2]:.1f}" if len(own) >= 3 and isinstance(own[2], (int, float)) else ",0"
+    fix = facet_correction(photo)
+    if fix is not None:
+        h["time"] = fix["time"]
+        if fix["camera"]:
+            h["camera_time"] = fix["camera"]
+        if fix["correction"]:
+            h["time_correction"] = fix["correction"]
     return h
 
 
@@ -389,7 +443,8 @@ def write_annotation(ctx: SyncContext, path: str, result: dict, prev: dict | Non
     ``batch`` (a dict): a payload to store goes there (``{path: payload}``) for one ``set_annotations_batch``
     instead of being written now, and the answer is "pending". ``info`` receives ``searchable`` (Facet's
     ``indexed``) when a single write answers it."""
-    payload = annotation_payload(result)
+    # 0.13.2: to Facet the site step goes without its position unless the folder shares it (share_site)
+    payload = annotation_payload(result, local=getattr(ctx.client, "kind", None) == "local")
     if ctx.model_d and isinstance(payload, dict):
         payload = index_payload(payload, result, ctx.min_confidence)
     prev_hash = prev.get("payload_hash") if prev else None
@@ -413,9 +468,13 @@ def write_annotation(ctx: SyncContext, path: str, result: dict, prev: dict | Non
         # The ledger only says what astro-id wrote once; the photo may have lost it since (a folder copied
         # again, an older build, a hand edit). Bug 03 (0.8.2): trusting the ledger here left the sidecar with the
         # tags and `annotations: {}`, reported as saved. Where the labels can be read back, check, else rewrite.
-        if ctx.dry_run or not _cheap_read(ctx) or labels_held(ctx, path) is not False:
+        # 0.13.3 (gui-tester recheck of 0.13.2): holding *some* labels is not holding *these*. A copy with older
+        # labels put back over the sidecar (a folder copied again, a backup) kept "made_by" 0.12.16 while Solve again
+        # said "saved". Where the payload itself can be read back (a local folder), it must be this one.
+        if ctx.dry_run or not _cheap_read(ctx) or labels_held(ctx, path, h) is not False:
             return "unchanged", h, prev_via
-        log.warning("%s: the ledger says its sky labels are saved but the photo holds none: writing them again", path)
+        log.warning("%s: the ledger says these sky labels are saved but the photo holds none or other ones: "
+                    "writing them again", path)
     if ctx.dry_run:
         return "would store", prev_hash, prev_via
     if ctx.mode == "api" and batch is not None:
@@ -441,9 +500,10 @@ def _cheap_read(ctx: SyncContext) -> bool:
     return bool(feats.get("standalone") or (ctx.model_d and feats.get("annotation_summary")))
 
 
-def labels_held(ctx: SyncContext, path: str) -> bool | None:
+def labels_held(ctx: SyncContext, path: str, expect: str | None = None) -> bool | None:
     """Whether the photo holds astro-id's sky labels now: True / False, or None when this source cannot say (no
-    read route, the legacy database, a read that failed)."""
+    read route, the legacy database, a read that failed). ``expect`` (a :func:`payload_hash`): on a local folder,
+    whose read gives the stored payload as written, True only when the labels held are that payload (0.13.3)."""
     if ctx.mode != "api":
         return None
     feats = ctx.client.features()
@@ -457,7 +517,12 @@ def labels_held(ctx: SyncContext, path: str) -> bool | None:
     except Exception as exc:
         log.warning("%s: could not read its sky labels back: %s", path, exc)
         return None
-    return any(isinstance(r, dict) and r.get("source") == ANNOTATION_SOURCE for r in rows or [])
+    mine = [r for r in rows or [] if isinstance(r, dict) and r.get("source") == ANNOTATION_SOURCE]
+    if expect is not None and mine and getattr(ctx.client, "kind", None) == "local":
+        # Facet's read may reshape a payload (model D's summary has no geometry), so only the local sidecar is
+        # compared: there the stored payload is the one written, byte for byte through JSON
+        return any(isinstance(r.get("payload"), dict) and payload_hash(r["payload"]) == expect for r in mine)
+    return bool(mine)   # Facet mode: presence only, on purpose (B-P19 review, DETAILS 0.13.3)
 
 
 def _job(client):
@@ -1012,7 +1077,8 @@ def solve_and_write(ctx: SyncContext, photos: list[dict], session_opts, emit=Non
     for lp, ph in local.items():
         h = facet_hints(ph)
         cur = hints.get(lp) or {}
-        hints[lp] = {"site": cur.get("site") or h["site"], "time": cur.get("time") or h["time"]}
+        hints[lp] = {"site": cur.get("site") or h["site"], "time": cur.get("time") or h["time"],
+                     **{k: h[k] for k in ("camera_time", "time_correction") if h.get(k)}}
     session_opts.hints = hints
     done = run_session_fn(list(local), session_opts, emit)
     results = {local[lp]["path"]: fr for lp, fr in (done.get("results") or {}).items() if lp in local}

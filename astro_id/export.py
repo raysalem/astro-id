@@ -4,7 +4,8 @@ No re-solve: everything comes from the payload (ANNOTATIONS.md v1) a solve alrea
 Facet's photo layer filters it for the same ``annotation_view`` (``settingsFromView`` + ``filterAnnotationItems``
 in Facet's ``features/photo-detail/annotations.ts``): group toggles, ``score >= slider`` (None = no score filter),
 each metric within its slider by the metric's direction, and members hidden while their group item shows unless
-``show_members``. ``visible`` is ignored: exporting is the request to draw.
+``show_members`` (or, astro-id only, a label ``order`` ranks the member's group above the
+parent's). ``visible`` is ignored: exporting is the request to draw.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from PIL import ImageDraw
 
 from .imageio import load_rgb_preview
 from . import labels as L
+from .annotations import legend_no_grade
 from .overlay import ASTERISM_LINE, COLORS, LINE, _font, _label, legend_box, ring_obstacle
 
 LIKELY, HIGH = 65, 80
@@ -51,7 +53,34 @@ def settings(payload: dict, view: dict | None) -> dict:
     # owner 2026-12-06: "Faintest star" (stars only; planets and deep-sky objects keep the metrics above)
     star_mag = float(min(STAR_MAG_MAX, max(-2.0, view["star_mag"]))) if _num(view.get("star_mag")) else None
     return {"groups": groups, "score": score, "metrics": metrics, "star_mag": star_mag,
-            "show_scores": view.get("show_scores") is True, "show_members": view.get("show_members") is True}
+            "show_scores": view.get("show_scores") is True, "show_members": view.get("show_members") is True,
+            "order": label_order(payload, view.get("order"))}
+
+
+def default_order(payload: dict) -> list[str]:
+    """The payload's group ids in today's label order: planet, constellation, asterism, then the rest as listed."""
+    ids = [g["id"] for g in payload.get("groups") or [] if isinstance(g, dict) and isinstance(g.get("id"), str)]
+    first = [g for g in sorted(GROUP_FIRST, key=GROUP_FIRST.get) if g in ids]
+    return first + [g for g in ids if g not in first]
+
+
+def label_order(payload: dict, order) -> list[str] | None:
+    """The user's label priority (owner 2026-12-15, "M45 or collection of stars"): the view's ``order`` (known
+    group ids, first wins), then any group it leaves out in the default order. None when that equals the default:
+    None keeps today's placement exactly (no member or disc rule), so a view that never set an order is unchanged."""
+    if not isinstance(order, list):
+        return None
+    base = default_order(payload)
+    got: list[str] = []
+    for g in order:
+        if isinstance(g, str) and g in base and g not in got:
+            got.append(g)
+    got += [g for g in base if g not in got]
+    return None if got == base else got
+
+
+def _rank(order: list[str], group) -> int:
+    return order.index(group) if group in order else len(order)
 
 
 def visible_items(payload: dict, s: dict) -> list[dict]:
@@ -76,8 +105,11 @@ def visible_items(payload: dict, s: dict) -> list[dict]:
             out.append(it)
     if s["show_members"]:
         return out
-    shown = {it.get("id") for it in out}
-    return [it for it in out if not it.get("member_of") or it["member_of"] not in shown]
+    shown = {it.get("id"): it.get("group") for it in out}
+    order = s.get("order")
+    # a member hides while its group item shows, unless the user ranked the member's group above the parent's
+    return [it for it in out if not it.get("member_of") or it["member_of"] not in shown
+            or (order and _rank(order, it.get("group")) < _rank(order, shown[it["member_of"]]))]
 
 
 def _tier(score) -> str:
@@ -104,17 +136,39 @@ def lines_anchor(it: dict):
     return (float(at[0]), float(at[1])), pts
 
 
+def disc_losers(items: list[dict], order: list[str]) -> set[int]:
+    """Indexes of items whose label the disc rule hides: for each catalog circle and each other point or circle
+    whose centre lies inside it, the one whose group ranks lower in ``order`` loses its label (M45 or its stars).
+    Pairwise, so the result does not depend on placement order; lines items take no part; same-rank pairs keep
+    both."""
+    pts = [(n, float(it["x"]), float(it["y"]), _rank(order, it.get("group"))) for n, it in enumerate(items)
+           if it.get("shape") != "lines" and _num(it.get("x")) and _num(it.get("y"))]
+    out: set[int] = set()
+    for a, ax, ay, ar in pts:
+        it = items[a]
+        if it.get("shape") != "circle" or not _num(it.get("r")) or it["r"] <= 0:
+            continue
+        for b, bx, by, br in pts:
+            if b != a and br != ar and (bx - ax) ** 2 + (by - ay) ** 2 <= float(it["r"]) ** 2:
+                out.add(a if ar > br else b)
+    return out
+
+
 def layout_items(items: list[dict], s: float, size, fs: float, measure_big, measure_small, text,
-                 marker_floor: float | None = None, taken: list | None = None, obstacles: list | None = None):
+                 marker_floor: float | None = None, taken: list | None = None, obstacles: list | None = None,
+                 order: list[str] | None = None):
     """Marks and placed labels for payload items drawn at scale ``s`` (see :func:`astro_id.overlay.layout`).
-    ``text(item, upper)`` gives the label text. Returns (marks [(x, y, r, colour)], [(Placement, font, colour)])."""
+    ``text(item, upper)`` gives the label text. ``order``: the user's label priority (:func:`label_order`; None =
+    the default ranks); with it, labels place in that group order and the disc rule (:func:`disc_losers`) hides
+    the losers' labels (markers stay). Returns (marks [(x, y, r, colour)], [(Placement, font, colour)])."""
     floor = fs * 0.6 if marker_floor is None else marker_floor
-    marks, reqs = [], []
+    marks, reqs, lost = [], [], []
     obstacles = [] if obstacles is None else obstacles
+    losers = disc_losers(items, order) if order else set()
     for n, it in enumerate(items):
-        col = COLORS[_tier(it.get("score"))]
+        col = COLORS["candidate" if it.get("held") else _tier(it.get("score"))]
         sc = -(it.get("score") or 0)
-        first = GROUP_FIRST.get(it.get("group"), 3)
+        first = _rank(order, it.get("group")) if order else GROUP_FIRST.get(it.get("group"), 3)
         if it.get("shape") == "lines":
             at, pts = lines_anchor(it)
             if at is None:
@@ -129,6 +183,9 @@ def layout_items(items: list[dict], s: float, size, fs: float, measure_big, meas
         r = max((it.get("r") or 0) * s, floor)
         marks.append((x, y, r, col))
         obstacles.append(ring_obstacle(x, y, r, fs, key=n))
+        if n in losers:
+            lost.append((L.Placement(n, text(it), None, hidden=True), "small", col))
+            continue
         reqs.append(((first, sc, -r, str(it.get("label"))), L.Request(n, text(it), x, y, r), "small", col))
     reqs.sort(key=lambda t: t[0])
     measures = {"big": measure_big, "small": measure_small}
@@ -138,7 +195,7 @@ def layout_items(items: list[dict], s: float, size, fs: float, measure_big, meas
         if p.box is not None:
             placed.append(p.box)
         out.append((p, fk, col))
-    return marks, out
+    return marks, out + lost
 
 
 SCREEN_FS = 13          # the viewer's label size in CSS pixels (the panel's body text is 13 px)
@@ -166,7 +223,8 @@ def screen_layout(payload: dict, view: dict | None, width: int, *, lines: bool =
     size = (width, ph * s)
     big, small = _font(fs), _font(max(9, int(round(fs * 0.92))))
     d = ImageDraw.Draw(Image.new("RGB", (8, 8)))
-    items = visible_items(payload, settings(payload, view))
+    st = settings(payload, view)
+    items = visible_items(payload, st)
     tier_of = {v: k for k, v in COLORS.items()}
 
     def text(it, upper=False) -> str:
@@ -184,7 +242,7 @@ def screen_layout(payload: dict, view: dict | None, width: int, *, lines: bool =
             if segs:
                 out_lines.append({"kind": "asterism" if it.get("group") == "asterism" else "constellation", "segs": segs})
     marks, labs = layout_items(items, s, size, fs, L.pil_measure(d, big, shadow=2), L.pil_measure(d, small, shadow=2),
-                               text, marker_floor=4.0)
+                               text, marker_floor=4.0, order=st["order"])
     out_marks = [{"x": round(x, 1), "y": round(y, 1), "r": round(r, 1), "tier": tier_of.get(col, "candidate")}
                  for x, y, r, col in marks]
     out_labels = []
@@ -204,7 +262,7 @@ def render(src: Path, out: Path, payload: dict, view: dict | None = None, *, lin
     """Draw what ``view`` shows of ``payload`` on a copy of ``src``; returns {"out", "items"}.
 
     ``lines``: constellation / asterism stick figures; ``scores``: the confidence after each name; ``legend``: an
-    info box with the payload's legend line (date, time, solve grade)."""
+    info box with the payload's legend line (date, time, solver, stars; the solve grade is left out)."""
     im = load_rgb_preview(Path(src), width)
     pw = (payload.get("image") or {}).get("width") or im.size[0]
     s = im.size[0] / float(pw)
@@ -212,7 +270,8 @@ def render(src: Path, out: Path, payload: dict, view: dict | None = None, *, lin
     fs = max(14, im.size[0] // 120)
     font, small = _font(fs), _font(int(fs * 0.85))
     lw = max(2, im.size[0] // 1200)
-    items = visible_items(payload, settings(payload, view))
+    st = settings(payload, view)
+    items = visible_items(payload, st)
 
     def text(it, upper=False) -> str:
         name = str(it.get("label") or it.get("id") or "")
@@ -228,12 +287,13 @@ def render(src: Path, out: Path, payload: dict, view: dict | None = None, *, lin
 
     entries = []
     if legend:
-        entries = [str(payload.get("legend") or "").strip()] if payload.get("legend") else []
+        line = legend_no_grade(payload.get("legend"))   # owner 2026-12-17: no solve grade on the copies
+        entries = [line] if line else []
         if scores:
             entries += ["high >= 80", "likely 65-79", "candidate < 65"]
     lbox = legend_box(d, font, fs, im.size, entries)
     marks, labs = layout_items(items, s, im.size, fs, L.pil_measure(d, font), L.pil_measure(d, small), text,
-                               taken=[lbox] if lbox else None)
+                               taken=[lbox] if lbox else None, order=st["order"])
     for x, y, r, col in marks:
         d.ellipse([x - r, y - r, x + r, y + r], outline=col + (230,), width=lw)
     for p, font_key, col in labs:

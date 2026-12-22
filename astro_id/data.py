@@ -231,6 +231,8 @@ class DSO:
     messier: int | None
     typ: str = ""  # OpenNGC type (OCl, Cl+N, HII, G ...): which evidence of being seen applies (identify)
     bmag: float | None = None  # OpenNGC B magnitude; nebulae often carry a V far fainter than they look (M20)
+    minor_arcmin: float | None = None  # OpenNGC MinAx: with pa_deg, the shape a confirmed footprint must match (B-G9)
+    pa_deg: float | None = None  # OpenNGC PosAng, degrees from north through east
 
 
 _KIND = {
@@ -293,7 +295,7 @@ def parse_openngc(text: str, mag_limit: float = 8.0) -> list[DSO]:
         size = _f(row.get("MajAx")) or 1.0
         out.append(
             DSO(label, _KIND.get(typ, "other"), ra, dec, mag if mag is not None else 9.0, size,
-                _f(row.get("SurfBr")), messier, typ, b)
+                _f(row.get("SurfBr")), messier, typ, b, _f(row.get("MinAx")), _f(row.get("PosAng")))
         )
     return out
 

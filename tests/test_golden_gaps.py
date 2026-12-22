@@ -80,13 +80,13 @@ def test_glow_seen_gates_kind_size_and_catalogue_brightness(tmp_path):
 
 def test_constellation_judged_on_its_stars_in_the_frame():
     # Taurus on a grade-C Hyades-Pleiades frame: 12 figure stars, 8 in the frame, 7 seen
-    assert C.constellation_confidence(0.75, 7, 12) < 50                  # old rule: share of all
-    assert C.constellation_confidence(0.75, 7, 12, 8) >= 65
+    assert C.constellation_confidence(7, 12) < 65                       # old rule: share of all
+    assert C.constellation_confidence(7, 12, 8) >= 65
     # half a figure in the frame stays under 65 even with every star seen
-    assert C.constellation_confidence(1.0, 5, 10, 5) < 65
+    assert C.constellation_confidence(5, 10, 5) < 65
     # fewer than 3 in the frame: the old rule
-    assert C.constellation_confidence(1.0, 2, 10, 2) == C.constellation_confidence(1.0, 2, 10)
-    assert C.constellation_confidence(1.0, 0, 0, 0) == 0
+    assert C.constellation_confidence(2, 10, 2) == C.constellation_confidence(2, 10)
+    assert C.constellation_confidence(0, 0, 0) == 0
 
 
 def _star_sol():

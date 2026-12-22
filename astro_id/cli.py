@@ -14,31 +14,51 @@ CONTRACT_VERSION = 1
 log = logging.getLogger("astro_id")
 
 
+def version_id() -> str:
+    """The id the page header shows, for tickets: astro-id-X.Y.Z-commit ("+" = uncommitted changes)."""
+    from .facet.serve import build_info
+    b = build_info()
+    return f"astro-id-{b['version']}" + (f"-{b['commit']}" if b.get("commit") else "")
+
+
+class _VersionAction(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(version_id())
+        parser.exit()
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="astro-id", formatter_class=argparse.RawDescriptionHelpFormatter,
                                 description="Plate-solve night-sky photos and name the objects in them.",
                                 epilog=VOCAB + "\n\n" + ARGPARSE_EXIT + " Per-command codes: astro-id <command> --help.")
+    p.add_argument("--version", action=_VersionAction, nargs=0,
+                   help="print the version id (astro-id-X.Y.Z-commit) and exit")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("solve", help="solve a photo or every photo in a folder", formatter_class=argparse.RawDescriptionHelpFormatter,
                        description="Solve a photo or every photo in a folder. Writes labeled JPGs (sky labels), "
                                    "astro-id-report.csv and astro-id-results.json (every object, per frame) to "
                                    "<folder>-annotated, or --overlay-dir.\n\nSun, Moon and planets: without a clock "
-                                   "offset (or --time) they are computed from the raw EXIF time and capped at "
-                                   "candidate; without a site they are computed without a horizon check and "
-                                   "without parallax, so their confidence is capped at 79 (the Moon at 70): "
-                                   "'likely' at best, never 'high'. No default site is ever assumed. Both cases add a "
-                                   "'warnings' entry to the frame result.",
+                                   "offset (or --time) they are computed from the raw EXIF time and held (shown, "
+                                   "not tagged) unless the photo shows them on their own source; without a site "
+                                   "they are computed without a horizon check and without parallax (the Moon up to "
+                                   "about 1 deg off, in its position error). No default site is ever assumed. Both "
+                                   "cases add a 'warnings' entry to the frame result. Confidence = how visible an "
+                                   "object is in this photo; the solve check = how accurate the plate is.",
                        epilog=VOCAB + "\n\n" + exit_epilog("solve"))
     s.add_argument("target", help="image file or folder")
     s.add_argument("--min-confidence", type=int, default=65,
                    help="report cut used by consumers (default 65); JSON always lists every object")
     s.add_argument("--offset", help="camera clock offset added to EXIF time, e.g. +2559d11h08m")
-    s.add_argument("--time-tolerance", help="time uncertainty, e.g. 15m (default 15m or astro-id.json)")
+    s.add_argument("--time-tolerance", help="time uncertainty, e.g. 15m (default 15m or astro-id.toml)")
     s.add_argument("--site", help="lat,lon[,elev_m] (elevation is looked up on USGS EPQS when omitted)")
     s.add_argument("--time", help="true local time of a single photo, ISO-8601 (overrides EXIF + offset; "
                                   "time_source becomes 'facet')")
     s.add_argument("--timezone", help="IANA zone of the camera-local time (EXIF + offset) and of a naive --time "
-                                      "(default: astro-id.json timezone, else inferred from the site, else system)")
+                                      "(default: astro-id.toml timezone, else inferred from the site, else system)")
+    # 0.13.0: what a photo library holds for this photo (Facet's corrected date, its GPS): ranked below the photo's own
+    # astro-id.toml and the folder file's [photos], above XMP and EXIF (config.resolve); set by `astro-id session`
+    s.add_argument("--hint-time", help=argparse.SUPPRESS)
+    s.add_argument("--hint-site", help=argparse.SUPPRESS)
     s.add_argument("--overlay-dir", help="where labeled JPGs, the CSV report and astro-id-results.json go (default: <folder>-annotated)")
     s.add_argument("--no-overlay-lines", action="store_true",
                    help="labeled JPG without constellation/asterism lines (sky labels only)")
@@ -47,6 +67,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--solve-source", choices=["jpg", "raw", "auto"],
                    help="pixels the solver reads: jpg (default), raw (the same-stem RAW, cropped to the JPG frame), "
                         "auto (raw when a RAW twin exists, else jpg); results stay in JPG pixel space")
+    s.add_argument("--solve-mode", choices=["full", "fast", "coarse_fine", "coarse-fine"],
+                   help="speed method for photos of 3000 px or more: full (default: full-resolution detection, the "
+                        "most accurate), fast (detect and solve on a 2x2 binned copy: faster but loses accuracy; "
+                        "measured, 3 of 6 large test photos no longer solved), coarse_fine (solve a binned copy, "
+                        "then measure the best stars at full resolution in small windows; falls back to full when "
+                        "the fit is not grade A or B). Default: astro-id.toml solve_mode, else full")
     s.add_argument("--json", action="store_true", help="print the contract JSON to stdout")
     s.add_argument("--no-results-file", action="store_true",
                    help="do not write astro-id-results.json (the per-frame results, same shape as --json) next to "
@@ -54,7 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-overlay", action="store_true", help="no labeled JPGs (sky labels drawn over the photo)")
     s.add_argument("--no-fallback", action="store_true", help="never use nova.astrometry.net")
     s.add_argument("--no-quality", action="store_true", help="skip the per-frame quality metrics (focus, trailing...)")
-    g = s.add_argument_group("tag policy (default: astro-id.json tag_policy, else levels 1-4, stars off)")
+    g = s.add_argument_group("tag policy (default: astro-id.toml tag_policy, else levels 1-4, stars off)")
     g.add_argument("--tag-levels", help="levels that become object tags, e.g. 1,2,3,4 (1 constellation, 2 Sun/Moon/planet, "
                                         "3 Messier/NGC/IC, 4 asterism, 5 named star)")
     g.add_argument("--star-mag-limit", type=float,
@@ -64,8 +90,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="plain: 'orion'; kind: 'constellation/orion', 'planet/jupiter' (default plain)")
     k = s.add_argument_group("stacking sequences (folder runs)")
     k.add_argument("--stack-mode", choices=["representative", "all"],
-                   help="representative: solve the middle frame of a sequence and reuse it for frames that "
-                        "point the same way (default); all: solve every frame")
+                   help="all: solve every frame on its own (default); representative: solve the middle frame of a "
+                        "sequence and reuse it for frames that point the same way")
     k.add_argument("--stack-gap", type=float, help="max seconds between frames of one sequence (default 120)")
     s.add_argument("-v", "--verbose", action="store_true")
     _add_session(sub)
@@ -94,7 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--port", type=int, default=0, help="port (default: a free one)")
     sv.add_argument("--no-browser", action="store_true", help="do not open the page in a browser")
     sv.add_argument("-v", "--verbose", action="store_true")
-    t = sub.add_parser("site", help="pick the observing site on Google Maps -> astro-id.json", formatter_class=argparse.RawDescriptionHelpFormatter,
+    t = sub.add_parser("site", help="pick the observing site on Google Maps -> astro-id.toml", formatter_class=argparse.RawDescriptionHelpFormatter,
                        epilog=exit_epilog("site"))
     t.add_argument("folder")
     d = sub.add_parser("setup", help="download reference data and check for ASTAP", formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -156,15 +182,15 @@ def _add_session(sub) -> None:
                                         "(a position or corrected capture time the photo library holds)")
     s.add_argument("--preview", action="store_true",
                    help="do not solve: per photo EXIF time, corrected time, window, site and timezone source, RAW twin")
-    s.add_argument("--offset", help="camera clock offset, e.g. +2559d11h08m (overrides astro-id.json)")
-    s.add_argument("--tolerance-min", type=float, help="time tolerance in minutes, e.g. 5 (overrides astro-id.json)")
-    s.add_argument("--source", choices=["jpg", "raw", "auto"], help="pixels the solver reads (default astro-id.json/jpg)")
+    s.add_argument("--offset", help="camera clock offset, e.g. +2559d11h08m (overrides astro-id.toml)")
+    s.add_argument("--tolerance-min", type=float, help="time tolerance in minutes, e.g. 5 (overrides astro-id.toml)")
+    s.add_argument("--source", choices=["jpg", "raw", "auto"], help="pixels the solver reads (default astro-id.toml/jpg)")
     s.add_argument("--site", help="lat,lon[,elev_m] for photos without their own position")
     s.add_argument("--tz", help="IANA timezone of the camera-local time, e.g. America/Los_Angeles")
     s.add_argument("--min-confidence", type=int, default=65)
     s.add_argument("--save-folder-config", action="store_true",
-                   help="write offset/tolerance/timezone into each photo folder's astro-id.json first")
-    s.add_argument("--cull-rule", help="cull rule as JSON text or @file (default astro-id.json \"cull\", else built-in)")
+                   help="write offset/tolerance/timezone into each photo folder's astro-id.toml first")
+    s.add_argument("--cull-rule", help="cull rule as JSON text or @file (default astro-id.toml \"cull\", else built-in)")
     s.add_argument("--results", action="store_true", help="include the full frame result in each photo event")
     s.add_argument("--overlay-dir")
     s.add_argument("--no-overlay", action="store_true", help="no labeled JPGs")
@@ -343,6 +369,8 @@ def cmd_solve(args) -> int:
         make_policy(None, **policy_flags(args))
         if args.solve_source:
             cfgmod.parse_solve_source(args.solve_source)
+        if getattr(args, "solve_mode", None):
+            cfgmod.parse_solve_mode(args.solve_mode)
         stack_cfg = cfgmod.stack_config(target if target.is_dir() else target.parent, args.stack_mode, args.stack_gap)
     except ValueError as exc:
         log.error("%s", exc)
@@ -412,7 +440,8 @@ def solve_files(files: list[Path], args, stack_cfg, on_frame=None) -> list[dict]
         return (args.offset, args.time_tolerance, args.site, overlay_dir, not args.no_overlay,
                 not args.no_fallback, args.time, args.timezone, pf, args.min_confidence, ctx,
                 args.overlay_scores, args.solve_source, not getattr(args, "no_quality", False),
-                not getattr(args, "no_overlay_lines", False))
+                not getattr(args, "no_overlay_lines", False), getattr(args, "solve_mode", None),
+                getattr(args, "hint_time", None), getattr(args, "hint_site", None))
 
     def keep(f, out):
         by_file[f], rows_by_file[f] = out

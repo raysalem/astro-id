@@ -53,29 +53,76 @@ def parse_tolerance(text) -> float:
     return v * 60 if unit == "h" else v / 60 if unit == "s" else v
 
 
+_FIXED_RE = re.compile(r"^(?:UTC|GMT)?\s*(?P<sign>[+-])(?P<h>\d{1,2}):?(?P<m>\d{2})?$", re.IGNORECASE)
+
+
 def get_tz(name: str | None) -> tzinfo | None:
+    """An IANA zone name ("Europe/Paris", "UTC"), or a fixed offset ("+02:00", "-0700", "UTC+2"; 0.13.2: a camera
+    clock left on a fixed offset); None when it is neither."""
     if not name:
         return None
+    s = str(name).strip()
+    m = _FIXED_RE.match(s)
+    if m:
+        h, mi = int(m["h"]), int(m["m"] or 0)
+        if h > 14 or mi > 59:
+            return None
+        td = timedelta(hours=h, minutes=mi)
+        return timezone(-td if m["sign"] == "-" else td)
     try:
-        return ZoneInfo(name)
+        return ZoneInfo(s)
     except (ZoneInfoNotFoundError, ValueError):
         return None
+
+
+def dst_note(naive: datetime, tz: tzinfo | None) -> str | None:
+    """0.13.2 (review 2026-12-21): ``"gap"`` when this wall time does not exist in ``tz`` (the hour skipped when the
+    clocks go forward), ``"fold"`` when it exists twice (the hour repeated when they go back; the first is used),
+    else None. A fixed offset or no zone has neither."""
+    if tz is None or naive is None or not isinstance(tz, ZoneInfo):
+        return None
+    a, b = naive.replace(tzinfo=tz, fold=0), naive.replace(tzinfo=tz, fold=1)
+    if a.utcoffset() == b.utcoffset():
+        return None
+    back = a.astimezone(timezone.utc).astimezone(tz).replace(tzinfo=None)
+    return "gap" if back != naive.replace(tzinfo=None) else "fold"
+
+
+DST_WORDS = {"gap": "{t} does not exist in {zone} (the clocks went forward that night): read as {used}",
+             "fold": "{t} happened twice in {zone} (the clocks went back that night): the first one is used"}
+
+
+def system_local(naive: datetime) -> datetime:
+    """This PC's zone for that date (one place, so a test can stand in for a PC elsewhere)."""
+    return naive.astimezone()
+
+
+def localize(naive: datetime, tz: tzinfo | None) -> datetime:
+    """A naive wall time in ``tz`` (aware); no zone = this PC's zone for that date. A time in a DST gap is moved
+    forward the way the clocks were (``fold=0``), an ambiguous one is the first (``fold=0``); :func:`dst_note`
+    says which."""
+    if naive.tzinfo is not None:
+        return naive
+    if tz is None:
+        return system_local(naive)
+    t = naive.replace(tzinfo=tz, fold=0)
+    if dst_note(naive, tz) == "gap":
+        t = t.astimezone(timezone.utc).astimezone(tz)   # normalised: 02:30 in a skipped hour -> 03:30
+    return t
 
 
 def true_time(exif_dt: datetime, offset: timedelta, tz_name: str | None, exif_utc_offset: timedelta | None = None,
               tz_set: bool = False) -> datetime:
     """Camera-local EXIF time + offset, made timezone-aware.
 
-    Zone, first that applies: a zone the user set (``tz_set``: --timezone or the folder's ``timezone``); the
-    camera's own UTC offset from EXIF OffsetTimeOriginal / OffsetTime (``exif_utc_offset``); ``tz_name``
-    (inferred from the site); the system's local zone for that date (DST-correct)."""
+    Zone, first that applies: a zone the user set (``tz_set``: --timezone, the photo's own ``timezone``, or the
+    folder's when the photo has no EXIF offset; ``config.resolve`` decides); the camera's own UTC offset from EXIF
+    OffsetTimeOriginal / OffsetTime (``exif_utc_offset``); ``tz_name`` (the site's zone); the system's local zone for
+    that date (DST-correct)."""
     naive = exif_dt + offset
     if exif_utc_offset is not None and not tz_set:
         return naive.replace(tzinfo=timezone(exif_utc_offset))
-    tz = get_tz(tz_name)
-    if tz is not None:
-        return naive.replace(tzinfo=tz)
-    return naive.astimezone()  # interpret as system local time
+    return localize(naive, get_tz(tz_name))
 
 
 def window(t: datetime, tol_min: float, steps: int = 5) -> list[datetime]:

@@ -19,7 +19,8 @@ sidecar sends it with `PUT /api/photo/annotations` when Facet has that route (se
 - Items: every identified object at every level (stars to mag 6.5). Planets, Moon, Sun and stars are `point`;
   catalog objects with a size are `circle` (`r` in px); constellations and asterisms are `lines` (segments sampled
   along the sky great circle about every 1.5 degrees, projected through the SIP-corrected solution, clipped to the
-  frame, rounded to 0.1 px) with `label_at`. `id` is the slugged tag; `member_of` is the `id` of the cluster or
+  frame, rounded to 0.1 px) with `label_at`. A named star whose own bloated disc the photo shows (B-G7) is a
+  `point` placed on that disc with `r` = a ring round it; other stars keep `r` 10. `id` is the slugged tag; `member_of` is the `id` of the cluster or
   asterism item a star belongs to.
 - Labels are plain names; the score is never in the label.
 - Label places (astro-id, 2026-11-16; additive, Facet keeps unknown fields): astro-id lays the labels out at
@@ -38,6 +39,16 @@ The sidecar adds the engine's per-frame metrics as a top-level `quality` object 
 `grade`, ...). Facet keeps unknown fields and the viewer ignores it; it is data about the frame, never an overlay
 item. An unsolved frame gets no annotation row (a row astro-id wrote earlier is removed).
 
+## Top-level `capture` (astro-id 0.13.2, 2026-12-21)
+
+Beside `quality`, the time, zone and site rule the labels were computed with (`CONTRACT.md` "capture"):
+`time_utc`, `utc_offset_min`, `zone`, `time_rule`, `zone_rule`, `camera_time`, `correction_s`, `tolerance_min`,
+`confirmed`, `site_rule`, and `site` `{lat, lon, elev_m}` only when the folder opts in (`share_site = true`; default
+off; without it the `calibration` site step goes without its position too). Facet keeps unknown fields; it lets Facet and the user see, and correct, the time a photo's Sun, Moon and planet
+labels assume. Not an overlay item. Facet's v1 validator accepts it as an extra top-level field (checked by
+`tests/test_facet_golden.py` against Facet's `db/annotations.py`); Facet keeps it but does not show it yet (Facet
+PLUGIN_BOUNDARY v0.6.12 "Proposal A"). The same block is in the CLI frame result and the standalone sidecar.
+
 `tests/fixtures/annotation_golden.json` is a full example (synthetic frame), validated against Facet's
 `validate_payload` by `tests/test_facet_golden.py`.
 
@@ -46,4 +57,4 @@ item. An unsolved frame gets no annotation row (a row astro-id wrote earlier is 
 With no Facet, the local photo source stores what it would send to Facet in `<photo file name>.astro-id.json` next to
 the photo: `{"version": 1, "tags": [...], "annotations": {"<source>": <payload above>}}`. The payload is exactly the
 one in this file; the file is the source of truth and the local database only indexes it. A photo with no tags and no
-labels has no sidecar. The folder's site stays in the folder's `astro-id.json`.
+labels has no sidecar. The folder's site stays in the folder's `astro-id.toml`.

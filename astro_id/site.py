@@ -1,4 +1,4 @@
-"""`astro-id site <folder>`: pick the observing site on Google Maps and save it to astro-id.json.
+"""`astro-id site <folder>`: pick the observing site on Google Maps and save it to astro-id.toml.
 
 Parsing and merging are pure functions so they can be tested without a browser or a prompt.
 """
@@ -15,7 +15,7 @@ from typing import Callable
 from urllib.parse import unquote
 
 from . import data
-from .config import CONFIG_NAME, Site, infer_timezone, load_config, site_from_dict
+from .config import CONFIG_NAME, Site, find_config, load_config, site_from_dict, write_config
 from .timeutil import parse_offset
 
 LAST_SITE_FILE = "last_site.json"   # in the per-user data folder (data.cache_dir): the site last saved on this machine
@@ -210,18 +210,20 @@ def geocode(text: str, limit: int = 5, timeout: int = 8, near: tuple[float, floa
 
 
 def merge_config(existing: dict, site: Site, offset: str | None = None, timezone: str | None = None) -> dict:
-    """New site into an existing astro-id.json dict, keeping clock_offset / tolerance / timezone."""
+    """New site into an existing folder setup dict, keeping clock_offset / tolerance / timezone."""
     out = dict(existing)
     out["site"] = {"name": site.name, "lat": round(site.lat, 6), "lon": round(site.lon, 6),
                    "elev_m": None if site.elev_m is None else round(float(site.elev_m), 1)}
     if "clock_offset" not in out:
         out["clock_offset"] = offset or ""
     out.setdefault("time_tolerance_min", 15)
-    if not out.get("timezone"):  # never null: inferred from the site, else omitted (= system local zone)
+    if not out.get("timezone"):  # never null: omitted unless given
         out.pop("timezone", None)
-        tz = timezone or infer_timezone(site.lat, site.lon)
-        if tz:
-            out["timezone"] = tz
+        # 0.13.2 (GUI test 2026-12-21): the folder's timezone is the camera clock's zone and outranks a photo's own
+        # site, so saving a site no longer writes the site's zone into it (the solve takes the site's zone itself,
+        # rule "site"); only a zone the user gave is written
+        if timezone:
+            out["timezone"] = timezone
     order = ["clock_offset", "time_tolerance_min", "timezone", "site"]
     return {k: out[k] for k in order if k in out} | {k: v for k, v in out.items() if k not in order}
 
@@ -245,7 +247,7 @@ def run_site(folder: Path, ask: Callable[[str], str] = input, say: Callable[[str
         say(f"not a folder: {folder}")
         return 2
     path = folder / CONFIG_NAME
-    existing = load_config(path) if path.exists() else {}
+    existing = load_config(find_config(folder))
     # Suggestion order: this folder's saved site, then the site this user last saved here, else none.
     current = site_from_dict(existing.get("site")) or load_last_site()
     if current is None:
@@ -298,7 +300,11 @@ def run_site(folder: Path, ask: Callable[[str], str] = input, say: Callable[[str
     if ask("Save? [y/N] ").strip().lower() not in ("y", "yes"):
         say("Not saved.")
         return 1
-    path.write_text(json.dumps(merge_config(existing, site, offset), indent=2) + "\n", encoding="utf-8")
+    try:
+        write_config(path, merge_config(existing, site, offset))
+    except ValueError as exc:        # a hand-edited astro-id.toml that does not parse is never overwritten
+        say(f"Not saved: {exc}")
+        return 1
     save_last_site(site)
     say(f"Saved {path}")
     return 0

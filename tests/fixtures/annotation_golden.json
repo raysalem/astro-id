@@ -122,6 +122,18 @@
   "time_tolerance_min": 15,
   "true_time": "2026-11-08T05:15:00-08:00"
  },
+ "capture": {
+  "camera_time": "2026-11-08T05:15:00",
+  "confirmed": true,
+  "correction_s": 0,
+  "site_rule": "flag",
+  "time_rule": "exif_offset",
+  "time_utc": "2026-11-08T13:15:00Z",
+  "tolerance_min": 15,
+  "utc_offset_min": -480,
+  "zone": "America/Los_Angeles",
+  "zone_rule": "site"
+ },
  "groups": [
   {
    "default": true,

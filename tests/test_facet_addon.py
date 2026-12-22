@@ -25,6 +25,7 @@ from astro_id.facet.client import FacetClient, FacetError, addon_credentials, co
 from astro_id.facet.mcp_client import McpFacetClient
 from astro_id.facet.ledger import Ledger
 from fake_facet import FakeFacet
+from conftest import read_cfg
 
 ROOT = "//nas/Photos/night"
 P1, P2, P3 = f"{ROOT}/A1.JPG", f"{ROOT}/A2.JPG", f"{ROOT}/A3.JPG"
@@ -409,10 +410,10 @@ def test_location_scope_is_a_folder_or_an_album_never_photos(fake, addon):
 
 
 def _home_cfg(folder: Path) -> Path:
-    """The add-on's own copy of a folder's astro-id.json (its data-home entry)."""
+    """The add-on's own copy of a folder's setup file (its data-home entry; astro-id.toml since 0.13.0)."""
     from astro_id import config as cfgmod
 
-    return cfgmod.home_dir(folder) / "astro-id.json"
+    return cfgmod.home_dir(folder) / "astro-id.toml"
 
 
 def test_location_saves_the_folder_site_for_solving(tmp_path):
@@ -434,8 +435,8 @@ def test_location_saves_the_folder_site_for_solving(tmp_path):
             # photos, which stays as it was
             home = _home_cfg(folder)
             assert r["saved"] == [str(home).replace("\\", "/")] and r["elev"] is None
-            assert json.loads((folder / "astro-id.json").read_text(encoding="utf-8")) == {"clock_offset": "+1h"}
-            saved = json.loads(home.read_text(encoding="utf-8"))
+            assert read_cfg(folder / "astro-id.json") == {"clock_offset": "+1h"}
+            saved = read_cfg(home)
             assert saved["clock_offset"] == "+1h" and saved["site"]["name"] == "TDS"
             assert (saved["site"]["lat"], saved["site"]["lon"]) == (32.6, -116.3)
             app.ledger.close()
@@ -469,8 +470,8 @@ def test_album_setup_is_saved_per_album_and_prefills_the_album(tmp_path):
             r = app.save_config({}, body)
             home = _home_cfg(folder)
             assert r["written"] == [str(home).replace("\\", "/")] and r["album"] == {"album_id": 1, "changed": True}
-            assert "overlay" in json.loads((folder / "astro-id.json").read_text(encoding="utf-8"))   # left as it was
-            saved = json.loads(home.read_text(encoding="utf-8"))
+            assert "overlay" in read_cfg(folder / "astro-id.json")   # left as it was
+            saved = read_cfg(home)
             assert "overlay" not in saved and saved["labeled_copies"] == {"on": False, "lines": True, "scores": False}
             want_view = {"groups": {"star": True, "planet": False}, "score": 80, "metrics": {"mag": 4.5},
                          "show_scores": True}
@@ -543,7 +544,7 @@ def test_solve_without_save_setup_keeps_the_saved_setup(tmp_path, monkeypatch, c
             r = app.save_config({}, body)
             assert r["album"] == {"album_id": 6, "changed": False}            # the album setup is untouched
             if before is not None and case not in ("empty_offset", "raw"):
-                assert json.loads((a / "astro-id.json").read_text(encoding="utf-8")) == json.loads(before)
+                assert read_cfg(a / "astro-id.json") == json.loads(before)
             assert app.album_config(6) == setup
             assert app.solve({}, {**body, "cull": None}) == {"started": len(paths), "write": False}
             for _ in range(200):
@@ -642,7 +643,12 @@ def test_addon_solve_writes_tags_with_the_token_and_never_cull_flags(fake, addon
 def test_page_has_no_storage_cookies_popups_downloads_or_forms():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "bridge.js").read_text(encoding="utf-8")
-    for text in (html, js):
+    words = (STATIC / "i18n.js").read_text(encoding="utf-8")
+    # i18n.js keeps the language choice in standalone only (the page passes CAN_STORE = !NONCE), inside try
+    assert words.count("localStorage") == 2 and words.count("if (!canStore) return") == 2
+    assert "const CAN_STORE = !NONCE;" in html and "</script" not in words.lower()
+    words = words.replace("localStorage", "")
+    for text in (html, js, words):
         for banned in ("localStorage", "sessionStorage", "document.cookie", "window.open", "confirm(", "alert(",
                        "prompt(", "<form", "serviceWorker", "indexedDB"):
             assert banned not in text, banned
@@ -673,6 +679,43 @@ def test_panel_logic_under_node():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def strip_i18n(html: str) -> str:
+    """The markup as it reads in English: the language tags (data-i18n*, docs/DETAILS.md "Panel words") and the spans
+    that only carry one are left out. The English itself stays in the markup and equals i18n/en.json."""
+    html = re.sub(r'<span data-i18n="[^"]+">(.*?)</span>', r"\1", html, flags=re.S)
+    return re.sub(r'\sdata-i18n(?:-[a-z-]+)?="[^"]*"', "", html)
+
+
+def en_words() -> str:
+    """Every English word of the panel (i18n/en.json values), for checks of what the page says."""
+    en = json.loads((STATIC / "i18n" / "en.json").read_text(encoding="utf-8"))
+    return "\n".join(v if isinstance(v, str) else "\n".join(v.values()) for v in en.values())
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_panel_words_under_node():
+    r = subprocess.run([NODE, "--test", "--test-reporter=tap", str(REPO / "tests" / "js" / "i18n.test.js")], capture_output=True,
+                       text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_page_html_inlines_the_words_in_both_modes(tmp_path):
+    """The add-on panel is an opaque-origin sandbox and neither server has a static route, so i18n.js and every
+    bundle are inlined at serve time, like the bridge; no bundle text can close the script element."""
+    for page in (SV.page_html(), SV.page_html(local=True)):
+        text = page.decode("utf-8")
+        assert "<!--ASTRO_I18N-->" not in text and "<!--ASTRO_BRIDGE-->" not in text
+        assert "root.AstroI18n = api" in text and "window.ASTRO_I18N_BUNDLES = {" in text
+        assert text.index("AstroI18n") < text.index("const I18N = window.AstroI18n.create(")
+        data = text.split("window.ASTRO_I18N_BUNDLES = ", 1)[1].split(";\n</script>", 1)[0]
+        assert json.loads(data)["en"]["status.nothing_loaded"] == "Nothing loaded yet."
+    (tmp_path / "en.json").write_text('{"a": "</script><b>"}', encoding="utf-8")
+    (tmp_path / "fr.json").write_text("not json", encoding="utf-8")
+    (tmp_path / "notes.json").write_text("{}", encoding="utf-8")
+    assert SV.i18n_bundles(tmp_path) == {"en": {"a": "</script><b>"}}
+    assert "</script><b>" not in json.dumps(SV.i18n_bundles(tmp_path)).replace("<", "\\u003c")
+
+
 def panel_idx(html, needle):
     return html.index(needle, html.index("<main>"))
 
@@ -681,11 +724,11 @@ def test_page_priority_layout_terms_and_script_parses(tmp_path):
     """Panel redesign (Ray 2026-11-12, "rank, show the top, fold the rest"): one load bar at the top (load what Facet
     shows · Album · Import a new folder), then Location -> Time (with Auto) -> Plate solve (one button, a counter) ->
     Results -> Sky labels -> Export (options chosen at export time) -> Culling, folded. No Save setup."""
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = strip_i18n((STATIC / "index.html").read_text(encoding="utf-8"))
     text = re.sub(r"<script>.*?</script>", "", html, flags=re.S)
-    for want in ('id="loadFacet"', 'id="albumSel"', "Import a new folder", "1. Location", "2. Time", "Auto",
-                 "3. Plate solve", "4. Results", "Save to Facet", "5. Sky labels", "Sky labels on this photo:",
-                 "6. Export labeled copies", "Draw constellation stick figures", "Show confidence numbers",
+    for want in ('id="loadFacet"', 'id="albumSel"', "Import a new folder", "1. Folder info", "Time", "Auto",
+                 "2. Plate solve", "3. Results", "Save to Facet", "4. Sky labels", "Sky labels on this photo:",
+                 "5. Export labeled copies", "Draw constellation stick figures", "Show confidence numbers",
                  "Culling", "Save object tags", 'id="saveScore"', "<dt>Object tags</dt>",
                  "<dt>Album tags</dt>", "<dt>People tags</dt>", "Objects at or above the slider become <b>object tags</b>",
                  "Only names at confidence", 'id="help"', 'id="helpBtn"', "The two confidence sliders", 'id="resAll"',
@@ -695,7 +738,7 @@ def test_page_priority_layout_terms_and_script_parses(tmp_path):
     # the status line (Ray 2026-11-14): loaded / not, and whether Facet shows the loaded thing, above the load button
     for want in ('id="stLoadedText"', 'id="stShowing"', 'id="reload"', "Nothing loaded yet.", "Facet is showing: ",
                  "Open an album, a folder or a photo in Facet, or pick one here:", "About the loaded set"):
-        assert want in html, want
+        assert want in html + en_words(), want
     assert panel_idx(html, 'id="stLoadedText"') < panel_idx(html, 'id="loadFacet"')
     order = ['id="loadFacet"', 'id="albumSel"', 'id="importBtn"', 'id="s1"', 'id="s2"', 'id="s3"', 'id="saveScore"',
              'id="saveFacet"', 'id="s5"', 'id="skyScore"', 'id="s6"', 'id="exportBtn"', 'id="s7"']
@@ -709,11 +752,16 @@ def test_page_priority_layout_terms_and_script_parses(tmp_path):
         assert gone not in panel, gone
     solve_step = panel[panel.index('id="s3"'):panel.index('id="s4"')]
     # one button and no options; Stop (finding S03) is standalone only: CSS hides it in Facet mode
-    assert solve_step.count("<button") - solve_step.count('id="stopBtn"') == 1 and "<input" not in solve_step
+    # 0.12.10: the counts note's slider (standalone only) is the one input allowed in step 3
+    no_cut = re.sub(r'<input type="range" id="rowsCutRange"[^>]*>', "", solve_step)
+    # 0.13.0: the "N photos show the Sun, Moon or planets" line's Folder info link is a link, not a step option
+    assert solve_step.count("<button") - solve_step.count('id="stopBtn"') - solve_step.count('id="bodiesGo"') == 1
+    assert "<input" not in no_cut
     assert "body:not(.local) #stopBtn" in html
     script = re.findall(r"<script>(.*?)</script>", html.replace("<!--ASTRO_BRIDGE-->", ""), flags=re.S)[-1]
+    assert "t(\"solve.progress\"" in script and en_words().count("Solving ") >= 2
     for want in ("bridge.annotationView(", '"api/save"', "api/annotations?path=", '"api/save-config"',
-                 '"api/export"', '"api/count"', "B.facetTarget(", "time_fit", "Solving "):
+                 '"api/export"', '"api/count"', "B.facetTarget(", "time_fit"):
         assert want in script, want
     # a page newer than its running server updates the server (B-P8; before: "stop and reopen it")
     assert f'const PAGE_VERSION = "{SV.PAGE_VERSION}";' in script
@@ -882,7 +930,7 @@ def test_addon_mode_leaves_the_photo_folder_unchanged(tmp_path, monkeypatch):
             assert app.job.error is None and (app.job.results.get(photo) or {}).get("solved"), (
                 app.job.results, app.job.done, seen)
             home = cfgmod.home_dir(folder)
-            assert app.folder_config(photo)["file"] == str(home / "astro-id.json").replace("\\", "/")
+            assert app.folder_config(photo)["file"] == str(home / "astro-id.toml").replace("\\", "/")
             app.ledger.close()
         finally:
             server.server_close()
@@ -890,14 +938,14 @@ def test_addon_mode_leaves_the_photo_folder_unchanged(tmp_path, monkeypatch):
     assert _snapshot(lib) == before
     # the add-on's own copy: setup (seeded from the old file, then the site and Save setup), report, a note
     assert home.parent == data / "folders" and home.name.startswith("night-")
-    saved = json.loads((home / "astro-id.json").read_text(encoding="utf-8"))
+    saved = read_cfg(home / "astro-id.toml")
     assert saved["clock_offset"] == "+2h00m" and saved["site"]["name"] == "Site"
     assert "B1.JPG" in (home / "astro-id-report.csv").read_text(encoding="utf-8")
     assert (home / "folder.txt").read_text(encoding="utf-8").strip() == str(folder.resolve()).replace("\\", "/")
     assert not (home / "astro-id-results.json").exists()
     # the engine read the add-on's copy, not the file beside the photos
     site = seen["B1.JPG"]["site"]
-    assert seen["B1.JPG"]["config"] == home / "astro-id.json" and (site.lat, site.lon) == (32.6, -116.3)
+    assert seen["B1.JPG"]["config"] == home / "astro-id.toml" and (site.lat, site.lon) == (32.6, -116.3)
 
 
 def test_without_a_data_home_setup_and_report_stay_beside_the_photos(tmp_path, monkeypatch):
@@ -914,7 +962,7 @@ def test_without_a_data_home_setup_and_report_stay_beside_the_photos(tmp_path, m
     _stub_engine(monkeypatch, {})
     assert cfgmod.data_home() is None
     written = save_folder_config([str(folder)], SessionOptions(offset="+1h"))
-    assert written == [str(folder / "astro-id.json").replace("\\", "/")]
+    assert written == [str(folder / "astro-id.toml").replace("\\", "/")]
     args = cli.build_parser().parse_args(["solve", str(folder), "--no-overlay"])
     res = cli.solve_files([folder / "B1.JPG"], args, cfgmod.stack_config(folder))
     cli.write_results_files(res, None)
@@ -930,15 +978,33 @@ def test_data_home_entries_are_per_folder(tmp_path):
     a, b = tmp_path / "x" / "night", tmp_path / "y" / "night"
     a.mkdir(parents=True)
     b.mkdir(parents=True)
-    assert cfgmod.home_dir(a) is None and cfgmod.config_target(a) == a / "astro-id.json"
+    assert cfgmod.home_dir(a) is None and cfgmod.config_target(a) == a / "astro-id.toml"
     assert cfgmod.report_dir(a) is None
     cfgmod.set_data_home(tmp_path / "data")
     ha, hb = cfgmod.home_dir(a), cfgmod.home_dir(b)
     assert ha != hb and ha.name.startswith("night-") and hb.name.startswith("night-")
     assert cfgmod.home_dir(Path(str(a) + "/")) == ha                    # same folder, same entry
-    assert cfgmod.config_target(a) == ha / "astro-id.json" and ha.is_dir()
+    assert cfgmod.config_target(a) == ha / "astro-id.toml" and ha.is_dir()
     assert cfgmod.find_config(a) is None                                 # nothing saved yet, nothing beside
     (b / "astro-id.json").write_text("{}", encoding="utf-8")
     assert cfgmod.find_config(b) == b.resolve() / "astro-id.json"        # read only fallback
     (cfgmod.config_target(b)).write_text("{}", encoding="utf-8")
-    assert cfgmod.find_config(b) == hb / "astro-id.json"                 # the home entry wins
+    assert cfgmod.find_config(b) == hb / "astro-id.toml"                 # the home entry wins
+
+
+def test_viewer_side_panel_tabs_2026_12_18():
+    """0.12.17 owner: "missed minimize side bar when viewing, and the location, time, plate and export label, solver
+    notes, as tabs to pick from". The ids the tab code builds ("vt-" / "vp-" + name) exist, one pane per tab, and
+    the panel's chevron is on the panel itself."""
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    side = html[html.index('<div class="side" id="vSide">'):html.index('<details class="step" id="s1">')]
+    names = re.search(r'const VTABS = \[([^\]]+)\];', html).group(1)
+    tabs = re.findall(r'"(\w+)"', names)
+    assert tabs == ["labels", "location", "time", "plate", "export", "notes"]
+    for n in tabs:
+        assert f'role="tab" id="vt-{n}"' in side and f'role="tabpanel" id="vp-{n}"' in side, n
+    assert side.count('role="tab" ') == len(tabs) and side.count('role="tabpanel"') == len(tabs)
+    assert side.index('id="vMin"') < side.index('id="vTabs"')
+    # one Solve again result line and one Export state: the Plate tab holds the line, the Export tab drives step 6
+    assert html.count('id="vResolveSt"') == 1 and html.count('id="exLegend"') == 1
+    assert 'id="vCalResolve"' in side[side.index('id="vp-plate"'):side.index('id="vp-export"')]

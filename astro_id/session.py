@@ -6,15 +6,16 @@ position set on the photo, a manually corrected capture time) come in as ``hints
 through ``emit``. The ``astro-id session`` command wraps these for a caller that spawns a process; a sidecar web UI
 or sync layer imports them directly.
 
-Precedence (most specific first):
-- time:     hint time (that photo's true local time) > camera EXIF + offset (session > astro-id.json) > EXIF as is
-- site:     hint site (that photo) > session ``site`` > astro-id.json ``site`` > none
-- timezone: session ``tz`` > astro-id.json ``timezone`` > inferred from the site > system zone
-- tolerance, solve source, cull rule: session > astro-id.json > default
+Precedence (most specific first; the per-photo part is ``config.resolve``, 0.13.0):
+- time:     the photo's own astro-id.toml > the folder file's [photos] > hint time (that photo's true local time) >
+            XMP time > camera EXIF + offset (session > the folder file) > EXIF as is
+- site:     the photo's own file > [photos] > hint site (that photo) or session ``site`` > XMP GPS > EXIF GPS >
+            the folder file's ``site`` > none
+- timezone: session ``tz`` > the photo's ``timezone`` > (see config.resolve) > system zone
+- tolerance, solve source, cull rule: session > the folder file > default
 """
 from __future__ import annotations
 
-import json
 import logging
 import math
 import os
@@ -36,14 +37,15 @@ SAVED_KEYS = ("clock_offset", "time_tolerance_min", "timezone")
 
 @dataclass
 class SessionOptions:
-    offset: str | None = None              # camera clock offset, e.g. "+2559d11h08m"; None = astro-id.json
-    tolerance_min: float | None = None     # +- minutes; None = astro-id.json, else 15
-    source: str | None = None              # "jpg" | "raw" | "auto"; None = astro-id.json, else jpg
+    offset: str | None = None              # camera clock offset, e.g. "+2559d11h08m"; None = astro-id.toml
+    tolerance_min: float | None = None     # +- minutes; None = astro-id.toml, else 15
+    source: str | None = None              # "jpg" | "raw" | "auto"; None = astro-id.toml, else jpg
+    solve_mode: str | None = None          # "full" | "fast" | "coarse_fine"; None = astro-id.toml, else full
     site: str | None = None                # "lat,lon[,elev_m]" for photos without their own position
     tz: str | None = None                  # IANA zone of the camera-local time
     min_confidence: int = 65
     hints: dict = field(default_factory=dict)   # {path: {"site": "lat,lon[,elev]" | None, "time": ISO | None}}
-    cull: dict | None = None               # cull rule (see cull.py); None = astro-id.json "cull", else default
+    cull: dict | None = None               # cull rule (see cull.py); None = astro-id.toml "cull", else default
     overlay_dir: str | None = None
     no_overlay: bool = False
     no_fallback: bool = False
@@ -65,6 +67,8 @@ class SessionOptions:
             raise ValueError("tolerance must be >= 0 minutes")
         if self.source is not None:
             cfgmod.parse_solve_source(self.source)
+        if self.solve_mode is not None:
+            cfgmod.parse_solve_mode(self.solve_mode)
         if self.site:
             cfgmod.parse_site(self.site)
         if self.tz and get_tz(self.tz) is None:
@@ -97,7 +101,7 @@ def _site_dict(text: str | None) -> dict | None:
 # ------------------------------------------------------------------ preview ---
 
 def preview_one(path: str, opts: SessionOptions) -> dict:
-    """What a solve of ``path`` would use, without solving (fast: EXIF + astro-id.json only)."""
+    """What a solve of ``path`` would use, without solving (fast: EXIF + astro-id.toml only)."""
     p = Path(path)
     out: dict = {"path": path, "camera_time": None, "offset": None, "offset_source": None, "true_time": None,
                  "window_start": None, "window_end": None, "tolerance_min": None, "time_source": None,
@@ -108,56 +112,51 @@ def preview_one(path: str, opts: SessionOptions) -> dict:
         cfg = cfgmod.load_config(cpath)
         out["config"] = str(cpath).replace("\\", "/") if cpath else None
         hint = _hint(opts, path)
-        # site
-        if hint["site"]:
-            out["site"], out["site_source"] = _site_dict(hint["site"]), "photo"
-        elif opts.site:
-            out["site"], out["site_source"] = _site_dict(opts.site), "session"
-        elif cfgmod.site_from_dict(cfg.get("site")):
-            s = cfg["site"]
-            out["site"] = {"lat": float(s["lat"]), "lon": float(s["lon"]), "elev_m": s.get("elev_m"), "name": s.get("name")}
-            out["site_source"] = "config"
-        else:
-            out["warnings"].append("no site: altitude checks are skipped and planets cannot be ruled out by horizon (their confidence is capped at 79, the Moon 70)")
-        # timezone
-        if opts.tz:
-            out["timezone"], out["tz_source"] = opts.tz, "session"
-        elif cfg.get("timezone"):
-            out["timezone"], out["tz_source"] = cfg["timezone"], "config"
-        elif out["site"]:
-            tz = cfgmod.infer_timezone(out["site"]["lat"], out["site"]["lon"])
-            out["timezone"], out["tz_source"] = tz, "site" if tz else "system"
-        else:
-            out["tz_source"] = "system"
-        # tolerance
-        tol = (float(opts.tolerance_min) if opts.tolerance_min is not None
-               else float(cfg.get("time_tolerance_min", cfgmod.DEFAULT_TOLERANCE_MIN)))
-        out["tolerance_min"] = int(tol) if tol.is_integer() else tol
-        # offset + time
-        if opts.offset is not None:
-            off_txt, out["offset_source"] = opts.offset, "session"
-        elif "clock_offset" in cfg:
-            off_txt, out["offset_source"] = cfg.get("clock_offset"), "config"
-        else:
-            off_txt = None
-        off = parse_offset(off_txt) if off_txt not in (None, "") else timedelta(0)
-        out["offset"] = format_offset(off) if out["offset_source"] else None
         exif = read_exif(p)
+        # 0.13.0: one rule with the solve (config.resolve): the photo's own file, [photos], hints, XMP, EXIF GPS
+        fc = cfgmod.resolve(p.parent, opts.offset, None if opts.tolerance_min is None else f"{float(opts.tolerance_min):g}m",
+                            None, None, opts.tz, None, photo=p, exif=exif, hint_time=hint["time"],
+                            hint_site=hint["site"] or opts.site)
+        import dataclasses as _dc
+
+        if fc.clock_camera and not fc.photo_offset and fc.time_override is None and fc.offset \
+                and fc.time_source == "config" and not cfgmod.same_camera(exif.camera, fc.clock_camera):
+            fc = _dc.replace(fc, offset=timedelta(0), time_source="exif", time_rule="exif")
+        if fc.site is not None:
+            out["site"] = {"lat": fc.site.lat, "lon": fc.site.lon, "elev_m": fc.site.elev_m, "name": fc.site.name}
+            out["site_source"] = {"folder": "config", "hint": "photo" if hint["site"] else "session",
+                                  "exif_gps": "photo"}.get(fc.site_rule, fc.site_rule)
+        else:
+            out["warnings"].append("no site: altitude checks are skipped and planets cannot be ruled out by horizon (positions from the geocentre)")
+        out["site_rule"], out["time_rule"] = fc.site_rule, fc.time_rule
+        out["timezone"] = fc.timezone
+        out["tz_source"] = {"flag": "session", "folder": "config", None: "system"}.get(fc.zone_rule, fc.zone_rule)
+        tol = float(fc.tolerance_min)
+        out["tolerance_min"] = int(tol) if tol.is_integer() else tol
+        if fc.time_source == "config":
+            out["offset_source"] = "session" if opts.offset is not None else "photo" if fc.photo_offset else "config"
+            out["offset"] = format_offset(fc.offset)
         out["camera_time"] = exif.datetime_original.isoformat() if exif.datetime_original else None
-        if hint["time"]:
-            t = cfgmod.parse_time_flag(hint["time"], out["timezone"])
+        if fc.time_override is not None:
+            t = fc.time_override
             out["time_source"] = "facet"
         elif exif.datetime_original is not None:
-            t = true_time(exif.datetime_original, off, out["timezone"], exif.utc_offset,
-                          out["tz_source"] in ("session", "config"))
-            out["time_source"] = "config" if out["offset_source"] else "exif"
-            if not out["offset_source"]:
-                out["warnings"].append("no clock offset: EXIF time used as is (Sun, Moon, planets capped at candidate)")
+            utc = exif.utc_offset if exif.utc_offset is not None else fc.xmp_zone
+            t = true_time(exif.datetime_original, fc.offset, fc.timezone, utc, fc.timezone_set)
+            out["time_source"] = fc.time_source
+            if fc.time_source == "exif":
+                out["warnings"].append("no clock offset: EXIF time used as is (Sun, Moon, planets held, not tagged)")
         else:
             t = None
+            out["time_source"] = "clock"   # 0.12.8: no photo time, the current clock would be used
             out["warnings"].append("no EXIF capture time")
         if t is not None:
             out["true_time"] = iso(t)
+            if out["timezone"] is None and fc.zone_rule in ("time", "exif", "xmp"):
+                z = t.strftime("%z")
+                out["timezone"] = f"{z[:3]}:{z[3:]}"   # 0.13.2: a fixed offset used as the zone
+            if fc.zone_warning:
+                out["warnings"].append(fc.zone_warning)
             out["window_start"] = iso(t - timedelta(minutes=tol))
             out["window_end"] = iso(t + timedelta(minutes=tol))
         # solve source
@@ -198,7 +197,7 @@ def time_preview(paths: list[str], opts: SessionOptions, emit: Callable[[dict], 
 
 def save_folder_config(folders: list[str], opts: SessionOptions, extra: dict | None = None) -> list[str]:
     """Write the session's offset / tolerance / timezone (+ ``extra`` keys; a None value removes that key) into
-    each folder's own astro-id.json.
+    each folder's own setup file (``astro-id.toml``, 0.13.0; an older ``astro-id.json`` seeds it and becomes .bak).
 
     An existing file in the folder is merged (other keys kept); a folder without one gets a new file. Parent
     folders are never read (``find_config`` looks in the folder only). With a data home (add-on mode) the file is
@@ -206,30 +205,33 @@ def save_folder_config(folders: list[str], opts: SessionOptions, extra: dict | N
     astro-id.json beside the photos seeds it and is left as it is."""
     written = []
     for folder in sorted({str(Path(f)) for f in folders}):
-        d = Path(folder)
-        target = cfgmod.config_target(d)
-        base = cfgmod.load_config(cfgmod.find_config(d))
-        new = dict(base)
-        if opts.offset is not None:
-            new["clock_offset"] = format_offset(parse_offset(opts.offset)) if str(opts.offset).strip() else ""
-        if opts.tolerance_min is not None:
-            tol = float(opts.tolerance_min)
-            new["time_tolerance_min"] = int(tol) if tol.is_integer() else tol
-        if opts.tz:
-            new["timezone"] = opts.tz
-        if opts.source in ("jpg", "raw", "auto"):
-            new["solve_source"] = opts.source
-        for k, v in (extra or {}).items():   # panel settings kept per folder (labeled_copies, sky_labels)
-            if v is None:
-                new.pop(k, None)             # None removes a key (e.g. the older "overlay", now "labeled_copies")
-            else:
-                new[k] = v
-        if new == cfgmod.load_config(target if target.is_file() else None) and target.is_file():
-            continue
-        tmp = target.with_name(target.name + ".tmp")
-        tmp.write_text(json.dumps(new, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, target)
-        written.append(str(target).replace("\\", "/"))
+        with cfgmod._WRITE_LOCK:   # the read, merge and write as one (review 2026-12-20)
+            d = Path(folder)
+            target = cfgmod.config_target(d)
+            base = cfgmod.load_config(cfgmod.find_config(d))
+            new = dict(base)
+            if opts.offset is not None:
+                new["clock_offset"] = format_offset(parse_offset(opts.offset)) if str(opts.offset).strip() else ""
+            if opts.tolerance_min is not None:
+                tol = float(opts.tolerance_min)
+                new["time_tolerance_min"] = int(tol) if tol.is_integer() else tol
+            if opts.tz:
+                new["timezone"] = opts.tz
+            if opts.source in ("jpg", "raw", "auto"):
+                new["solve_source"] = opts.source
+            if opts.solve_mode:
+                new["solve_mode"] = cfgmod.parse_solve_mode(opts.solve_mode)
+            for k, v in (extra or {}).items():   # panel settings kept per folder (labeled_copies, sky_labels)
+                if v is None:
+                    new.pop(k, None)             # None removes a key (e.g. the older "overlay", now "labeled_copies")
+                else:
+                    new[k] = v
+            if target.is_file() and new == cfgmod.load_config(target):
+                continue
+            problem = cfgmod.config_problem(cfgmod.find_config(d))
+            if problem:      # a hand edit with a typo is never overwritten (write_config refuses too)
+                raise ValueError(f"{problem}; fix the file (or delete it), then save again")
+            written.append(str(cfgmod.write_config(target, new)).replace("\\", "/"))
     return written
 
 
@@ -238,19 +240,25 @@ def save_folder_config(folders: list[str], opts: SessionOptions, extra: dict | N
 def _solve_args(target: Path, opts: SessionOptions, site: str | None, time_hint: str | None):
     from .cli import build_parser
 
+    # 0.12.15 (gui-tester): "--offset -9h41m" made argparse read the value as a flag (exit 2, "bad session option: 2");
+    # values that may start with "-" (offset, a southern or western site, a time) go as --flag=value
     argv = ["solve", str(target), "--min-confidence", str(int(opts.min_confidence))]
     if opts.offset is not None:
-        argv += ["--offset", str(opts.offset)]
+        argv.append(f"--offset={opts.offset}")
     if opts.tolerance_min is not None:
         argv += ["--time-tolerance", f"{float(opts.tolerance_min):g}m"]
     if opts.source:
         argv += ["--solve-source", opts.source]
+    if opts.solve_mode:
+        argv += ["--solve-mode", cfgmod.parse_solve_mode(opts.solve_mode)]
+    # 0.13.0: a photo's hint (Facet's GPS and corrected date, or the session's site) is its own rank, below the photo's
+    # astro-id.toml and the folder file's [photos] (config.resolve), never a flag that would beat them
     if site:
-        argv += ["--site", site]
+        argv.append(f"--hint-site={site}")
     if opts.tz:
         argv += ["--timezone", opts.tz]
     if time_hint:
-        argv += ["--time", time_hint]
+        argv.append(f"--hint-time={time_hint}")
     if opts.overlay_dir:
         argv += ["--overlay-dir", opts.overlay_dir]
     for flag, on in (("--no-overlay", opts.no_overlay), ("--no-fallback", opts.no_fallback),
@@ -332,6 +340,29 @@ FOLDER_CLOCK_FLOOR_MIN = 5.0  # an estimate this close to the centre is never an
 FOLDER_CLOCK_K = 3.0  # ... beyond this many sigmas (its own, or the folder's scatter) it is
 
 
+def _one_camera(results: list[dict]) -> list[dict]:
+    """0.12.19 (B-E9): the frames one clock is fitted from. A frame the folder offset was not applied to (another
+    camera, or none named: frame ``clock.note``) is relative to no offset and is left out; of the rest, only the camera
+    with the most frames that pin the time (ties: by name), so one camera's fit never stands for another's. The panel's
+    Auto (``facet.serve._fit_frames``) narrows to the folder's ``clock_camera`` first."""
+    ok = [fr for fr in results if isinstance(fr, dict)
+          and (fr.get("clock") or {}).get("note") not in ("other_camera", "camera_unknown")]
+
+    def pins(fr):
+        pf = fr.get("planet_fit")
+        return bool(fr.get("solved") and fr.get("solver") != "stack-copy" and fr.get("time_source") not in ("facet", "sky")
+                    and ((isinstance(pf, dict) and pf.get("clear") and isinstance(pf.get("delta_min"), (int, float)))
+                         or isinstance(fr.get("best_fit_delta_min"), (int, float))))
+    count: dict = {}
+    for fr in ok:
+        if pins(fr):
+            count[fr.get("camera") or ""] = count.get(fr.get("camera") or "", 0) + 1
+    if len(count) < 2:
+        return ok
+    cam = sorted(count.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+    return [fr for fr in ok if (fr.get("camera") or "") == cam]
+
+
 def folder_clock(results: list[dict]) -> dict | None:
     """One clock offset for a folder from every frame's clock evidence (owner 2026-12-14): photos of one folder
     share a date and site, so their planet fits (``planet_fit``, clear ones only, with their own uncertainty) and
@@ -339,11 +370,13 @@ def folder_clock(results: list[dict]) -> dict | None:
     ``facet.serve.time_fit`` (the median of the Moon fits) it centres on the median of the frames' fits; an estimate further than max(K sigma, K x the scaled MAD, FOLDER_CLOCK_FLOOR_MIN) is
     rejected, and the rest are averaged by inverse variance. The uncertainty is at least FOLDER_CLOCK_FLOOR_MIN and
     the smallest kept fit's own; ``confident`` needs 2 photos. ``delta_min`` is to be added to the offset the
-    solve used. None without evidence. Stack copies and photos with a set time (``facet``) are left out."""
+    solve used. None without evidence. Stack copies, photos with a set time (``facet``) and photos dated by their
+    planets (``sky``, planetdate) are left out."""
     est = []  # (delta, sigma, body, file)
+    results = _one_camera(results)
     for fr in results:
         if not isinstance(fr, dict) or not fr.get("solved") or fr.get("solver") == "stack-copy" \
-                or fr.get("time_source") == "facet":
+                or fr.get("time_source") in ("facet", "sky"):  # a set time, or a date the planets gave
             continue
         name = Path(str(fr.get("file") or "")).name
         pf = fr.get("planet_fit")

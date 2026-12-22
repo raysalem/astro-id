@@ -4,7 +4,7 @@ astro-id is MIT-licensed (see [LICENSE](LICENSE)). It uses the data, tools and l
 files or external tools are stored in this repository.** Catalogs are downloaded at first use (`astro-id setup`)
 into a per-user cache; ASTAP and its star databases are installed by you; Python libraries are installed by `uv sync`.
 Each item keeps its own license, and your use of it is governed by that license. The one exception to "not stored":
-a small public-domain list of lunar feature positions and one public-domain NASA test image (below).
+a small public-domain list of lunar feature positions and four public-domain NASA test images (below).
 
 Licenses were checked on each source's own page on 2026-11-15.
 

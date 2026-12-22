@@ -56,7 +56,14 @@ MAX_RETRY_WAIT_S = 60.0
 ALL_FRAMES = {"hide_blinks": False, "hide_bursts": False, "hide_duplicates": False, "hide_brackets": False,
               "hide_panoramas": False, "hide_rejected": False}
 # Columns the session needs beyond the compact search row.
-ROW_FIELDS = ["gps_latitude", "gps_longitude", "gps_manually_set", "date_manually_set"]
+BASE_ROW_FIELDS = ["gps_latitude", "gps_longitude", "gps_manually_set", "date_manually_set"]
+# 0.13.1: Facet's capture-time correction (PLUGIN_BOUNDARY v0.6.11): the camera's own time and the correction as text
+# and seconds. Ask for all three, then without the seconds, then neither, so any Facet answers. 0.13.2: the v0.6.10
+# name ``time_offset`` is no longer asked for (renamed before release, no alias)
+TIME_FIELD_SETS = (["date_taken_camera", "time_correction", "time_correction_seconds"],
+                   ["date_taken_camera", "time_correction"])
+TIME_FIELDS = sorted({f for fs in TIME_FIELD_SETS for f in fs})
+ROW_FIELDS = BASE_ROW_FIELDS + TIME_FIELD_SETS[0]
 _STATUS = {"forbidden_level": 403, "feature_disabled": 403, "not_found": 404, "invalid_input": 422,
            "too_large": 413, "conflict": 409, "rate_limited": 429}
 
@@ -324,12 +331,21 @@ class McpFacetClient:
             filters["scan_run"] = int(filters["scan_run"])
         out: list[dict] = []
         page = 1
+        tries = [BASE_ROW_FIELDS + fs for fs in TIME_FIELD_SETS] + [BASE_ROW_FIELDS]
+        fields = tries.pop(0)
         while True:
             args = {"filters": filters, "sort": "date_taken", "sort_direction": "asc", "page": page,
-                    "per_page": PAGE_SIZE, "fields": ROW_FIELDS, "show": False}
+                    "per_page": PAGE_SIZE, "fields": fields, "show": False}
             try:
                 data = self.call("search_photos", args)
             except FacetError as exc:
+                if tries and fields is not BASE_ROW_FIELDS and _refuses_time_fields(exc):
+                    # a Facet that does not know these time fields: the next spelling, last the columns it has,
+                    # exactly as before 0.13.1
+                    fields = tries.pop(0)
+                    if fields is BASE_ROW_FIELDS:
+                        log.info("Facet does not have the capture-time correction fields; using its date as before")
+                    continue
                 bad = _bad_filters(exc)
                 if not bad:
                     raise
@@ -467,6 +483,17 @@ class McpFacetClient:
 
     def photo_page_url(self, path: str) -> str:
         return f"{self.url}/photo?path={quote(path, safe='')}"
+
+
+def _refuses_time_fields(exc: FacetError) -> bool:
+    """An ``invalid_input`` refusal that blames the ``fields`` list (an older Facet that does not know the time fields)."""
+    if getattr(exc, "code", None) != "invalid_input":
+        return False
+    issues = getattr(exc, "issues", None) or []
+    if any(str(i.get("field") or "").split(".")[0] == "fields" for i in issues if isinstance(i, dict)):
+        return True
+    text = str(exc)
+    return any(f in text for f in TIME_FIELDS)
 
 
 def _bad_filters(exc: FacetError) -> set[str]:

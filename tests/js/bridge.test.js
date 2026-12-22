@@ -59,7 +59,7 @@ test("context is sanitised: unknown fields dropped, selection capped at 500", ()
   assert.equal(c.selection.length, 500);
   assert.equal(c.token, undefined);
   assert.equal(c.html, undefined);
-  assert.deepEqual(Object.keys(c).sort(), ["album_id", "photo", "route", "scope", "selection", "theme"]);
+  assert.deepEqual(Object.keys(c).sort(), ["album_id", "locale", "photo", "route", "scope", "selection", "theme"]);
   assert.equal(B.sanitizeContext({ scope: { kind: "view", query: "x".repeat(3000) } }).scope, null);
   assert.equal(B.sanitizeContext({ scope: { kind: "delete_everything" } }).scope, null);
 });
@@ -548,4 +548,19 @@ test("makeApi.bye (0.3.3): a keepalive POST with the tab header, fire and forget
   // a cut-off bye is not a failed fetch: the next real call that fails once is still a hiccup, not "stale"
   const err = await api.call("api/state").catch((e) => e);
   assert.equal(err.transient, true); assert.notEqual(err.stale, true);
+});
+
+test("folderMix (0.12.19): cameras by photo count and nights (a time before noon belongs to the evening before)", () => {
+  // the owner's folder: 6 cameras on 6 nights; photos without a time or a typed Facet date do not count
+  const rows = [
+    {camera: "NIKON D5500", date_taken: "2019:06:23 23:30:01"}, {camera: "NIKON D300", date_taken: "2012:04:11 21:53:52"},
+    {camera: "Panasonic DC-G9", date_taken: "2021:03:08 19:29:38"}, {camera: "KODAK C183", date_taken: "2017:01:30 22:04:18"},
+    {camera: "SAMSUNG NX210", date_taken: "2019:10:23 00:33:29"}, {camera: "ZWO ASI533MC-Pro", date_taken: "2025:05:26 23:58:02"},
+    {date_taken: null}, {camera: "X", date_taken: "2020:01:01 22:00:00", date_manually_set: true}];
+  const m = B.folderMix(rows);
+  assert.equal(m.cameras.length, 6); assert.equal(m.nights, 6);
+  const one = B.folderMix([{camera: "A", date_taken: "2026:08:12 21:00:00"}, {camera: "A", date_taken: "2026:08:13 03:10:00"},
+    {camera: "B", date_taken: "2026:08:12 23:00:00"}, {camera: "B", date_taken: "2026:08:12 23:05:00"}, {camera: "B", date_taken: "2026:08:12 23:09:00"}]);
+  assert.deepEqual(one, {cameras: [{name: "B", n: 3}, {name: "A", n: 2}], nights: 1}, "past midnight is the same night");
+  assert.deepEqual(B.folderMix(null), {cameras: [], nights: 0});
 });

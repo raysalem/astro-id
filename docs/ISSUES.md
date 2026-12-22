@@ -26,6 +26,7 @@ Bug records. Entries named B-E (engine), B-P (panel) and B-G (gaps the golden ha
 | B-P17 | Standalone round 2, bug hunt 2: 17 new findings (R2-01 to R2-17) and 5 first-hunt ids only partly fixed | open (all misleads fixed; R2-11, 12, 13, 17 and part of 14 open, cosmetic) | |
 | B-P18 | Standalone: a restart of astro-id mid-solve left the page on "not answering" until F5 (gate 3 n3 red in every full run) | fixed | |
 | B-P19 | Standalone: after Plate solve some sidecars held the tags but `annotations: {}` (no sky labels), reported as saved | fixed | |
+| B-P20 | Standalone: viewer "Solve again" said "saved" but the sidecar kept older labels (`made_by` 0.12.16, same mtime) | fixed 0.13.3 | plan 2026-12-21-resolve-save |
 | B-E1 | Small | fixed | |
 | B-E2 | A site plus a wrong camera clock | fixed | |
 | B-E3 | Quality grades twilight frames C ("1 stars, HFD None") although they plate-solve at grade A | fixed (one open frame) | |
@@ -38,6 +39,17 @@ Bug records. Entries named B-E (engine), B-P (panel) and B-G (gaps the golden ha
 | B-G4 | Venus and Mars capped at 64 in a folder with no astro-id.json | fixed | |
 | B-G5 | Golden harness: a centre error in arcmin judged one tolerance for every field (04 red at 11.6') | fixed | |
 | B-G6 | Antares (glow merged with the nebula) at 38 | fixed | |
+| B-G7 | Aldebaran on gold 06 drawn beside its disc with a ring far smaller than the star (owner report) | fixed | |
+| B-G8 | A photo with no time of its own names nothing on a narrow field (gold 02) | fixed | |
+| B-G9 | M81 and M82 plainly seen on a telephoto frame score 75: a grade-C solve caps every deep-sky object (owner report) | fixed | |
+| B-L1 | Label priority: a focused arrow lost the focus after each move | fixed | |
+| B-L2 | Standalone: recents say "solved 9 of 9" while step 3 says 6 / 9; viewer grade C vs list grade B on photo 06 | fixed (grade half 0.12.7, solved-count half 0.12.12) | plans 2026-12-17-grade-labels, 2026-12-17-preview-blockers |
+| B-E6 | A photo with no time in a folder that states a clock offset treats the PC clock as a confirmed time | fixed 0.12.12 | plan 2026-12-17-preview-blockers |
+| B-E7 | A folder clock offset that starts with "-" (-9h41m) failed every photo: "bad session option: 2" | fixed 0.12.15 | plan 2026-12-18-viewer-panel |
+| B-E8 | Standalone: a photo with its own GPS solved with no site; the viewer said "no site" for every photo | fixed 0.12.19 | plan 2026-12-18-site-time |
+| B-E9 | One folder clock offset, fitted on one camera's photo in this PC's guessed zone, applied to every camera | fixed 0.12.19 | plan 2026-12-18-site-time |
+| B-E10 | No way to set the time or site of one photo or one folder after 0.12.19 ("how to change time per file or folder! concept missing"); a hand-edited setup file with a typo was silently replaced by the next save | fixed 0.13.0 | plan 2026-12-20-photo-notes |
+| B-E11 | Capture-model review: a hint or set time on a photo with an EXIF offset read in this PC's zone; the folder zone overrode a phone's own offset; DST gap/fold silent; a date-only XMP DateCreated became midnight; stale Facet XMP trusted; GPS in Copy solver notes; two truths for time and site in Facet mode | fixed 0.13.2 (Facet write needs Facet's per-photo slot: adapter feature-detects, falls back) | plan 2026-12-21-capture-model |
 
 Older, unnumbered notes follow the numbered entries' index; sections run roughly oldest first.
 
@@ -284,6 +296,65 @@ off (reach 11 px); position certainty 0.51 from the large local fit error. (5) F
 its position judged against the blob's size (DETAILS). (6) Also Alniyat (V 2.9, beside Antares) 38 to 72, a real star.
 (7) Antares 75.
 
+
+## B-G7 Aldebaran drawn beside its disc, ring far smaller than the star (2026-12-15, FIXED on branch `star-blob-marker`, plan docs/plans/2026-12-15-star-blob-marker.md)
+Owner: "image 06 the aldebaran is wrong, either wrong star or circle is too small".
+(1) Triage: the right star (gold Aldebaran at (3617, 2319), the only bright disc there). The marker is the catalogue
+position projected through the fit, (3608.4, 2332.6), 18.9 px from the disc's centroid (3617.1, 2315.8), with the fixed
+10 px star ring; the disc is clipped flat to r 30, half the clipped level at r 50, 5-sigma blob r 68. So a 10 px ring sat
+inside the white core, off its centre: it reads as another star or nothing. Score 75 hid it at confidence 80.
+(2) Narrow, with a delta: never right. Before B-G6 (68c9bca) the same spot and ring, score 74; B-G6 changed only the
+score (75). Golden history: pos:Aldebaran 16.1 px and found at c80 = 0 in every run since the first. The marker code
+(`annotations.build_annotations`: star `point`, r = max(radius_px, 10)) never used the photo; stars had radius_px 0.
+The 75 is the grade-C solve quality (0.75): position, detectability and margin are 1.
+(3) Documented here and in the plan.
+(4) H1 wrong star; H2 the fit is off at that corner (local error 1.3 px claimed, 19 px real); H3 the ring has no size
+from the photo; H4 the score cut is the star's own evidence.
+(5) H1 refuted (no other catalogue star to V 6.5 on the disc). H2 confirmed (the gold marks the disc centre; Astrometry.net
+agrees). H3 confirmed. H4 refuted: the solve grade caps every star on 06 at 75; its figure Taurus was already lifted to
+grade B by 4+ seen figure stars (B-G3). Fix (DETAILS B-G7): a star on its own disc is drawn on the disc's centroid with
+a ring of 1.5 x the visible disc radius; on a grade-C solve it is scored at grade B when its figure is confirmed.
+(6) Other scenarios, on gold 01-09 and examples 01-05: a first rule (ring = 5-sigma blob + 1 PSF, centre within the B-G6
+reach) drew 46-86 px rings round 7 px trailed stars on 04 and moved Atik 36 px onto a faint patch: the ring now comes
+from flux / peak and the centre must be within half the blob radius. Shared blobs keep the point: the Pleiades core
+(Maia, Taygeta), Chamukuy (theta Tauri pair), Antares (nebula glow, 0.83 of its radius off), Alniyat, Mirfak in the
+Alpha Persei cluster. On grade-A frames the markers move 0-5 px onto their discs and the rings stay at the 10 px floor
+except Rigel (05, 12), Aldebaran (04, 11) and Almach (08, 11). Score lifts: 06 Aldebaran, Atlas, Prima and Secunda Hyadum,
+Ain (74-75 to 91-92); 07 Larawag 75 to 91 (a Scorpius figure star on its own disc).
+(7) Verified: 06 Aldebaran (3617.1, 2315.8) r 72.4 score 92; crops of 06 (Hyades, Pleiades) and 04 checked by eye.
+Golden sweep: pos:Aldebaran 16.1 to 3.2 px, found at c80 0 to 1; 01, 03, 04, 07, 08, 09 green; 05 amber (pos:Betelgeuse
+7.8 to 8.1 px against the hand mark, the marker moved 0.4 px onto its blob centroid); 06 amber (Mel 25, known); 02 red
+on must_hit at c50, which 0.9.0 (333f923) gives too in back-to-back runs: 02 has no date, so its planets follow the
+wall clock (known). No must_not named. examples: tests/check_examples.py passes; expected.json unchanged.
+## B-G8 A photo with no time of its own names nothing on a narrow field: "02 has no annotations at all" (2026-12-15, FIXED on branch `planet-date`, plan docs/plans/2026-12-15-planet-date.md)
+1. Triage: gold photo 02 (Mars and Jupiter, 1.0 x 0.7 deg, no EXIF at all) solves right (centre 0.03', field 1.3 % against Astrometry.net) but names nothing at any setting: golden `found:Mars 0`, `found:Jupiter 0`; the owner's copy saved `items: 0`, `time_source: config`.
+2. Narrow, with a delta: last good = none (the gold marked it "photo has no date: known gap"); the frames that work (01, 03, 04) carry EXIF DateTimeOriginal, 02 carries none. `pipeline.process` then uses the PC clock (2026-12-15), when both planets are degrees from RA 75, Dec 22, so nothing time-dependent is in the 1-degree field and nothing time-free is nameable there. `time_source: config` in the owner's copy only reflects the folder's `clock_offset: +00m`; the time was still the PC clock.
+3. Documented here and in the plan. Evidence: the two brightest detections are disc-like blobs (Jupiter 736 884 px, Mars 326 346 px; PSF 13.9 px, fit error 8.3 px); Jupiter's blob centroid is 83 px from the hand-marked disc (glare and diffraction spikes), its saturated core 10 px.
+4. Hypotheses: H1 the missing time (PC clock used); H2 nothing time-free in the field; H3 a wrong solve.
+5. Tests: H1 confirmed (a 50-year search puts Mars and Jupiter on their cores together only at 2024-08-14 03:51 UTC); H2 confirmed (0 objects); H3 refuted. Fix: `astro_id/planetdate.py` finds the date from the planets on the photo's discs and that time is used for the photo (DETAILS 2026-12-15).
+6. Review of other scenarios: a photo with an EXIF time is never searched (examples unchanged; 01, 03, 04, 06, 08, 09 unchanged); 05 (no EXIF, no disc-like source) skips the search; 07 (no EXIF, two disc-like non-planet blobs) finds 4 single-planet dates and names nothing (ambiguous). A set time (`--time`, Facet's date) is replaced only when no planet or Moon lands on a disc at it. Folder clock and the panel's Auto time leave dated frames out.
+7. Verify: golden sweep on the nine photos: 02 amber to green, Mars 1.3 px and Jupiter 2.3 px from the gold at every setting (79, likely, without a site); no red; tests/test_planet_date.py (12).
+
+## B-G9 M81 and M82 plainly seen on a telephoto frame score 75 (2026-12-16, FIXED on branch `dso-confirm`, plan docs/plans/2026-12-16-dso-confirm.md)
+Owner on gold 09: "hard to imagine m81 and m82 are not 100% confident"; "m82 and m81 are huge objects in this sky and quite obvious what they are".
+1. Triage: gold 09 (1.5 x 1.5 deg, EXIF time) solves grade C (7 matched stars, rms 0.77 px); M81 and M82 are both seen (`_dso_seen`) and score 75 = 100 x GRADE_QUALITY C. Engine scoring, not the solve.
+2. Narrow, with a delta: last good = none (since B-E5 made them seen, 0.x, they have been 75); every term but the quality is 1 (position 1.0 at err 0.77 px against radii 310 and 157 px, detectability 1, margin 1). Grade C comes from the narrow-field rule (`solve.py`: "checked against only N catalog stars"), which a 1.5 deg field always triggers: the grade measures how many catalogue stars the field holds, not how well the fit sits.
+3. Documented here and in the plan. Evidence (probe on the star-free glow image, 5 sigma footprint): M81 semi-major 305 px vs catalogue radius 310, b/a 0.53 vs 0.52, long axis 22.0 vs 23.6 deg; M82 143 vs 157, 0.46 vs 0.46, 117.7 vs 114.7 deg; peaks 145 and 137 sigma; the measured M81-M82 offset 1053.6 px vs 1056.4 predicted.
+4. Hypotheses: H1 the grade is the only reason (yes); H2 the photo holds independent evidence that the fit is right where the galaxies are (yes: size, shape, orientation and their mutual offset all match).
+5. Fix (DETAILS 2026-12-16 B-G9): `identify._dso_confirm`; a seen object whose footprint matches is scored at grade B at least, grade A with a matching pair or when big and of the catalogue shape. M81 and M82: 75 to 100 (`confirmed: pair`).
+6. Review of other scenarios: across the nine gold photos only four objects change, all gold objects: 06 M45 75 to 100 (`shape`, round and big), 07 IC 4604 75 to 92 (`seen`), 09 M81 and M82 75 to 100 (`pair`). Nothing crosses 65 (all were 75); grade-A frames are unchanged by construction. M8 and M20 on 07 stay 75: their footprints on the Milky Way fail the size or window test (conservative). Not seen, no glow image, or a fit error over one PSF: nothing changes.
+7. Verify: golden sweep 0 red, 2 amber (05 Betelgeuse pos, 06 Hyades: as on 0.12.3); tests/test_dso_confirm.py (17).
+
+## B-G10 Aldebaran reads 92 on gold 06: the plate's grade was multiplied into every object (2026-12-18, FIXED 0.12.16 on branch `conf-split`, plan docs/plans/2026-12-18-confidence-split.md)
+Owner: "look at image 06, how is Aldebaran confidence 92, something does not make sense. it matches the constellation. one confidence is of pixel visibility or plating, we are still mixing that concept"; then "we are mixing two things: plating accuracy vs object identification by a human eye, or sufficient pixels and/or light pollution".
+1. Triage: engine scoring. Aldebaran (V 0.87) is matched by the fit and is a figure star of Taurus; its 92 is 100 x GRADE_QUALITY B (the B-G7 lift of a grade-C star of a confirmed figure). Every object carried the grade (A 1.00, B 0.92, C 0.75) and the position certainty.
+2. Narrow, with a delta: not a regression; the factor has been in `combine` since 0.1. What changes the number on 06 is the plate grade alone (the same frame graded A reads 100; `tests/test_confidence_split.py` holds one frame graded A, B, C).
+3. Documented here, in the plan and in DETAILS (2026-12-18).
+4. Hypotheses: H1 the grade factor alone (yes); H2 position certainty also mixes accuracy into visibility (yes: on gold 07, Kaus Australis read 10 only through it); H3 the time and site caps are accuracy too (the clock: yes, now `held`; the site: yes, now in `position_err_px`).
+5. Fix: confidence = 100 x detectability x margin; at most 79 when only predicted; grade, position, clock and site moved to the accuracy side (Solve check, `position_err_px`, `held`). Fable reviewed the design before code (approve with changes, taken).
+6. Review of other scenarios (golden copy and the two examples, before -> after): grade-C frames rise (06 Aldebaran, Taurus 92 -> 100, five Pleiades stars 75 -> 100; 07 matched stars and M8, M20 74-75 -> 100; 01/02 planets 79 -> 100 without a site). Predicted-only objects on grade-A frames drop from high to 79 (04 M42 82 -> 79, Double Cluster 97-98 -> 79, gold 03/04 M45 99-100 -> 79): astro-id has no cluster detection, so an open cluster is only predicted. Open follow-up: a star-cluster detection test (a local overdensity of matched stars was tried and failed on M45, whose catalogue radius 75' is far larger than its core; left out).
+7. Verify: full pytest, the four node suites, check_docs and the golden harness (results in the plan).
+
 ## B-T1 Add-on tests time out on shutdown and leave worker processes running (2026-11-19, OPEN)
 **Brief.** `tests/test_self_update.py::test_real_restart_keeps_port_secret_and_session` (and three other tests that start `facet serve --addon`) fail now and then with `TimeoutExpired` in `p.communicate(timeout=15)` after `p.terminate()`. Each failure leaves the add-on worker running; 52 such processes from several worktrees had used up the PC's commit memory (OpenBLAS "memory allocation failed"), which then made more runs fail.
 **Details.**
@@ -415,6 +486,17 @@ Fixed in branch `round2-hunt2` (2026-12-05), each with a test named by its id th
 - H02 (rest): a subfolder whose photos are further down is named with "N photos further down". `test_H02_a_subfolder_...`, panel-local H02.
 Open (next round, cosmetic): R2-11 the first F5 after the page was down shows nothing loaded; R2-12 words while the server is down mid-solve; R2-13 the typed-path error at 390 px is at the screen edge; R2-14 rest (a relative typed path is looked up in the program folder; the viewer's stray dot; a RAW-only folder's badge says JPG); R2-17 Undo on many photos shows no progress.
 
+## B-P20 Standalone: "Solve again" said saved, the sidecar kept older labels (2026-12-21, FIXED 0.13.3 on branch `resolve-save`, plan docs/plans/2026-12-21-resolve-save.md)
+**Brief.** gui-tester recheck of 0.13.2, 4 of 14 runs, any width: the viewer's Solve again showed "Solved again and saved: N names at the cut." but `<photo>.astro-id.json` kept `"made_by": "0.12.16"` and its mtime, and the Time tab kept the old rows after reopening. The server log showed the solve ran. Seen on photos 03 and 04 when solved first in a run, and once on 01; a second Solve again on 01 saved.
+**Details.**
+1. Triage: the page's line comes from this run's `row` event (`saved` = `apply_results` gave no error); `startRows` resets the photo to "wait" first, so the page repeated what the server said. The write path is `_row_saver` -> `sync.apply_results` -> `write_annotation` -> `LocalSource.put_annotation`.
+2. Narrow (delta): the recheck script copies the folder (sidecars written by 0.12.16) fresh before every run while the server's ledger (`ASTRO_ID_LOCAL_LEDGER`) lives on. Reproduced on an isolated server and ledger with the same script: run 1 on an empty ledger saved all three photos (0.13.2); run 2, folder copied again, said "saved" for 03 and 04 and both files kept 0.12.16. 01 saved in run 2: its payload changes run to run (its step text holds the solve time, "0.9 s" / "1 s"), so its hash did not match the ledger. Last known good: none for this case. The same unit test fails at 0.12.15 (6121b2b, where Solve again arrived) and at 07f6497 (B-P19, where the "holds labels" check came in): Solve again was never reliable after a sidecar was replaced under a ledger that had seen the same payload; Folder Plate solve had the same gap.
+3. Documented here.
+4. Hypotheses: H1 (tester's guess) a race in `resolveEnded` reading `st.saved` from the earlier run's row; H2 `write_annotation` returns "unchanged" when the payload hash equals the ledger's record and the photo holds *some* astro-id labels (B-P19's check is presence only), so nothing is written and the row says saved; H3 the solve wrote another path.
+5. H2 CONFIRMED: unit repro (save, save a new payload, put the older sidecar back, save the new payload again: "unchanged", file untouched) and the live repro above. H3 refuted (the log and ledger name the same path). H1 refuted as the cause: rows of the photo come only from this run. But a real defect next to it: `_merge_earlier_run` put the earlier run's rows in front of `job.events` while the run was still running, so the page's read index (`api/job?after=N`) moved and its last read gave this run's events again (and older rows): "photo" counted twice, older rows redrawn. Fix: `labels_held(ctx, path, expect)` compares the held payload's hash on a local folder (the sidecar is read back exactly as written), so older labels are rewritten; the merge appends; the page takes `row` events only for this run's photos and `resolveEnded` only a row of this run.
+6. Review: Facet mode keeps the presence check (its read may reshape the payload; model D's summary has no geometry), noted as before in B-P19. A local re-save of the same labels now costs one indexed read (already paid by B-P19). Folder Plate solve, "Solve the N left" and Save to Facet go through the same `write_annotation`, so all are covered. Same recheck: (a) after Clear the line said "Saved in <photo>.astro-id.toml" over a removed file: Clear of the time or site now says "Cleared: this photo uses the folder's settings again. Solve again to use it." (`pinfo.cleared`); (b) "a tab that died without closing locks writes out": `_tab_refusal` let only a load take a stale hold, so a tab left open answered 409 to every write past the 180 s limit until a folder load or a restart; a hold not seen for `TAB_LIVE` now passes to the first tab that writes (as on a fresh server), and `api/photo-info` ("Set for this photo") is checked like the other writes.
+7. Verify: tests/test_local_source.py `test_older_labels_in_the_sidecar_are_replaced_by_the_same_solve_again` (fails at 556dd37, 6121b2b, 07f6497; passes on the fix); tests/test_round2_standalone.py `test_0_13_3_a_tab_that_died_without_closing_lets_go_after_TAB_LIVE` and the event-order check in `test_owner_2026_12_18_solve_again_one_photo_joins_the_folder_run_and_keeps_its_sky_fit` (both fail before). Repro: the recheck script (folder copied fresh with 0.12.16 sidecars before each run, ledger kept, three photos per run in five orders, widths 390 and 1480) on an isolated server: before the fix run 2 said "saved" for 03 and 04 over files left at 0.12.16; on 0.13.3, after one run to seed the ledger with 0.13.3 hashes, 10 of 10 runs (30 Solve again clicks) rewrote every sidecar (`made_by` 0.13.3, new mtime, Time tab rows changed), 0 stale; the log shows the "other ones: writing them again" path 15 times (03 and 04; 01 differs by its solve time anyway).
+
 ## B-P19 Standalone: some sidecars held the tags but `annotations: {}`, reported as saved (2026-12-15, FIXED on branch `round2-hunt2`)
 **Brief.** On the owner's test copy (0.8.2, `/dev`), Plate solve on a nine-photo folder said "all saved", but two sidecars (a Venus/Pleiades frame and a Cassiopeia/M31 frame; a third, Orion, too) held the object tags and `"annotations": {}`, so the viewer drew nothing. The same photos solved on a private copy the day before saved their labels.
 **Details.**
@@ -434,3 +516,97 @@ Hypotheses ruled out: a different secret, cookie or port after the restart (same
 Fix: standalone only, a failed fetch marks astro-id as down (`markDown`: the standalone words in the header, nothing stopped or locked); the first `api()` call that answers clears it (`clearDown`; with no solve running that is the 15 s tab poll). A `markStale` that came while down (the self-update lost) is not undone by it (review attempt 1; panel-local "B-P18 (review)"). Facet mode is unchanged (a stale nonce or a gone add-on means close and reopen the panel). Tests that failed first: panel-local "B-P18: standalone, astro-id stopped then started again ..." (runs the page's `api()` against a scripted fetch), and gate 3 n3 now keeps the server down for 6 s, as a person would, then presses "Solve the N photos left" without F5 (red solo before the fix, green after). A second panel-local test keeps Facet mode dead after two failed fetches.
 Related harness fix: gate3.py with `ASTRO_GATE3_SHEET` unset refuses `--spec l` with a clear message (exit 2) and, in a full run, skips spec l with a loud banner and exits 3 (gate incomplete) instead of a 3 ms failure.
 Not changed: a thumbnail that failed while astro-id was down stays a "-" until the rows are drawn again (cosmetic; part of R2-12 in B-P17).
+
+## B-I1 Language switch left two lists in the old language until F5 (2026-12-15, FIXED on branch `i18n`, 0.10.0)
+- **Found by:** the GUI check of all 9 languages on a test copy. Previous runs rows ("12 photos · not solved yet ...", "Open") and the subfolder line ("The solved night is in the subfolder ... Open it", "Other subfolders") kept the previous language after a live switch. After F5 they were right in every language.
+- **Cause:** `redrawWords()` redrew the setup line only when photos were loaded (a parent folder with only subfolders has none), and Previous runs is built once from `api/recent`.
+- **Fix:** `redrawWords()` redraws the setup line whenever `setupCtx` exists and calls `loadRecent()` in standalone.
+- **Also:** the Italian bundle had kept keep/review/reject in English in the culling strings. They are now da tenere / da rivedere / da scartare (20 strings). Tag values such as `astro-review` are unchanged.
+
+## B-L1 Label priority: a focused arrow lost the focus after each move (2026-12-16, FIXED on branch `integrate`, 0.12.3)
+- Seen by gui-tester on 0.12.2: after a click or Enter on a small arrow the focus sat on the button for ~100 ms, then
+  fell to `<body>`; a second Enter did nothing.
+- Cause: the label redraw's server answer calls `drawGroups(d.groups, d.score)`, which rebuilt `#vPrio` with
+  `innerHTML` and dropped the focused button.
+- Fix: `prioRender(box, html)` rebuilds the list and puts the focus back on the same arrow (or its pair when it
+  became disabled). Disabled end arrows are now dimmed (opacity .15), not drawn like live ones.
+- Not a bug, checked at the same time: with Stars first at confidence 50, Pleiades member names drop at narrow widths
+  (8 of 11 names at 802 px, 11 of 11 at 1600 px). The cluster is too tight for every label at that size; the
+  collision pass skips what does not fit. The unnamed M45 ring is a ring-only obstacle there (r > 2 fs).
+
+## B-L2 Standalone: solved count and grade disagree between views (2026-12-16, FIXED 0.12.12)
+- gui-tester on 0.12.2, dev copy of "sky tests": the recents line says "solved 9 of 9", step 3 says "6 / 9 solved"
+  (03, 05, 08 shown "not solved"); the viewer header says grade C for photo 06, the list and the API say B.
+- Not investigated yet. Likely two sources of truth (the run record vs the sidecars, or the B-G7 score lift
+  changing the grade after the record was written).
+- Grade half, 2026-12-17 (0.12.7, plan 2026-12-17-grade-labels): two different grades under one name. The viewer
+  showed the solve grade (`calibration.grade`: matched stars and fit); the step 3 list showed the solve grade while a
+  run was live (`review_rows` `grade`) and the quality grade after a reload (`sky_summary` read `quality.grade`).
+  Fixed: the solve grade is only in Debug notes ("Solve check"), the quality grade only in Culling ("Cull grade").
+  The solved-count half (recents 9 of 9 vs step 3 6 / 9) is still open.
+- Solved-count half, 2026-12-17 (0.12.12, plan 2026-12-17-preview-blockers). Root cause: two definitions. Step 3
+  (`index.html` `rowInfo` / `drawSolveBadge`) counts a photo as solved from the folder's last run (its row word) or,
+  with no run, from the sky labels saved beside it (`p.sky`, the `astro-id` annotation payload). The recents line
+  (`serve.App.recent`) and the subfolder list (`LocalSource.subfolders`) counted every `<photo>.astro-id.json` beside
+  an existing file (`_sidecars_beside_photos`), whatever it held. A photo whose latest solve failed is never written,
+  so the label file of an earlier good solve stays beside it: a re-solve where 03, 05 and 08 failed gives step 3
+  "6 / 9" and recents "9 of 9" (reproduced in the test; the 0.12.2 run itself was not kept, so which setting made
+  them fail there is not known; the `fast` speed mode leaves 3 of the 6 large gold frames unsolved, DETAILS 0.12.0). A
+  label file with only status or user tags (none written since 0.8.2, but old folders hold them) and one beside a RAW
+  whose JPG is the listed photo counted too.
+- Fixed: one definition, `sources.local.solved_beside_photos`: of the photos a load lists (`listed_photos`, one per
+  stem), those whose label file holds sky labels (`has_sky_labels`, through the store index as step 3 reads it) and
+  whose latest solve did not fail (`App._failed_last`: the run in memory, else the folder's kept run). Recents and
+  the subfolder list both use it. Evidence: `test_B_L2_a_photo_whose_latest_solve_failed_is_not_counted_by_its_earlier_labels`
+  (step 3, recents, subfolder: (3, 3, 3) after a good run, (2, 2, 2) after a re-solve where one fails, also after a
+  restart; the old code gave recents and subfolder 3) and `test_B_L2_a_label_file_without_sky_labels_is_not_solved`
+  (old code: 4 for 1).
+- Left open (owner decision): the earlier labels of a photo whose latest solve failed stay in its label file, so its
+  viewer can still draw them while step 3 says "not solved". Facet mode removes astro-id's labels of a photo that did
+  not solve (`sync.annotation_payload` None); standalone does not write a failed photo at all (R01).
+
+## B-E6 A photo with no time in a folder that states a clock offset treats the PC clock as a confirmed time (2026-12-17, FIXED 0.12.12)
+- Found while splitting `time_source` (plan 2026-12-17-debug-tiers). `config.resolve` sets `time_source` "config" whenever the folder's `astro-id.json` has a `clock_offset` (the standalone page always saves one, `+0m`). A photo with no EXIF time then runs at `datetime.now()` (`pipeline.process`), and `identify` treats "config" as a confirmed time: the unconfirmed-clock cap (64) is not applied to the Sun, Moon and planets, and with a site the horizon check runs at the PC clock.
+- Effect: such a body can score above 64 at a time that is not the photo's, and with a site a catalogue object the fit did not see can be dropped as "below the horizon" at today's clock. The old step text "capped at candidate" was wrong in this case; 0.12.8 says what really happens.
+- Not fixed here: the owner asked that engine output not change in the debug-tiers task. Likely fix: pass `"clock"` (not `fc.time_source`) to `identify` when there is no photo time, so it is treated as unconfirmed; re-run the golden set (gold 02 is the no-time photo; its date comes from the planets, so it should not move).
+- Fixed 0.12.12 (plan 2026-12-17-preview-blockers): verified the proposed fix in the code and took it.
+  `pipeline.process` passes `time_source="clock"` (and no `clock_default`) to `identify` when the photo has no time
+  and the planets gave no date; "clock" is not "config" or "facet", so the bodies get the candidate cap and no
+  horizon check runs. `identify` lets a clear planet fit overrule a "clock" time as it does an "exif" one (a folder
+  with no file got "exif" for the same photo before). `steps`: the no-time step always says "capped at candidate";
+  `correct_steps` names the time "clock". Evidence: `tests/test_no_time_clock.py` on a synthetic frame with no
+  DateTimeOriginal and a frozen PC clock: a folder offset (+0m or +2h, with a site) now gives exactly the objects and
+  scores of no offset at a clock 60 days off and at 1 day off, and nothing is dropped by the horizon; all 5 fail on
+  the old code (3 of 25 objects dropped by the horizon at the clock 60 days off, the Moon 34 instead of 43, the step
+  said "not capped"). Golden on a copy: 0 red, 2 amber (the baseline); gold 02 green (dated by its planets).
+
+## B-E7 A negative folder clock offset fails every solve: "bad session option: 2" (2026-12-18, FIXED 0.12.15 on branch `viewer-panel`)
+- Found by the gui-tester on folder "sky tests" (offset -9h41m) with the viewer's Solve again: the row read "no | bad session option: 2" in 0 s.
+- Cause: `session._solve_args` built `["--offset", "-9h41m"]`; argparse reads a value starting with "-" as a flag and exits 2. A southern or western `--site` and `--time` had the same risk.
+- Fix: those values go as `--offset=...`, `--site=...`, `--time=...`. Test: test_session "negative offset, site and time reach the engine".
+
+## B-E8 Standalone: a photo with its own GPS solved with no site (2026-12-18, FIXED 0.12.19 on branch `site-time`)
+- Owner, test folder of 9 photos: "site info on side is wrong, all photos show none, but one photo had it right, that was the loaded state". Step 1 said "1 of 9 photos have their own GPS: use it"; the viewer's Location tab said "no site set / Source none" for all.
+- Narrowed: one photo (NIKON D300) records a position; another (NIKON D5500) has a GPS block with only its version tag, no position, so 1 of 9 is right. The standalone photo row's position was the folder site only; the photo's own GPS was offered as the folder's site, never used by the solve (decision 2026-11-20). The folder had no site, so every solve had none (site step `site_set: false`). Delta: Facet mode used each photo's Facet GPS as its site; standalone did not.
+- Fix: the photo's own GPS is its site (altitude from the photo, else 0 m, no lookup); the folder site fills the rest; the Location tab and info box show the photo's GPS and whether the solve used it. Tests: test_site_time `test_a_photo_with_its_own_gps_uses_it_and_says_so`; panel "Location and Time tabs (0.12.19)".
+- After, on a copy: the D300 photo solves at 47.62, 6.90, 365 m, zone +02:00 from the site (was -07:00 from this PC), time 21:53:52+02:00 (was 12:12:52-07:00 with the folder's -9h41m), Venus fit +28 min ±11 (was +63 geocentric, in the wrong zone); Venus confidence 100 both times (visibility, not position).
+
+## B-E9 One clock offset from one camera applied to every camera (2026-12-18, FIXED 0.12.19 on branch `site-time`)
+- Owner: "I don't trust the time offset: different dates and times, and same offset, please double check". The folder holds 6 cameras on 6 nights; step 2 Auto had set -9h41m ±120 from Jupiter on the D5500 photo, applied to all.
+- Delta: the 12-17 file `+00m` / 15 (each photo at its EXIF time) vs the 12-18 `-9h41m` / 120. The D5500 photo has no zone in the file and no site, so its 23:30 was read in this PC's zone (-07:00). skyfield (de421) for Jupiter against the fitted time: camera right in -07:00 puts Jupiter 47 px from its disc, in +02:00 3.3 px, in +01:00 8.2 px (fit ±117 min, 5 px/h). So about 9 h of the offset is the zone, the rest inside the fit's uncertainty: the D5500 clock is not 9h41m off.
+- Hypotheses: camera clock wrong (rejected); PC zone standing in (confirmed); one offset for every camera (confirmed, no camera anywhere).
+- Fix: `clock_camera` limits the offset to one camera (others "not applied"); Auto fits only from that camera and refuses a fit made in a guessed zone; step 2 and the Time tab warn when a folder mixes cameras or nights. Tests: test_site_time (offset rule, frame time and steps, Auto per camera and zone guess, save-config); panel "step 2 (0.12.19)"; bridge "folderMix".
+- After, on a copy with `+00m`/15: the D5500 photo keeps 23:30:01-07:00 (zone still this PC's: it has no site), Jupiter 100, Auto would show "-9h41m ... not a clock offset" with no Use. With the owner's `-9h41m` and `clock_camera` D5500: the D300 photo is not shifted ("not applied: other camera").
+
+## B-E11 Capture model: zone, owner, privacy (2026-12-21, FIXED 0.13.2 on branch `capture-model`, plan docs/plans/2026-12-21-capture-model.md)
+- Triage: two design reviews (Gemini, Fable) of the 0.13.1 time and site model.
+- Narrowed (code, 0.13.1): `config.resolve` passed `tz_name` = None to `parse_time_flag` for a hint, `[photos]` time and a naive XMP time when the folder had no zone and no site, so they were read in this PC's zone although the photo's EXIF carried its own offset (`timeutil.true_time` used that offset on the EXIF path only); the folder's `timezone` outranked EXIF OffsetTime for a photo without its own site; `replace(tzinfo=ZoneInfo)` silently accepted DST-gap and fold times; `read_xmp` fell back to `photoshop:DateCreated` (a date alone = midnight); `facet:DateState=set` was trusted after another editor changed the time; `steps.site_step` put lat/lon into the text and data copied by Copy solver notes; Facet mode wrote per-photo times and sites to `[photos]` while Facet held its own.
+- Fixed: see DETAILS 2026-12-21 (0.13.2). Open: the Facet per-photo write slot for add-on tokens is being added on Facet's side; until it ships the add-on keeps the `[photos]` fallback with the conflict row. The site step's position is dropped from Copy solver notes and from the payload sent to Facet (unless `share_site`); the standalone sidecar keeps it for the viewer.
+
+### Found by the 0.13.2 GUI test (2026-12-21), open, not in lines 0.13.2 changed
+
+- **Emptied "Camera clock zone" is never saved.** Empty the field, Tab: the folder file keeps `timezone`. Cause: `session.py` writes `timezone` only when `opts.tz` is truthy, and `serve.py` turns "" into None. Effect: a zone can be set but not removed from the page.
+- **A folder site already set cannot be changed from the standalone page.** Preview says "0 of 1 photo will get this location (1 keep theirs)". Cause: `sources/local.py` `_site()` counts the folder's own site as the photo keeping its own; the "also replace" box is hidden in standalone.
+- Fixed in 0.13.3 (B-P20): **a tab that died without closing locked writes out** ("astro-id is open in another tab now") until a restart or a folder load: `serve.py` `_tab_refusal` applied the 180 s staleness only to loads; "Set for this photo" was not checked at all.
+- Minor: an elevation lookup that fails shows "elevation unknown" in the preview but "Elevation 0 m" in the Location tab.
+- Fixed in 0.13.2: saving a folder site wrote the site's zone as the folder `timezone` (see DETAILS 0.13.2).

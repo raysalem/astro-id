@@ -201,7 +201,9 @@ def map_objects(objs, m: StackMatch, width: int, height: int):
         nx, ny = float(nx[0]), float(ny[0])
         if not (0 <= nx <= width - 1 and 0 <= ny <= height - 1):
             continue
-        out.append(dataclasses.replace(o, x=nx, y=ny, figure=fig))
+        # plate accuracy (2026-12-18): the representative's error plus this frame's registration error
+        err = None if o.position_err_px is None else math.hypot(o.position_err_px * m.scale, m.rms_px)
+        out.append(dataclasses.replace(o, x=nx, y=ny, figure=fig, position_err_px=err))
     return out
 
 

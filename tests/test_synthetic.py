@@ -17,6 +17,7 @@ from astropy.wcs import WCS
 from PIL import Image
 
 from astro_id import cli, data, solve
+from astro_id import steps as S
 from astro_id.config import Site
 from astro_id.identify import altitude_window, body_positions
 
@@ -143,13 +144,18 @@ def _check_contract(doc: dict):
         assert fr["solver"] in ("astap", "astrometry.net", "stack-copy", None)
         assert (fr["solver"] == "stack-copy") == (fr["stack_of"] is not None)
         assert fr["grade"] in ("A", "B", "C", None)
-        assert fr["time_source"] in ("config", "exif", "facet")
+        assert fr["time_source"] in ("config", "exif", "facet", "clock")
+        assert fr["verdict"] in S.VERDICTS and fr["summary"] and fr["next_step"]
         assert fr["time_flag"] in (None, "best_fit_outside_tolerance")
         assert isinstance(fr["stars"], int)
         if not fr["solved"]:
             assert fr["objects"] == [] and fr["error"]
         for o in fr["objects"]:
-            assert set(o.keys()) - {"placed"} == obj_keys  # "placed" only on a planet put on its disc
+            # "placed" only on a planet put on its disc; "position_err_px" (plate accuracy, 0.12.16) not on figures;
+            # "held" only on a body on an unconfirmed clock
+            assert set(o.keys()) - {"placed", "position_err_px", "held"} == obj_keys - {"position_err_px", "held"}
+            assert "position_err_px" in o or o["kind"] in ("constellation", "asterism")
+            assert not o.get("held") or (o["held"] == "clock" and o["taggable"] is False)
             assert isinstance(o["confidence"], int) and 0 <= o["confidence"] <= 100
             exp = "high" if o["confidence"] >= 80 else "likely" if o["confidence"] >= 65 else "candidate"
             assert o["tier"] == exp
@@ -191,7 +197,7 @@ def test_cli_json_contract_with_config_time(frame_dir, stub_astap, capsys, tmp_p
     assert sickle["kind"] == "asterism" and sickle["level"] == 4 and sickle["taggable"] and sickle["confidence"] >= 80
     assert names["Regulus"]["member_of"] == "sickle of leo" and not names["Regulus"]["taggable"]
     assert not any(o["taggable"] for o in fr["objects"] if o["level"] == 5)
-    assert all(o["taggable"] for o in fr["objects"] if o["level"] in (1, 2))
+    assert all(o["taggable"] for o in fr["objects"] if o["level"] in (1, 2) and not o.get("held"))
 
 
 def test_exif_only_time_caps_planets(frame_dir, stub_astap, capsys, tmp_path, monkeypatch):
@@ -205,10 +211,11 @@ def test_exif_only_time_caps_planets(frame_dir, stub_astap, capsys, tmp_path, mo
     assert fr["file"].endswith("SYN0001.JPG")  # RAW argument mapped to its JPG twin
     assert fr["time_source"] == "exif" and fr["overlay"] is None
     planets = [o for o in fr["objects"] if o["kind"] in ("planet", "moon")]
-    # B-G4: a bright planet drawn at its spot is shown by the photo, so the EXIF cap (64) is lifted for it; the
-    # no-site cap (79) still holds, and the Moon stays capped
-    assert planets and all(o["confidence"] <= 79 for o in planets)
-    assert all(o["confidence"] <= 64 and o["tier"] == "candidate" for o in planets if o["kind"] == "moon")
+    # 0.12.16: confidence is visibility; an unconfirmed clock holds a body from tagging (plate accuracy) instead of
+    # capping it. B-G4: a bright planet the photo shows on its own source is not held; the Moon stays held
+    assert planets
+    assert all(o.get("held") == "clock" and not o["taggable"] for o in planets if o["kind"] == "moon")
+    assert all(not o.get("held") for o in planets if o["kind"] == "planet" and o["confidence"] == 100)
     assert any(o["kind"] == "star" and o["tier"] == "high" for o in fr["objects"])  # fixed stars are not capped
 
 
@@ -278,9 +285,10 @@ def test_warnings_without_offset_and_site(frame_dir, stub_astap, capsys, tmp_pat
     assert fr["warnings"] == []
 
 
-def test_planets_without_site_are_capped_with_site_unchanged(frame_dir, stub_astap, capsys, tmp_path, monkeypatch):
+def test_planets_without_site_are_not_capped_their_error_says_it(frame_dir, stub_astap, capsys, tmp_path, monkeypatch):
+    """0.12.16: no site is plate accuracy (geocentric place, no horizon check), not visibility: no 79/70 cap; the
+    Moon's parallax goes into its position_err_px."""
     import astro_id.config as cfg
-    from astro_id import confidence as C
 
     monkeypatch.setattr(cfg, "find_config", lambda folder: None)
     base = ["solve", str(frame_dir / "SYN0001.JPG"), "--offset", "+0m", "--overlay-dir", str(tmp_path), "--json",
@@ -288,11 +296,12 @@ def test_planets_without_site_are_capped_with_site_unchanged(frame_dir, stub_ast
     nosite = run_cli(capsys, base)["results"][0]
     bodies = [o for o in nosite["objects"] if o["name"] in ("Sun", "Moon") or o["kind"] == "planet"]
     assert any(o["name"] == "Jupiter" for o in bodies)
-    for o in bodies:
-        cap = C.NO_SITE_MOON_CAP if o["name"] == "Moon" else C.NO_SITE_CAP
-        assert o["confidence"] <= cap and o["tier"] != "high", o
-    assert next(o for o in bodies if o["name"] == "Jupiter")["tier"] == "likely"
-    assert any("no site" in w and "capped at 79" in w for w in nosite["warnings"])
+    assert next(o for o in bodies if o["name"] == "Jupiter")["tier"] == "high"
+    assert all(not o.get("held") for o in bodies)   # the clock is confirmed (+0m)
+    assert any("no site" in w and "geocentre" in w for w in nosite["warnings"])
+    moon = next((o for o in bodies if o["name"] == "Moon"), None)
+    if moon is not None:
+        assert moon["position_err_px"] > 10   # the Moon's parallax is plate accuracy, in pixels
     assert any(o["kind"] == "star" and o["tier"] == "high" for o in nosite["objects"])   # stars unaffected
     withsite = run_cli(capsys, base + ["--site", "32.6064,-116.3239,1100"])["results"][0]
     assert next(o for o in withsite["objects"] if o["name"] == "Jupiter")["tier"] == "high"   # unchanged

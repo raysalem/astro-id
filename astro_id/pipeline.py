@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import config as cfgmod
@@ -15,6 +15,7 @@ from .imageio import choose_source, read_exif
 from .annotations import build_annotations, legend_text
 from .overlay import draw_overlay
 from .solve import solve_image
+from . import capture as capturemod
 from .timeutil import format_offset, iso, true_time
 
 log = logging.getLogger("astro_id")
@@ -25,7 +26,7 @@ CONTRACT_VERSION = 1
 CSV_FIELDS = ["file", "true_time", "time_source", "tolerance_min", "best_fit_time", "time_flag", "solved",
               "solver", "grade", "stars", "rms_px", "lim_mag", "center_ra_deg", "center_dec_deg", "object",
               "kind", "confidence", "tier", "level", "magnitude", "parent", "member_of", "taggable", "x", "y",
-              "alt_min_deg", "sep_to_source_deg", "stack_of", "error"]
+              "alt_min_deg", "sep_to_source_deg", "stack_of", "error", "position_err_px", "held"]
 
 
 def posix(p: Path | str | None) -> str | None:
@@ -51,21 +52,30 @@ def empty_frame(path: Path) -> dict:
         "time_tolerance_min": None, "time_source": "exif", "best_fit_time": None, "time_flag": None,
         "overlay": None, "error": None, "stack_of": None, "objects": [], "annotations": None, "solve_source": None,
         "best_fit_delta_min": None, "quality": None, "warnings": [], "time_hint": None, "planet_fit": None,
-        "steps": [],
+        "date_fit": None, "steps": [],
+        # 0.12.8 tiered debug notes (steps.explain): tier 1 of the frame, the time used, the engine version
+        "verdict": None, "summary": None, "cause_code": None, "cause": None, "next_step": None, "solve_trust": None,
+        "solve_check": None, "assumed_time": None, "made_by": None,
+        # 0.12.19: the camera (EXIF Make + Model), the per-camera clock note, and "the zone was this PC's guess"
+        "camera": None, "clock": None, "zone_guess": False,
+        # 0.13.2: the time, zone and site really used, with their rules (astro_id/capture.py, CONTRACT "capture")
+        "capture": None,
     }
 
 
 WARN_NO_OFFSET = ("no clock offset configured: the EXIF time is used as is, so Sun, Moon and planets are "
-                  "capped at candidate")
+                  "held (not tagged) unless the photo shows them on their own source")
+WARN_OTHER_CAMERA = ("the folder's clock offset is for {clock} and this photo is from {camera}: its EXIF time is "
+                     "used as is, so Sun, Moon and planets are held (not tagged) unless the photo shows them")
 WARN_NO_SITE = ("no site (position): Sun, Moon and planets are computed from the geocentre (the Moon can be up to "
-                "~1 deg off) and nothing is checked against the horizon, so their confidence is capped at 79 (the Moon 70); "
-                "no default site is assumed")
+                "~1 deg off, in its position_err_px) and nothing is checked against the horizon; no default site is "
+                "assumed")
 WARN_NO_EXIF_TIME = ("no EXIF DateTimeOriginal: Sun, Moon and planets were computed for the current clock time "
-                     "and are capped at candidate")
+                     "and are held (not tagged)")
 WARN_SKY_BELOW = ("this frame's sky was below the horizon at the recorded time ({time}, field centre {alt:+.0f} deg): "
                   "the camera clock or the site is probably wrong; set a clock offset (or use Auto). Stars, "
                   "constellations and deep-sky objects come from the plate solve and are kept at full confidence; "
-                  "Sun, Moon and planets are capped at candidate")
+                  "Sun, Moon and planets are held (not tagged)")
 _warned: set[str] = set()   # each distinct message is logged once per run; every frame still carries it
 
 
@@ -77,10 +87,10 @@ def planet_fit_warning(body: str, delta_min: float, applied: bool = False) -> st
     amount = f"about {round(span / 60)} h" if span >= 90 else f"about {round(span)} min"
     if applied:
         return (f"{body} was placed on its disc in the photo: the camera clock or its time zone looks {amount} off "
-                f"(the other planets and the Moon use that time too); set the clock offset in step 2 to make it exact")
+                f"(the other planets and the Moon use that time too); set the clock offset in 1. Folder info (Time) to make it exact")
     side = "earlier" if delta_min < 0 else "later"
     return (f"{body} sits where it was {amount} {side} than the photo's clock says: the camera clock or its "
-            "time zone is probably off; set the clock offset in step 2")
+            "time zone is probably off; set the clock offset in 1. Folder info (Time)")
 
 
 def reset_warnings() -> None:
@@ -112,19 +122,22 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
             tz_flag: str | None = None, policy_flags: dict | None = None, min_confidence: int = 65,
             ctx: dict | None = None, overlay_scores: bool = False,
             solve_source: str | None = None, quality: bool = True,
-            overlay_lines: bool = True) -> tuple[dict, list[dict]]:
+            overlay_lines: bool = True, solve_mode: str | None = None, hint_time: str | None = None,
+            hint_site: str | None = None) -> tuple[dict, list[dict]]:
     """Solve and identify one frame. ``ctx`` (if given) receives the solution and identification,
     so a stacking sequence can reuse them."""
     fr = empty_frame(path)
     rows: list[dict] = []
     try:
         fc, exif, t_true = _frame_time(path, fr, offset_flag, tol_flag, site_flag, time_flag, tz_flag, policy_flags,
-                                       solve_source)
+                                       solve_source, solve_mode, hint_time=hint_time, hint_site=hint_site)
         t_ep = t_true or datetime.now().astimezone()
         epoch = t_ep.year + (t_ep.timetuple().tm_yday - 0.5) / 365.25
         src, crop = choose_source(path, exif, fc.solve_source)
         fr["solve_source"] = "raw" if src != path else "jpg"
-        sol = solve_image(path, exif, use_fallback=use_fallback, epoch=epoch, source=src, raw_crop=crop)
+        # the speed choice only when it is not the default, so callers and test doubles of solve_image keep working
+        mode_kw = {"mode": fc.solve_mode} if fc.solve_mode != "full" else {}
+        sol = solve_image(path, exif, use_fallback=use_fallback, epoch=epoch, source=src, raw_crop=crop, **mode_kw)
         for a in sol.attempts:
             log.debug("  %s", a)
         fr["stars"] = int(sol.matched if sol.solved else (len(sol.det) if sol.det is not None else 0))
@@ -140,6 +153,7 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
         if not sol.solved:
             fr["error"] = sol.error or "no plate solution"
             fr["steps"] = _steps(path, sol, exif, fc, t_true, None, min_confidence, fr["error"])
+            _explain(fr)
             log.info("%s: not solved (%s)", path.name, fr["error"])
             rows.append(_row(fr, None, sol))
             return fr, rows
@@ -152,17 +166,30 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
                   center_dec_deg=round(dec, 3), fov_deg=[round(fw, 1), round(fh, 1)])
         for note in getattr(sol, "notes", []):
             _warn(fr, note)
-        if t_true is None:
+        date_fit = _date_fit(path, src, crop, sol, fc, exif, t_true, fr)
+        time_source = fc.time_source
+        if date_fit is not None and date_fit.accepted:
+            t_true = date_fit.time
+            time_source = "sky"
+            fr["time_rule"] = "sky"
+        elif t_true is None:
             fr["error"] = "no EXIF DateTimeOriginal: Sun, Moon and planets computed for the current clock time"
             t_true = datetime.now().astimezone()
-        ident: Identification = identify(sol, t_true, fc.tolerance_min, fc.site, fc.time_source, fc.policy,
-                                         min_confidence, clock_default=fc.time_source == "config"
+            # B-E6: the PC clock is never a confirmed time, whatever clock offset the folder states (identify caps
+            # the bodies at candidate and checks no horizon; a clear planet fit may overrule it)
+            time_source = "clock"
+        ident: Identification = identify(sol, t_true, fc.tolerance_min, fc.site, time_source, fc.policy,
+                                         min_confidence, clock_default=time_source == "config"
                                          and fc.time_override is None and not fc.offset)
+        if date_fit is not None and date_fit.accepted:
+            from .planetdate import place_bodies
+
+            place_bodies(ident, date_fit, sol, fc.site)
         if ctx is not None:
             ctx.update(sol=sol, ident=ident)
         fr["objects"] = [o.as_dict() for o in ident.objects]
         fr["best_fit_time"] = iso(ident.best_fit_time.astimezone(t_true.tzinfo)) if ident.best_fit_time else None
-        if ident.best_fit_time and fr["true_time"]:
+        if ident.best_fit_time and fr["true_time"] and fr["time_source"] != "sky":  # a sky date is not the clock
             fr["best_fit_delta_min"] = round((ident.best_fit_time - t_true).total_seconds() / 60, 1)
         fr["time_flag"] = ident.time_flag
         pf = ident.planet_fit
@@ -184,7 +211,7 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
             out = od / f"{path.stem}_astro.jpg"
             legend = [
                 path.name,
-                f"time {fr['true_time']} +/- {fr['time_tolerance_min']} min ({fc.time_source})",
+                f"time {fr['true_time']} +/- {fr['time_tolerance_min']} min ({fr['time_source']})",
                 f"solve {sol.solver} grade {sol.grade}: {sol.matched} stars, rms {sol.rms_px} px",
             ]
             if fr["best_fit_time"]:
@@ -193,7 +220,10 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
             fr["overlay"] = posix(out)
         for o in ident.objects:
             rows.append(_row(fr, o, sol))
-        fr["steps"] = _steps(path, sol, exif, fc, t_true if fr["true_time"] else None, ident, min_confidence)
+        fr["assumed_time"] = iso(t_true)
+        fr["steps"] = _steps(path, sol, exif, fc, t_true if fr["true_time"] else None, ident, min_confidence,
+                             date_fit=date_fit, t_used=t_true)
+        _explain(fr)
         log.info("%s: solved %s grade %s, %d stars, rms %.2f px, %d objects", path.name, sol.solver, sol.grade,
                  sol.matched, sol.rms_px, len(ident.objects))
         for name, c in ident.checks.items():
@@ -203,22 +233,68 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
         log.error("%s: %s", path.name, exc)
         log.debug(traceback.format_exc())
         fr["error"] = f"{type(exc).__name__}: {exc}"[:200]
+        _explain(fr)
         rows.append(_row(fr, None, None))
     return fr, rows
 
 
-def _steps(path: Path, sol, exif, fc, t_true, ident, min_confidence: int, error: str | None = None) -> list[dict]:
+def _explain(fr: dict) -> None:
+    """0.12.8 owner "the debug should be tiered": tier 1 of the debug notes on the frame (``steps.explain``)."""
+    from . import __version__
+    from . import steps as stepsmod
+
+    try:
+        fr["capture"] = capturemod.finish(fr)
+    except Exception as exc:  # noqa: BLE001 - the block never costs the frame
+        log.warning("%s: capture block failed (%s)", Path(fr.get("file") or "?").name, exc)
+        fr["capture"] = None
+    try:
+        fr["made_by"] = __version__
+        fr.update(stepsmod.explain(fr))
+        stepsmod.settle_levels(fr.get("steps") or [], fr.get("cause_code"))
+        log.info("%s: %s %s Next: %s", Path(fr.get("file") or "?").name, fr["summary"], fr["cause"], fr["next_step"])
+    except Exception as exc:  # noqa: BLE001 - notes never cost the frame
+        log.warning("%s: debug summary failed (%s)", Path(fr.get("file") or "?").name, exc)
+        log.debug(traceback.format_exc())
+
+
+def _steps(path: Path, sol, exif, fc, t_true, ident, min_confidence: int, error: str | None = None,
+           date_fit=None, t_used=None) -> list[dict]:
     """The frame's decision trail (``steps.build``), also logged at INFO; a failure here never costs the frame."""
     from . import steps as stepsmod
 
     try:
-        out = stepsmod.build(sol, exif, fc, t_true, ident, min_confidence, error)
+        out = stepsmod.build(sol, exif, fc, t_true, ident, min_confidence, error, date_fit=date_fit, t_used=t_used)
     except Exception as exc:
         log.warning("%s: decision trail failed (%s)", path.name, exc)
         log.debug(traceback.format_exc())
         return []
     stepsmod.log_steps(path.name, out)
     return out
+
+
+def _date_fit(path: Path, src, crop, sol, fc, exif, t_true, fr: dict):
+    """The planet date search (``planetdate.run``, plan 2026-12-15-planet-date) for a solved frame with no EXIF time;
+    an accepted date becomes the frame's time (``time_source`` "sky") with a plain note. Never raises."""
+    from .planetdate import run
+
+    try:
+        fit = run(sol, src, crop, fc.site, t_true, fc.tolerance_min, exif.datetime_original is not None)
+    except Exception as exc:  # noqa: BLE001 - a failed search leaves the frame as it was
+        log.warning("%s: planet date search failed (%s)", path.name, exc)
+        log.debug(traceback.format_exc())
+        return None
+    if fit is None:
+        return None
+    fr["date_fit"] = fit.as_dict()
+    if fit.accepted:
+        fr["true_time"] = iso(fit.time)
+        fr["time_source"] = "sky"
+        fr["warnings"] = [w for w in fr.get("warnings", []) if w != WARN_NO_EXIF_TIME]
+        _warn(fr, fit.note() + (" (the time set for this photo disagrees with the sky; used for this photo only)"
+                                if fit.trigger == "set_time_contradicted" else "")
+              + "; the Sun, Moon and planets use that time")
+    return fit
 
 
 def _parse_iso(v):
@@ -238,11 +314,45 @@ def _annotations(objs, sol, width, height, legend, xform=None):
         return None
 
 
+def _clock_for_camera(fc, camera: str | None, has_time: bool):
+    """0.12.19 (owner 2026-12-18: "different dates and times, and same offset"): a clock offset belongs to one camera
+    clock. With the folder's ``clock_camera`` set, a photo from that camera gets the offset ("camera_match"); a photo
+    from another camera ("other_camera") or with no camera name ("camera_unknown", reviewed with Fable: a wrong shift
+    is silent, a held body is visible) keeps its EXIF time as is (time source "exif": Sun, Moon and planets held).
+    No ``clock_camera``: every photo gets the offset, as before. A set time (``--time``) is not touched."""
+    import dataclasses
+
+    if (not fc.clock_camera or fc.photo_offset or fc.time_override is not None or not has_time
+            or fc.time_source != "config" or not fc.offset):
+        # a zero offset ("the camera clock was right") shifts nothing: it stays the folder-wide statement it was
+        # before 0.12.19, so a For camera choice alone never holds other cameras' bodies (review 2026-12-18)
+        return fc
+    if cfgmod.same_camera(camera, fc.clock_camera):
+        return dataclasses.replace(fc, clock_note="camera_match")
+    return dataclasses.replace(fc, offset=timedelta(0), time_source="exif", time_rule="exif",
+                               clock_note="other_camera" if camera else "camera_unknown")
+
+
 def _frame_time(path: Path, fr: dict, offset_flag, tol_flag, site_flag, time_flag, tz_flag, policy_flags,
-                solve_source=None):
-    fc = cfgmod.resolve(path.parent, offset_flag, tol_flag, site_flag, time_flag, tz_flag, policy_flags,
-                        solve_source)
+                solve_source=None, solve_mode=None, hint_time=None, hint_site=None):
     exif = read_exif(path)
+    # 0.13.0: the per-photo layers (its own file, the folder file's [photos], hints, XMP, its EXIF GPS) in one rule
+    fc = cfgmod.resolve(path.parent, offset_flag, tol_flag, site_flag, time_flag, tz_flag, policy_flags,
+                        solve_source, solve_mode, photo=path, exif=exif, hint_time=hint_time, hint_site=hint_site)
+    fc = _clock_for_camera(fc, getattr(exif, "camera", None), exif.datetime_original is not None)
+    fr["camera"] = getattr(exif, "camera", None)
+    fr["time_rule"], fr["site_rule"] = fc.time_rule, fc.site_rule
+    fr["capture"] = capturemod.base(fc, exif)   # finished in _explain, once the time used is known
+    if fc.notes:
+        fr["notes"] = fc.notes
+    if fc.clock_note:
+        fr["clock"] = {"camera": fr["camera"], "clock_camera": fc.clock_camera, "note": fc.clock_note}
+    utc = getattr(exif, "utc_offset", None) if getattr(exif, "utc_offset", None) is not None else fc.xmp_zone
+    if (exif.datetime_original is not None and fc.time_override is None and not fc.timezone_set
+            and utc is None and not fc.timezone):
+        # 0.12.19: the camera's wall time was read in this PC's zone (no zone in the file, none set, no site): a
+        # planet or Moon fit then measures the zone difference too, so Auto must not turn it into a clock offset
+        fr["zone_guess"] = True
     fr["time_tolerance_min"] = int(fc.tolerance_min) if float(fc.tolerance_min).is_integer() else fc.tolerance_min
     fr["time_source"] = fc.time_source
     t_true = None
@@ -250,15 +360,23 @@ def _frame_time(path: Path, fr: dict, offset_flag, tol_flag, site_flag, time_fla
         t_true = fc.time_override
         fr["true_time"] = iso(t_true)
     elif exif.datetime_original is not None:
-        t_true = true_time(exif.datetime_original, fc.offset, fc.timezone, exif.utc_offset, fc.timezone_set)
+        t_true = true_time(exif.datetime_original, fc.offset, fc.timezone, utc, fc.timezone_set)
         fr["true_time"] = iso(t_true)
     log.info("%s: true time %s (offset %s, %s)", path.name, fr["true_time"], format_offset(fc.offset), fc.time_source)
     if fc.time_override is None and exif.datetime_original is None:
+        # 0.12.8: "clock" = no photo time, the current clock is used; "config" was stored here before and also meant
+        # "a clock offset is set" (0.12.12, B-E6: identify gets "clock" too, so the PC clock is never confirmed)
+        fr["time_source"] = "clock"
+        fr["time_rule"] = "clock"
         _warn(fr, WARN_NO_EXIF_TIME)
+    elif fc.clock_note in ("other_camera", "camera_unknown"):
+        _warn(fr, WARN_OTHER_CAMERA.format(clock=fc.clock_camera, camera=fr.get("camera") or "an unknown camera"))
     elif fc.time_source == "exif":
         _warn(fr, WARN_NO_OFFSET)
     if fc.site is None:
         _warn(fr, WARN_NO_SITE)
+    if fc.zone_warning and fr.get("true_time"):
+        _warn(fr, fc.zone_warning)   # 0.13.2: a wall time in a DST gap or fold
     return fc, exif, t_true
 
 
@@ -291,6 +409,8 @@ def process_copy(path: Path, rep_fr: dict, rep_sol, rep_ident: Identification, m
                                      f"(shift {m.offset_deg:.2f} deg, fit error {m.rms_px:.2f} px) and reused its "
                                      "solution", stack_of=Path(rep_fr["file"]).name, pairs=int(m.pairs),
                             shift_deg=round(float(m.offset_deg), 3), rms_px=round(float(m.rms_px), 2))]
+        fr["steps"][0]["level"] = "ok"
+        _explain(fr)
         fr["annotations"] = _annotations(objs, rep_sol, rep_sol.width, rep_sol.height, legend_text(
             _parse_iso(fr["true_time"]), fr["time_tolerance_min"], "stack-copy", rep_fr["grade"], int(m.pairs)),
             xform=m.apply)
@@ -322,11 +442,13 @@ def _row(fr: dict, o, sol) -> dict:
         "tier": o.tier if o else None, "level": o.level if o else None,
         "magnitude": None if o is None or o.mag is None or o.kind == "constellation" else round(o.mag, 2),
         "parent": o.parent if o else None, "member_of": o.member_of if o else None,
-        "taggable": o.taggable if o else None, "x": None if o is None or o.x is None else round(o.x, 1),
+        "taggable": (bool(o.taggable) and not o.held) if o else None, "x": None if o is None or o.x is None else round(o.x, 1),
         "y": None if o is None or o.y is None else round(o.y, 1),
         "alt_min_deg": None if o is None or o.alt_min is None else round(o.alt_min, 2),
         "sep_to_source_deg": None if o is None or o.sep_deg is None else round(o.sep_deg, 3),
         "stack_of": Path(fr["stack_of"]).name if fr.get("stack_of") else None, "error": fr["error"],
+        "position_err_px": None if o is None or o.position_err_px is None else round(float(o.position_err_px), 1),
+        "held": o.held if o else None,
     }
 
 

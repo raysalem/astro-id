@@ -133,3 +133,18 @@ def test_install_prints_older_facet_hint(tmp_path, capsys):
     assert cli.main(["facet", "install", "--facet-data", str(data), "--uv", str(uv), "--older-facet"]) == 0
     assert "If Facet refuses" not in capsys.readouterr().err
     assert "network" not in json.loads((data / "addons" / "astro-id" / "addon.json").read_text())
+
+
+def test_version_flag_prints_the_header_id(capsys):
+    """astro-id --version prints the same id as the page header, for tickets (owner rule: one id everywhere)."""
+    import re
+
+    import pytest
+
+    from astro_id import __version__
+    from astro_id.cli import main
+    with pytest.raises(SystemExit) as e:
+        main(["--version"])
+    assert e.value.code == 0
+    out = capsys.readouterr().out.strip()
+    assert re.fullmatch(rf"astro-id-{re.escape(__version__)}(-[0-9a-f]+\+?)?", out), out

@@ -3,8 +3,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const {en} = require("./i18n-env.js");   // t, th, tx, raw: the page's word helpers, English
+const EN = JSON.stringify(en);   // the English words (moved out of the page into i18n/en.json)
 
-const html = fs.readFileSync(path.join(__dirname, "..", "..", "astro_id", "facet", "static", "index.html"), "utf8");
+const html = fs.readFileSync(path.join(__dirname, "..", "..", "astro_id", "facet", "static", "index.html"), "utf8").replace(/\r\n/g, "\n");   // a Windows checkout (autocrlf) has CRLF
 
 function between(a, b) {
   const i = html.indexOf(a), j = html.indexOf(b, i);
@@ -316,13 +318,13 @@ test("update: same code everywhere -> nothing shown, nothing called", async () =
 test("one word for astro-id's per-object output: object tags (no 'searchable names' or 'Astro tags')", () => {
   const ui = html.replace(/<script>[\s\S]*?<\/script>/g, "");
   assert.match(ui, /Save object tags/);
-  assert.match(ui, /<dt>Object tags<\/dt>/);
+  assert.match(ui, /<dt[^>]*>Object tags<\/dt>/);
   assert.doesNotMatch(ui, /searchable name|Make names searchable|Astro tags/i);
 });
 
 test("B-P11: the save line says when tags were left because Facet does not say who wrote them", () => {
   assert.match(html, /d\.tags_unknown_owner \?/);
-  assert.match(html, /this Facet does not say who wrote them, so they may be yours/);
+  assert.match(EN, /this Facet does not say who wrote them, so they may be yours/);
 });
 
 // ------------------------------------------------- B-P9: a held set on open / reload / restart ---
@@ -515,10 +517,10 @@ test("undo: the control is a quiet link below the save line, not beside Save to 
   const s4 = between('<details class="step" id="s4">', "</details>");
   const save = s4.indexOf('id="saveFacet"'), info = s4.indexOf('id="saveinfo"'), undo = s4.indexOf('id="undoBtn"');
   assert.ok(save > 0 && info > save && undo > info, "undo comes after the save line");
-  assert.match(s4, /<button id="undoBtn" class="link small" disabled>Undo what Astro saved&hellip;<\/button>/);
+  assert.match(s4, /<button id="undoBtn" class="link small" disabled[^>]*>Undo what Astro saved&hellip;<\/button>/);
   assert.match(s4, /the ticked photos/);
   assert.match(s4, /everything loaded/);
-  const help = between('<h2 id="h-safe">', '<button id="helpBack2">');
+  const help = between('<h2 id="h-safe"', '<button id="helpBack2"');
   assert.match(help, /Undo what Astro saved/);
   assert.match(help, /object tags, the status tags and the sky labels/);
   const script = html.split("<script>").slice(-1)[0];
@@ -556,7 +558,8 @@ test("B-P14: the load click returns before sending when the name is unknown; the
 });
 
 test("B-P14: after Save in add-on mode the line above the results says it is saved", () => {
-  assert.match(html, /: saveClean \? `Saved \$\{plural\(savedN, "photo"\)\} to Facet\./);
+  assert.match(html, /: saveClean \? t\("results\.saved_facet", \{n: savedN\}\)/);
+  assert.equal(en["results.saved_facet"].other, "Saved {n} photos to Facet.");
   assert.match(html, /if \(d\.photos\) \{ saveClean = true;/);
 });
 
@@ -564,7 +567,7 @@ test("B-P14: theme: tokens have data-theme overrides that beat prefers-color-sch
   assert.match(html, /:root\[data-theme="dark"\] \{ --bg:#14161a/);
   assert.match(html, /:root\[data-theme="light"\] \{ --bg:#fff/);
   assert.match(html, /prefers-color-scheme: dark\) \{[^}]*:root:not\(\[data-theme="light"\]\)/);
-  assert.match(html, /onTheme: \(t\) => document\.documentElement\.setAttribute\("data-theme", t\)/);
+  assert.match(html, /onTheme: \(th\) => document\.documentElement\.setAttribute\("data-theme", th\)/);
 });
 
 test("B-P14: nothing in the panel scrolls sideways (wrapping rules)", () => {
@@ -575,4 +578,820 @@ test("B-P14: nothing in the panel scrolls sideways (wrapping rules)", () => {
   assert.match(html, /@media \(max-width: 340px\) \{\s*td\.fname \{ white-space:normal; overflow-wrap:anywhere;/);   // phone frames: the name gives
   assert.match(html, /#rule td:last-child label \{ display:block;/);                                             // Rule: label above its box
   assert.doesNotMatch(html, /max-width: 420px\) \{ td\.fname/);                                                  // the 379 px Facet panel keeps one line
+});
+
+// ---- label priority (owner 2026-12-15: "for groups give option on priority to change the order, example image 45:
+// M45 or collection of stars!"; plan 2026-12-15-label-priority)
+function prio() {
+  const src = between("const GROUP_WORDS", "/* ---- label priority (end) */")
+    + "\nreturn {prioOrder, prioMove, prioDrop, prioRender, prioHtml, prioKey, prioDrag};";
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  return new Function("esc", src)(esc);
+}
+const DEFS = ["constellation", "planet", "catalog", "asterism", "star"].map((id) => ({id, label: id}));
+
+test("label priority: one list (0.12.15) = today's order, each row a grip, its tick and its name; no buttons", () => {
+  const P = prio(), view = {};
+  assert.deepEqual(P.prioOrder(DEFS, view), ["planet", "constellation", "asterism", "catalog", "star"]);
+  const h = P.prioHtml(DEFS, view);
+  const names = [...h.matchAll(/<input type="checkbox" data-vg="[^"]+" checked> <span>([^<]+)<\/span>/g)].map((m) => m[1]);
+  assert.deepEqual(names, ["Planets &amp; Moon", "Constellations", "Asterisms", "Messier / NGC / IC", "Stars"]);
+  assert.doesNotMatch(h, /<button/);
+  assert.match(h, /<li data-prio-row="star" tabindex="0" title="Drag, or use the arrow keys"><span class="grip" aria-hidden="true">/);
+  assert.doesNotMatch(h, /Drag to reorder/, "the header is the fieldset legend, not in the list");
+  assert.equal(en["prio.hint"], "Drag to reorder");
+  assert.equal(en["prio.title"], "Label priority");
+  assert.match(P.prioHtml(DEFS.slice(0, 1), view), /data-vg="constellation"/, "one group: its tick still shows");
+  assert.equal(P.prioHtml([], view), "");
+  // an unticked group: dimmed row (class off), unchecked tick, still a drag row
+  const off = P.prioHtml(DEFS, {groups: {star: false}});
+  assert.match(off, /<li data-prio-row="star" tabindex="0" title="[^"]+" class="off"><span class="grip"[^>]*>[^<]*<\/span><div class="pr"><label><input type="checkbox" data-vg="star"> <span>Stars<\/span>/);
+  // default false in the payload: unticked until the view says so
+  assert.match(P.prioHtml([{id: "asterism", label: "a", default: false}], {}), /class="off"/);
+  // sub-lines (viewer): Stick figures under Constellations, the magnitude menu under Stars, inside their rows
+  const sub = P.prioHtml(DEFS, {}, {attr: "vg", sub: (id, on) => id === "constellation" ? `<label class="sub">SF</label>` : id === "star" ? `<label class="sub">MAG${on}</label>` : ""});
+  assert.match(sub, /data-prio-row="constellation"[^]*?<span>Constellations<\/span><\/label><label class="sub">SF<\/label><\/div><\/li>/);
+  assert.match(sub, /<span>Stars<\/span><\/label><label class="sub">MAGtrue<\/label>/);
+  // the Facet panel: data-g ticks and its own default rule (x.default)
+  const fac = P.prioHtml(DEFS, {}, {attr: "g", on: (x) => x.id === "star"});
+  assert.match(fac, /data-g="star" checked/);
+  assert.match(fac, /<input type="checkbox" data-g="planet"> /);
+});
+
+test("label priority: a saved order is kept, unknown or repeated ids dropped, missing groups appended", () => {
+  const P = prio();
+  assert.deepEqual(P.prioOrder(DEFS, {order: ["star", "bogus", "star", "catalog"]}),
+    ["star", "catalog", "planet", "constellation", "asterism"]);
+});
+
+test("label priority: Arrow up / down on a focused row moves the group, redraws and saves the view", () => {
+  const P = prio(), view = {};
+  let redrawn = 0, changed = 0;
+  const onKey = P.prioKey(() => DEFS, () => view, () => redrawn++, () => changed++);
+  const key = (id, k) => { let stopped = 0; onKey({key: k, preventDefault: () => stopped++,
+    target: {closest: (sel) => sel === "[data-prio-row]" ? {dataset: {prioRow: id}} : null}}); return stopped; };
+  assert.equal(key("star", "ArrowUp"), 1);   // Stars above Messier / NGC / IC: "the collection of stars" wins over M45
+  assert.deepEqual(view.order, ["planet", "constellation", "asterism", "star", "catalog"]);
+  assert.equal(redrawn, 1); assert.equal(changed, 1);
+  for (let k = 0; k < 4; k++) key("star", "ArrowUp");
+  assert.deepEqual(view.order, ["star", "planet", "constellation", "asterism", "catalog"]);
+  assert.equal(changed, 4, "already first: nothing saved");
+  key("catalog", "ArrowDown"); assert.equal(changed, 4);
+  assert.equal(key("star", "Enter"), 0, "other keys pass through");
+  onKey({key: "ArrowUp", target: {closest: () => null}}); assert.equal(changed, 4);
+});
+
+test("label priority: wired in the viewer and the Facet panel; the order travels in the saved view", () => {
+  // one fieldset each: legend "Label priority" + "Drag to reorder"; no Groups box left
+  assert.match(html, /<fieldset class="prio-fs"><legend><b data-i18n="prio\.title">Label priority<\/b> <span class="muted small" data-i18n="prio\.hint">Drag to reorder<\/span><\/legend><div id="vGroups"><\/div><div id="vPrio" class="prio"><\/div><\/fieldset>/);
+  assert.match(html, /<legend><b data-i18n="prio\.title">Label priority<\/b>[^\n]*<div id="skyPrio" class="prio"><\/div><div id="skyPrioNote" class="muted small" data-i18n="prio\.facet_note">/);
+  assert.doesNotMatch(html, /sky\.groups|id="skyGroups"/);
+  // the viewer: a move redraws the groups and runs viewChangedLocal (autosave, Export line, labels redrawn)
+  assert.match(html, /\$\("vPrio"\)\.addEventListener\("keydown", prioKey\([\s\S]*?drawGroups\(null\), viewChangedLocal\)\)/);
+  assert.match(html, /prioRender\(\$\("vPrio"\), prioHtml\(defs, skyView, \{attr: "vg"/);
+  assert.match(html, /\$\("vPrio"\)\.addEventListener\("change", vGroupChange\)/);
+  // the panel: viewChanged (posts the view, Export line, autosave)
+  assert.match(html, /\$\("skyPrio"\)\.addEventListener\("keydown", prioKey\([\s\S]*?drawSky, viewChanged\)\)/);
+  assert.match(html, /prioRender\(\$\("skyPrio"\), prioHtml\(p\.groups \|\| \[\], skyView, \{attr: "g", on: \(x\) => g\[x\.id\] \?\? x\.default\}\)\)/);
+  // saved per folder with the group ticks, sent to the viewer layout and to Export
+  const savedView = new Function("skyView", between("function savedView()", "\nfunction postView") + "\nreturn savedView();");
+  assert.deepEqual(savedView({visible: true, groups: {star: true}, order: ["star", "catalog"]}), {groups: {star: true}, order: ["star", "catalog"]});
+  assert.match(html, /sky_labels: savedView\(\)/);
+  assert.match(html, /return \{view: savedView\(\), lines:/);
+  assert.match(html, /api\("api\/export", \{paths, view: savedView\(\)/);
+  const viewChangedLocal = between("function viewChangedLocal()", "\nfunction vGroupChange");
+  assert.match(viewChangedLocal, /autosave\(\)/);
+  assert.match(viewChangedLocal, /drawLabels/);
+});
+
+test("label priority: drag drops a group at a new place; rows carry a grab handle (owner 2026-12-16)", () => {
+  const P = prio(), view = {};
+  assert.equal(P.prioDrop(DEFS, view, "star", 0), true);
+  assert.deepEqual(view.order, ["star", "planet", "constellation", "asterism", "catalog"]);
+  assert.equal(P.prioDrop(DEFS, view, "star", 0), false, "already there: nothing moves");
+  assert.equal(P.prioDrop(DEFS, view, "planet", 99), true, "past the end: last");
+  assert.deepEqual(view.order, ["star", "constellation", "asterism", "catalog", "planet"]);
+  assert.equal(P.prioDrop(DEFS, view, "bogus", 0), false);
+  const h = P.prioHtml(DEFS, {});
+  assert.match(h, /<li data-prio-row="planet" tabindex="0" title="Drag, or use the arrow keys"><span class="grip"/);
+  assert.equal(typeof P.prioDrag, "function");
+});
+
+test("label priority: drag is wired in the viewer and the Facet panel; no arrow buttons", () => {
+  assert.match(html, /prioDrag\(\$\("vPrio"\)/);
+  assert.match(html, /prioDrag\(\$\("skyPrio"\)/);
+  assert.doesNotMatch(html, /\.prio button/);
+  assert.match(html, /\.prio li \{[^}]*touch-action:none/);
+});
+
+test("label priority: a rebuild of the list (server redraw) keeps the focused row focused", () => {
+  assert.match(html, /prioRender\(\$\("vPrio"\), prioHtml\(/);
+  assert.match(html, /prioRender\(\$\("skyPrio"\), prioHtml\(/);
+  assert.doesNotMatch(html, /\$\("(vPrio|skyPrio)"\)\.innerHTML =/);
+  assert.match(html, /row\.dataset\.prioRow/);   // the row, or a tick inside it, keeps the focus
+});
+
+// ---- one list, panel, info box, solver notes, Solve again (0.12.15, plan 2026-12-18-viewer-panel). Owner 2026-12-18:
+// "combine groups and priority into one group, able to click and pick priority ... let the side panel disappear",
+// "also overlay location/time/plate and so on, during viewing" / "[let it hide] too", "debug notes go the side panel
+// too. can call it solver notes", "also able to resolve a single photo"
+function dragList(ids) {   // a fake <ol> of rows 20 px tall, for prioDrag
+  const handlers = {};
+  const ol = {rows: [], querySelectorAll: () => ol.rows.slice(),
+    insertBefore(n, ref) { ol.rows.splice(ol.rows.indexOf(n), 1); const k = ref ? ol.rows.indexOf(ref) : -1; if (k < 0) ol.rows.push(n); else ol.rows.splice(k, 0, n); }};
+  for (const id of ids) {
+    const li = {dataset: {prioRow: id}, parentNode: ol, cls: new Set(), classList: {add: (c) => li.cls.add(c), remove: (c) => li.cls.delete(c)},
+      getBoundingClientRect: () => { const k = ol.rows.indexOf(li); return {top: k * 20, bottom: k * 20 + 20, height: 20}; }};
+    li.closest = (sel) => sel === "[data-prio-row]" ? li : null;
+    ol.rows.push(li);
+  }
+  const box = {addEventListener: (n, h) => { handlers[n] = h; }};
+  const row = (id) => ol.rows.find((r) => r.dataset.prioRow === id);
+  // a target inside a row: the grip (no control) or a control (tick, menu, label)
+  const at = (id, control) => ({closest: (sel) => sel === "[data-prio-row]" ? row(id) : control && /input|select|label/.test(sel) ? {} : null});
+  return {box, handlers, ol, row, at};
+}
+
+test("one list: a tick, menu or name toggles (no drag); the grip drags and reorders; unticked rows still drag", () => {
+  const P = prio(), view = {}, L = dragList(["planet", "constellation", "asterism", "catalog", "star"]);
+  let redrawn = 0, changed = 0;
+  P.prioDrag(L.box, () => DEFS, () => view, () => redrawn++, () => changed++);
+  let stopped = 0;
+  L.handlers.pointerdown({target: L.at("star", true), button: 0, pointerId: 1, preventDefault: () => stopped++});
+  assert.equal(stopped, 0, "pointerdown on a tick is left to the browser (it toggles)");
+  assert.equal(L.row("star").cls.size, 0);
+  L.handlers.pointermove({pointerId: 1, clientY: 5});
+  L.handlers.pointerup({type: "pointerup", pointerId: 1});
+  assert.equal(redrawn + changed, 0, "no drag ran");
+  assert.equal(view.order, undefined);
+  // the grip: Stars dragged above Messier / NGC / IC ("the collection of stars" wins over M45)
+  L.handlers.pointerdown({target: L.at("star", false), button: 0, pointerId: 2, preventDefault: () => stopped++});
+  assert.equal(stopped, 1); assert.ok(L.row("star").cls.has("dragging"));
+  L.handlers.pointermove({pointerId: 2, clientY: 62});   // over row 3 (catalog), upper half: before it
+  L.handlers.pointerup({type: "pointerup", pointerId: 2});
+  assert.deepEqual(view.order, ["planet", "constellation", "asterism", "star", "catalog"]);
+  assert.equal(changed, 1); assert.equal(redrawn, 1);
+  assert.match(html, /closest\("button, input, select, label, option"\)/);
+});
+
+test("one list: Arrow keys on a row or its tick move it; the magnitude menu keeps its arrows", () => {
+  const P = prio(), view = {};
+  let changed = 0;
+  const onKey = P.prioKey(() => DEFS, () => view, () => {}, () => changed++);
+  const li = {dataset: {prioRow: "star"}};
+  onKey({key: "ArrowUp", preventDefault() {}, target: {tagName: "SELECT", closest: () => li}});
+  assert.equal(changed, 0, "a select keeps ArrowUp");
+  onKey({key: "ArrowUp", preventDefault() {}, target: {tagName: "INPUT", closest: () => li}});
+  assert.equal(changed, 1, "on the tick: the row moves");
+  assert.deepEqual(view.order, ["planet", "constellation", "asterism", "star", "catalog"]);
+});
+
+test("one list: ticking a group saves skyView.groups, dims its row and redraws (viewer)", () => {
+  const src = between("function vGroupChange(e)", "$(\"vGroups\").addEventListener(\"change\", vGroupChange)") + "\nreturn vGroupChange;";
+  const skyView = {groups: {planet: true}}, ex = {exLines: {checked: true}};
+  let changed = 0;
+  const mag = {disabled: false};
+  const $ = (id) => id === "vPrio" ? {querySelector: (q) => q === "#vStarMag" ? mag : null} : ex[id];
+  const f = new Function("$", "skyView", "viewChangedLocal", src)($, skyView, () => changed++);
+  const li = {on: true, classList: {toggle: (c, v) => { if (c === "off") li.on = !v; }}};
+  f({target: {id: "", checked: false, dataset: {vg: "star"}, closest: () => li}});
+  assert.deepEqual(skyView.groups, {planet: true, star: false});
+  assert.equal(li.on, false, "row dimmed"); assert.equal(mag.disabled, true); assert.equal(changed, 1);
+  f({target: {id: "vLines", checked: false, dataset: {}}});
+  assert.equal(ex.exLines.checked, false); assert.equal(changed, 2);
+  f({target: {id: "vStarMag", value: "3", dataset: {}}});
+  assert.equal(skyView.star_mag, 3); assert.equal(changed, 3);
+  // the savedView sent to the viewer layout and Export carries the ticks (unchanged rule)
+  assert.match(html, /return \{view: savedView\(\), lines:/);
+});
+
+function panelPage(stored) {
+  const store = Object.assign({}, stored || {}), els = {};
+  const cls = new Set();
+  els.vGrid = {classList: {toggle: (c, v) => { if (v) cls.add(c); else cls.delete(c); }, contains: (c) => cls.has(c)}};
+  els.vPanelBtn = {textContent: "", attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }};
+  els.vMin = {innerHTML: "", title: "", attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }};
+  els.vTabs = {attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }};
+  els.vInfoOn = {checked: true};
+  els.vInfo = {innerHTML: "", hidden: true};
+  els.vPlate = {textContent: ""}; els.vPlateRow = {hidden: true};
+  const $ = (id) => els[id];
+  const localStorage = {getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; }};
+  const W = require(path.join(__dirname, "..", "..", "astro_id", "facet", "static", "i18n.js"));
+  const window = {AstroI18n: W};
+  globalThis.self = globalThis.self || globalThis;
+  const prevLS = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {value: localStorage, configurable: true, writable: true});
+  void prevLS;
+  const src = between("const VIEW_KEYS", "$(\"vInfoOn\").addEventListener") + "\nreturn {viewPref, setPanel, panelOn, setInfo, drawInfo, infoLines, plateAcc, whenText, raDm: raHm, decDm, get vSeq() { return vSeq; }};";
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const shutter = (s) => s >= 1 ? `${+s.toFixed(1)} s` : `1/${Math.round(1 / s)} s`;
+  let drawn = 0;
+  const P = new Function("$", "CAN_STORE", "window", "viewerOn", "drawLabels", "esc", "shutter", "folders",
+    "let vSeq = 0;\n" + src)($, true, window, () => true, () => drawn++, esc, shutter, {"/n": {site: {name: "Home field", lat: 34.71, lon: -118.98}}});
+  return {P, els, store, drawn: () => drawn};
+}
+
+test("minimize panel (0.12.17): the class goes on the grid, header button and chevron flip, labels redraw, remembered", () => {
+  // owner 2026-12-18 "missed minimize side bar when viewing": the chevron on the panel, the header button and P share
+  // one state; minimized = a 28 px strip (chevron + tab letters), not gone
+  const {P, els, store, drawn} = panelPage();
+  assert.equal(P.viewPref("panel", true), true, "default: shown");
+  P.setPanel(false);
+  assert.equal(P.panelOn(), false); assert.equal(els.vPanelBtn.textContent, "Expand panel");
+  assert.equal(els.vPanelBtn.attrs["aria-expanded"], "false");
+  assert.equal(els.vMin.innerHTML, "&laquo;"); assert.equal(els.vMin.title, "Expand panel (P)"); assert.equal(els.vMin.attrs["aria-expanded"], "false"); assert.equal(els.vTabs.attrs["aria-orientation"], "vertical", "the strip");
+  assert.equal(store["astro-id.viewer.panel"], "off"); assert.equal(drawn(), 1, "labels laid out for the new width");
+  P.setPanel(true);
+  assert.equal(els.vPanelBtn.textContent, "Minimize panel"); assert.equal(store["astro-id.viewer.panel"], "on");
+  assert.equal(els.vMin.innerHTML, "&raquo;"); assert.equal(els.vMin.title, "Minimize panel (P)"); assert.equal(els.vMin.attrs["aria-label"], "Minimize panel (P)");
+  assert.equal(drawn(), 2); assert.equal(els.vTabs.attrs["aria-orientation"], "horizontal");
+  assert.equal(panelPage({"astro-id.viewer.panel": "off"}).P.viewPref("panel", true), false, "a reload reads it back");
+  assert.match(html, /\.viewer\.vmini \{ grid-template-columns:minmax\(0, 1fr\) 28px; \}/);
+  assert.match(html, /\.viewer\.vmini \.vpanes \{ display:none; \}/);
+  assert.match(html, /\$\("vPanelBtn"\)\.onclick = \$\("vMin"\)\.onclick = \(\) => setPanel\(!panelOn\(\)\);/);
+  assert.doesNotMatch(html, /nopanel/);
+  assert.match(html, /setPanel\(viewPref\("panel", true\), false\); setInfo\(viewPref\("info", true\), false\);/);
+  assert.match(html, /<span class="key">P<\/span> <span data-i18n="viewer\.key_panel">panel<\/span>/);
+});
+
+test("info box: lines from a saved calibration, its debug tiers and the photo; remembered; I toggles it", () => {
+  const {P, els, store} = panelPage();
+  const c = {center_ra_deg: 56.75, center_dec_deg: 24.1167, fov_deg: [20.5, 13.7], solve_trust: "trustworthy", stars: 120, rms_px: 0.61,
+             true_time: "2026-11-21T21:03:00-08:00", time_source: "exif",
+             steps: [{stage: "site", data: {site_set: true, lat: 34.71, lon: -118.98}}]};
+  const lines = P.infoLines({focal_mm: 24, f: 2.8, iso: 3200, exposure_s: 15}, c, null, [{name: "Home field", lat: 34.71, lon: -118.98}]);
+  assert.deepEqual(lines, [["time", "2026-11-21 21:03 UTC-08:00 · from the photo"], ["site", "Home field"],
+    ["plate", "RA 3h 47m · Dec +24° 07′ · 20.5° × 13.7°"], ["check", "Plate accuracy good: 120 stars, fit 0.61 px"], ["camera", "24 mm · f/2.8 · ISO 3200 · 15 s"]]);
+  // no time of its own: the time used comes from the debug tiers; no site; weak match; nothing about the camera
+  const D = {fine_details: {time: {time_used: "2026-12-18T05:00:00+00:00", time_source: "clock"}}, what_happened: {solve_trust: "weak_but_checked"}};
+  const l2 = P.infoLines({}, {time_source: "config", center_ra_deg: 0, center_dec_deg: -5.39, fov_deg: 1.2,
+    steps: [{stage: "site", data: {site_set: false}}]}, D, []);
+  assert.deepEqual(l2, [["time", "2026-12-18 05:00 UTC · assumed: this computer's clock"], ["site", "no site set"],
+    ["plate", "RA 0h 00m · Dec -5° 23′ · 1.2°"], ["check", "Plate accuracy weak but checked"]]);
+  assert.equal(P.plateAcc({solve_trust: "weak_but_checked", stars: 15, rms_px: 2.88}, null), "weak but checked: 15 stars, fit 2.88 px");
+  assert.deepEqual(P.infoLines({}, {steps: [{stage: "site", data: {site_set: true, lat: 1.234, lon: 5.678}}]}, null, []), [["site", "1.23, 5.68"]]);
+  assert.deepEqual(P.infoLines(null, null, null, []), [], "unknown: no lines");
+  for (const [src, word] of [["config", "photo + folder offset"], ["sky", "dated from the planets"], ["facet", "set for this photo"]])
+    assert.match(P.infoLines({}, {true_time: "2026-01-02T03:04:05Z", time_source: src}, null, [])[0][1], new RegExp(word.replace("+", "\\+")));
+  // drawn into #vInfo (escaped), hidden when off or empty, remembered
+  P.drawInfo({focal_mm: 24}, c, null);
+  assert.equal(els.vInfo.hidden, false); assert.match(els.vInfo.innerHTML, /<div data-info="site">Home field<\/div>/);
+  // the side panel's top line says the same Plate accuracy
+  assert.equal(els.vPlate.textContent, "good: 120 stars, fit 0.61 px"); assert.equal(els.vPlateRow.hidden, false);
+  P.setInfo(false);
+  assert.equal(els.vInfo.hidden, true); assert.equal(store["astro-id.viewer.info"], "off");
+  P.setInfo(true);
+  assert.equal(els.vInfo.hidden, false); assert.equal(store["astro-id.viewer.info"], "on");
+  // on the photo, not in the SVG: Export never draws it
+  assert.match(html, /<svg id="vSvg" aria-hidden="true"><\/svg>\s*<div id="vInfo" class="vinfo" hidden><\/div>/);
+  assert.match(html, /<input type="checkbox" id="vInfoOn" checked> <span data-i18n="viewer\.info_on">Info on photo<\/span>/);
+});
+
+test("viewer keys: P hides the panel, I the info box, also on a tick; never while typing in a text box", () => {
+  const src = between("document.addEventListener(\"keydown\", (e) => {\n  if (!viewerOn()", "\nfunction vImage(") ;
+  let handler = null, panel = 0, info = 0, moved = 0;
+  const document = {addEventListener: (n, h) => { handler = h; }};
+  const els = {help: {hidden: true}, vInfoOn: {checked: true}};
+  new Function("document", "viewerOn", "$", "closeViewer", "go", "setPanel", "panelOn", "setInfo", src)(document, () => true,
+    (id) => els[id], () => {}, () => moved++, () => panel++, () => true, () => info++);
+  const key = (k, target) => { let stop = 0; handler({key: k, target: target || {tagName: "BODY"}, preventDefault: () => stop++}); return stop; };
+  assert.equal(key("p"), 1); assert.equal(panel, 1);
+  assert.equal(key("I"), 1); assert.equal(info, 1);
+  key("p", {tagName: "INPUT", type: "checkbox"}); assert.equal(panel, 2, "a focused tick: P still works");
+  key("p", {tagName: "INPUT", type: "text"}); key("i", {tagName: "TEXTAREA"}); key("p", {tagName: "DIV", isContentEditable: true});
+  assert.equal(panel, 2); assert.equal(info, 1);
+  key("ArrowRight"); assert.equal(moved, 1);
+});
+
+test("solver notes (0.12.17): the Notes tab holds Solver notes; the header link expands the panel and selects the tab", () => {
+  const side = html.slice(html.indexOf('<div class="side" id="vSide">'), html.indexOf('<details class="step" id="s1">'));
+  const pane = (id) => side.slice(side.indexOf(`id="vp-${id}"`), side.indexOf("</div>\n        <div role=\"tabpanel\"", side.indexOf(`id="vp-${id}"`) + 1));
+  assert.match(pane("notes"), /<div id="vCal" class="small" hidden><div id="vCalBody"><\/div>/);
+  assert.match(pane("notes"), /id="vCalNone" data-i18n="vnotes\.none"/);
+  // owner 2026-12-18 order in the Labels tab: Plate accuracy, the confidence slider, the toggles, Label priority, the legend
+  const at = (x) => { const k = side.indexOf(x); assert.ok(k >= 0, x); return k; };
+  const order = ['id="vp-labels"', 'id="vPlateRow"', 'id="vScore"', 'id="vScores"', 'id="vInfoOn"', 'class="prio-fs"', 'class="lg small"', 'id="vp-location"',
+    'id="vp-time"', 'id="vp-plate"', 'id="vCalResolve"', 'id="vp-export"', 'id="vp-notes"', 'id="vCal"'].map(at);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.match(side, /<b data-i18n="info\.plate_acc">Plate accuracy<\/b>/);
+  assert.match(side, /title="confidence = how visible the object is in this photo" data-i18n-title="viewer\.conf_tip"><span data-i18n="viewer\.show_conf">Show names with confidence&nbsp;&ge;<\/span>/);
+  assert.match(side, /data-i18n="viewer\.copy_debug">Copy solver notes</);
+  assert.equal(en["viewer.debug"], "Solver notes"); assert.equal(en["viewer.copy_debug"], "Copy solver notes");
+  const btn = between("$(\"vDebugBtn\").onclick = () => {", "};");
+  assert.match(btn, /if \(!panelOn\(\)\) setPanel\(true\);\s*setTab\("notes"\);/);
+});
+
+test("Solve again (0.12.15): one photo through api/solve with the folder's settings; busy and result lines", () => {
+  // gui-tester 2026-12-18: the redraw after the run wiped the result line; it stays while that photo is shown
+  assert.match(html, /if \(!resolving && resolveSaid !== p\.path\) \{ resolveSaid = null; drawResolve\(""\); \}/);
+  const src = between("let resolving = null, resolveSaid = null;", "$(\"vResolve\").onclick") + "\nreturn {resolveOne, resolveEnded, drawResolve, get resolving() { return resolving; }};";
+  const els = {};
+  const $ = (id) => (els[id] = els[id] || {disabled: false, hidden: false, innerHTML: "", textContent: "", style: {}});
+  const calls = [], rowState = new Map();
+  let polled = 0, shown = 0;
+  const esc = (s) => String(s ?? "");
+  const env = {after: 5, nDone: 0, nTotal: 0, solveOrder: [], finished: null};
+  const R = new Function("$", "esc", "viewerOn", "vPath", "opts", "currentRule", "api", "saveSetup", "saveTimer", "startRows", "showProgress",
+    "solvePoller", "rowState", "showViewerPhoto", "env",
+    "let after, nDone, nTotal, solveOrder, finished;\n" + src)($, esc, () => true, () => "/n/07.jpg",
+    () => ({paths: ["/n/02.jpg", "/n/07.jpg"], offset: "+00m", solve_mode: "full"}), () => ({rule: 1}),
+    async (path, body) => { calls.push([path, body]); return {started: 1}; }, async () => {}, 0, (p) => calls.push(["rows", p]), () => {},
+    {start: () => polled++}, rowState, () => shown++, env);
+  return R.resolveOne().then(() => {
+    const [path, body] = calls.find((c) => c[0] === "api/solve");
+    assert.equal(path, "api/solve");
+    assert.deepEqual(body.paths, ["/n/07.jpg"], "only the photo on screen");
+    assert.equal(body.offset, "+00m"); assert.equal(body.solve_mode, "full"); assert.deepEqual(body.cull, {rule: 1});
+    assert.equal(polled, 1); assert.equal(els.solve.disabled, true);
+    assert.equal(R.resolving, "/n/07.jpg");
+    assert.match(els.vResolveSt.innerHTML, /Solving this photo again/);
+    assert.equal(els.vResolve.disabled, true, "busy: both buttons off");
+    rowState.set("/n/07.jpg", {state: "done", saved: true, row: {status: "solved", sky: {names: 9}}});
+    els.solve.disabled = false;
+    R.resolveEnded({done: {}});
+    assert.equal(R.resolving, null);
+    assert.match(els.vResolveSt.innerHTML, /Solved again and saved: 9 names at the cut\./);
+    assert.match(els.vNote.innerHTML, /Solved again and saved/, "said under the photo too (the notes may be folded)");
+    assert.equal(els.vResolve.disabled, false); assert.equal(shown, 1, "the viewer redraws labels, box and notes");
+  });
+});
+
+// ---- step 2 time table (owner 2026-12-16: "three ways: the camera time stamp, user correction and then your fine
+// tune. either use offset, absolute time but not both! or create a little table showing all items") ---
+const B = require(path.join(__dirname, "..", "..", "astro_id", "facet", "static", "bridge.js"));
+function clockPanel(opts) {
+  opts = opts || {};
+  const el = {}, handlers = {};
+  const $ = (id) => (el[id] = el[id] || {hidden: false, textContent: "", innerHTML: "", value: "", title: "", disabled: false, checked: false,
+    addEventListener(n, h) { handlers[id + ":" + n] = h; }, dispatchEvent(ev) { const h = handlers[id + ":" + ev.type]; if (h) h(ev); }});
+  const radios = ["real", "offset"].map((v) => ({value: v, addEventListener(n, h) { handlers["mode:" + v] = h; }}));
+  const document = {querySelectorAll: (sel) => sel === 'input[name="corrMode"]' ? radios : []};
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const src = between("function drawAuto()", '$("preview").onclick');
+  const saves = [];
+  const mk = new Function("$", "B", "esc", "document", "Event", "base", "S",
+    "let photos = S.photos, timeFit = S.timeFit || null, goodOffset = S.goodOffset || null, LOCAL = S.LOCAL, corrMode = 'real', timeSet = false;\n"
+    + "const drawTime = () => drawClock(), autosave = () => S.saves.push($('offset').value), localNow = () => '2026-12-16T20:00';\n" + src
+    + "\nreturn {drawClock, drawAuto, setCorrMode, set timeFit(x) { timeFit = x; }, get mode() { return corrMode; }};");
+  const page = mk($, B, esc, document, class { constructor(type) { this.type = type; } }, (p) => String(p).split("/").pop(),
+    {photos: opts.photos || [], timeFit: opts.timeFit, goodOffset: opts.goodOffset, LOCAL: opts.LOCAL !== false, saves});
+  // what the page's #offset change listener does that matters here: redraw
+  $("offset").addEventListener("change", () => page.drawClock());
+  return {page, el, handlers, saves, $};
+}
+const ref2 = [{path: "D:/n/b.jpg", date_taken: "2019:11:06 21:40:00"}, {path: "D:/n/a.jpg", date_taken: "2019:11:06 21:03:27"},
+              {path: "D:/n/c.jpg", date_taken: "2019:11:06 20:00:00", date_manually_set: true}, {path: "D:/n/d.jpg"}];
+
+test("time table: the reference photo is the first by camera time (a Facet date set by hand is not one)", () => {
+  const c = clockPanel({photos: ref2});
+  c.page.drawClock();
+  assert.equal(c.el.clkCamera.textContent, "2019-11-06 21:03");
+  assert.match(c.el.clkRef.innerHTML, /<b>a\.jpg<\/b>, the first by camera time/);
+  assert.equal(c.el.clkUsed.innerHTML, "<b>2019-11-06 21:03</b>", "no correction: the camera's time is used");
+  const n = clockPanel({photos: [{path: "D:/n/x.jpg"}]});
+  n.page.drawClock();
+  assert.equal(n.el.clkCamera.textContent, "no time in the photo");
+  assert.equal(n.el.modeReal.disabled, true, "no camera time: only Offset");
+  assert.equal(n.el.realTime.hidden, true); assert.equal(n.el.offset.hidden, false);
+});
+
+test("time table: one editable field; switching mode keeps one, the other shown read-only", () => {
+  const c = clockPanel({photos: ref2});
+  c.el.offset.value = "+2559d11h08m";
+  c.page.drawClock();
+  assert.equal(c.page.mode, "real", "Real time is the default");
+  assert.equal(c.el.realTime.hidden, false); assert.equal(c.el.offset.hidden, true);
+  assert.equal(c.el.realTime.value, "2026-11-09T08:11");
+  assert.equal(c.el.corrOther.textContent, "= offset +2559d11h08m");
+  c.handlers["mode:offset"]();
+  assert.equal(c.el.realTime.hidden, true); assert.equal(c.el.offset.hidden, false);
+  assert.equal(c.el.modeOffset.checked, true); assert.equal(c.el.modeReal.checked, false);
+  assert.equal(c.el.corrOther.textContent, "= real time 2026-11-09 08:11");
+  assert.equal(c.el.offset.value, "+2559d11h08m", "switching changes nothing saved");
+  c.handlers["mode:real"]();
+  assert.equal(c.el.realTime.hidden, false); assert.equal(c.el.offset.hidden, true);
+});
+
+test("time table: real time -> offset (days, negatives, empty = camera right) through #offset's change path", () => {
+  const c = clockPanel({photos: ref2});
+  c.page.drawClock();
+  c.el.realTime.value = "2026-11-09T08:11";
+  c.handlers["realTime:change"]();
+  assert.equal(c.el.offset.value, "+2559d11h08m");
+  assert.equal(c.el.clkUsed.innerHTML, "<b>2026-11-09 08:11</b>");
+  c.el.realTime.value = "2019-11-06T19:58";
+  c.handlers["realTime:change"]();
+  assert.equal(c.el.offset.value, "-1h05m");
+  c.el.realTime.value = "2019-11-06T21:03";
+  c.handlers["realTime:change"]();
+  assert.equal(c.el.offset.value, "", "standalone: zero is the empty box (camera right)");
+  c.el.realTime.value = "";
+  c.handlers["realTime:change"]();
+  assert.equal(c.el.offset.value, "");
+  assert.equal(c.el.realTime.value, "2019-11-06T21:03", "an emptied box shows the camera's time again");
+  const f = clockPanel({photos: ref2, LOCAL: false});
+  f.page.drawClock(); f.el.realTime.value = "2019-11-06T21:03"; f.handlers["realTime:change"]();
+  assert.equal(f.el.offset.value, "+00m", "Facet mode: a typed real time equal to the camera's is a set zero");
+  assert.equal(B.offsetFromReal("2026:01:02 00:10:00", "2026-01-01T23:05"), "-1h05m");
+  assert.equal(B.offsetFromReal("2026:01:01 00:00:00", "2025-12-30T00:00"), "-2d0h00m");
+  assert.equal(B.offsetFromReal("bad", "2026-01-01T00:00"), null);
+});
+
+test("time table: offset -> real time", () => {
+  assert.equal(B.realFromOffset("2019:11:06 21:03:27", "+2559d11h08m"), "2026-11-09T08:11");
+  assert.equal(B.realFromOffset("2026-01-01T00:30:00", "-1h30m"), "2025-12-31T23:00");
+  assert.equal(B.realFromOffset("2026:03:08 01:30:00", "+1h"), "2026-03-08T02:30", "no timezone: no DST jump");
+  assert.equal(B.realFromOffset("2026:01:01 00:00:00", ""), "2026-01-01T00:00");
+  assert.equal(B.realFromOffset("2026:01:01 00:00:00", "nonsense"), null);
+  const c = clockPanel({photos: ref2});
+  c.page.setCorrMode("offset");
+  c.el.offset.value = "-2d0h05m";
+  c.el.offset.dispatchEvent({type: "change"});
+  assert.equal(c.el.corrOther.textContent, "= real time 2019-11-04 20:58");
+  assert.equal(c.el.clkUsed.innerHTML, "<b>2019-11-04 20:58</b>");
+});
+
+// owner 2026-12-18 (sky tests, 06): "this makes no sense again: '0 min ±117, from Jupiter on 1 photo That matches your
+// correction. Applied and saved. Plate solve again ...'" -- four cases, units always, the photo named when one
+test("time table Auto row: none yet / too loose / agrees / refine, and Use says exactly what it changed", () => {
+  const moon = {frames: 4, offset: "+2559d11h11m", delta_min: 3, spread_min: 1.6, tolerance_min: 4, pinned_by: "the Moon",
+                files: ["a.jpg", "b.jpg", "e.jpg", "f.jpg"], sky_below: 0};
+  // 1. none yet
+  const c0 = clockPanel({photos: ref2, timeFit: null});
+  c0.page.drawAuto();
+  assert.equal(c0.el.autoInfo.textContent, "none yet: needs the Moon or a bright planet on its disc in a solved photo");
+  assert.equal(c0.el.autoRow.hidden, true);
+  // 2. too loose: Jupiter on one photo, ±117 min against a 15 min tolerance (the owner's 06)
+  const jup = {frames: 1, offset: "-9h41m", delta_min: 0, spread_min: 117, tolerance_min: 119, pinned_by: "Jupiter",
+               files: ["06-hyades-pleiades.jpg"], sky_below: 0};
+  const c1 = clockPanel({photos: ref2, timeFit: jup});
+  c1.$("offset").value = "-9h41m"; c1.$("tol").value = "15";
+  c1.page.drawAuto();
+  assert.equal(c1.el.autoInfo.innerHTML, "Jupiter on 06-hyades-pleiades.jpg agrees within ±2 h: too loose to refine your time.");
+  assert.equal(c1.el.autoRow.hidden, true, "no Use");
+  c1.$("offset").value = "-7h00m"; c1.page.drawAuto();
+  assert.equal(c1.el.autoInfo.innerHTML, "Jupiter on 06-hyades-pleiades.jpg puts the clock -2h41m off, within ±2 h: too loose to refine your time.");
+  assert.equal(c1.el.autoRow.hidden, true);
+  // 3. agrees: same offset, not tighter than the folder's tolerance
+  const c2 = clockPanel({photos: ref2, timeFit: moon});
+  c2.$("offset").value = "+2559d11h11m"; c2.$("tol").value = "4";
+  c2.page.drawAuto();
+  assert.equal(c2.el.autoInfo.innerHTML, "The sky agrees with your time (the Moon on 4 photos).");
+  assert.equal(c2.el.autoRow.hidden, true, "no Use, no applied words");
+  assert.doesNotMatch(c2.el.autoInfo.innerHTML, /Applied|saved/);
+  // 4. refine: the sky moves the offset 3 min and tightens 15 -> 4; Use says both, then to solve again
+  const c3 = clockPanel({photos: ref2, timeFit: moon});
+  c3.$("offset").value = "+2559d11h08m"; c3.$("tol").value = "15";
+  c3.page.drawAuto();
+  assert.equal(c3.el.autoInfo.innerHTML, "+3 min ±2 min, from the Moon on 4 photos");
+  assert.equal(c3.el.autoRow.hidden, false);
+  assert.equal(c3.el.autoInfo.title, "a.jpg, b.jpg, e.jpg, f.jpg");
+  c3.el.autoApply.onclick();
+  assert.equal(c3.el.offset.value, "+2559d11h11m"); assert.equal(c3.el.tol.value, 4);
+  assert.deepEqual(c3.saves, ["+2559d11h11m"]);
+  assert.equal(c3.el.autoInfo.innerHTML, 'The sky agrees with your time (the Moon on 4 photos). <span class="ok">Offset set to +2559d11h11m (+3 min). '
+    + "Tolerance tightened to ±4 min. Solve again to use it (step 2, or Solve again on one photo in the viewer).</span>");
+  assert.equal(c3.el.autoRow.hidden, true);
+  assert.equal(c3.el.clkUsed.innerHTML, "<b>2026-11-09 08:14</b>");
+  // only tighter: the offset is not claimed
+  const c4 = clockPanel({photos: ref2, timeFit: moon});
+  c4.$("offset").value = "+2559d11h11m"; c4.$("tol").value = "15";
+  c4.page.drawAuto(); assert.equal(c4.el.autoRow.hidden, false);
+  c4.el.autoApply.onclick();
+  assert.match(c4.el.autoInfo.innerHTML, /<span class="ok">Tolerance tightened to ±4 min\. Solve again/);
+  assert.doesNotMatch(c4.el.autoInfo.innerHTML, /Offset set/);
+  // a new sky fit drops the old "what changed" words
+  c4.page.timeFit = Object.assign({}, moon); c4.page.drawAuto();
+  assert.doesNotMatch(c4.el.autoInfo.innerHTML, /tightened/);
+  // more than one body, one photo: named; an hour or more as an offset
+  c4.page.timeFit = Object.assign({}, moon, {pinned_by: "Jupiter and the Moon", frames: 1, files: ["x.jpg"]});
+  c4.el.offset.value = "+2559d10h00m"; c4.el.tol.value = "15";
+  c4.page.drawAuto();
+  assert.equal(c4.el.autoInfo.innerHTML, "+1h11m ±2 min, from Jupiter and the Moon on x.jpg");
+});
+
+test("time table: Read the camera's clock now opens the old fields; Compute fills the Offset and shows it", () => {
+  const c = clockPanel({photos: ref2});
+  c.$("camBox").hidden = true;
+  c.el.camOpen.onclick();
+  assert.equal(c.el.camBox.hidden, false);
+  assert.equal(c.el.camNow.value, "2026-12-16T20:00");
+  const cam = between('$("camCompute").onclick', "function siteText");
+  assert.match(cam, /corrMode = "offset";[\s\S]*dispatchEvent\(new Event\("change"\)\);\s+drawClock\(\);/);
+});
+
+// 0.12.8 owner "the debug should be tiered, easy to read, more detail, then fine details": drawCalibration shows
+// What happened, then Steps and Fine details folds; Copy debug info copies the server's three tiers in order.
+test("debug notes: three tiers in the viewer and in the copied blob", () => {
+  const src = between("function drawCalibration(c, dbg)", "$(\"vCalCopy\").onclick")
+    + "\nreturn {drawCalibration, debugInfo};";
+  const els = {};
+  const $ = (id) => (els[id] = els[id] || {hidden: true, innerHTML: "", textContent: "", open: false});
+  els.appVersion = {textContent: "astro-id-0.12.8-abc1234"};
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const base = (p) => String(p).split("/").pop();
+  const P = new Function("$", "esc", "base", "photos", "vIdx", src)($, esc, base, [{path: "/x/a.jpg"}], 0);
+  const dbg = {about: "Debug notes.", version: "0.12.8",
+    what_happened: {verdict: "solved_nothing_named", summary: "Solved: nothing named.", cause: "No photo time.",
+      next_step: "Set the time.", solve_check: "Solve check: weak but checked."},
+    steps: [{stage: "solve", level: "note", text: "Tried 7 field sizes"}, {stage: "time", level: "problem", text: "No photo time"}],
+    fine_details: {solve: {grade: "C", stars_matched: 3}, other_notes: ["odd <note>"]}};
+  P.drawCalibration({grade: "C", stars: 3, steps: [], warnings: ["no site (position): repeated"]}, dbg);
+  const h = els.vCalBody.innerHTML;
+  assert.ok(h.indexOf('id="vDbgWhat"') < h.indexOf('id="vDbgSteps"') && h.indexOf('id="vDbgSteps"') < h.indexOf('id="vDbgFine"'));
+  assert.match(h, /<b>Solved: nothing named\.<\/b>/);
+  assert.match(h, /Next step: Set the time\./);
+  assert.match(h, /<span class="lv lv-problem">problem<\/span> /);
+  assert.match(h, /odd &lt;note&gt;/);
+  assert.ok(!h.includes("repeated"), "warnings a step already says stay out when the server built the tiers");
+  assert.equal(els.vCal.hidden, false);
+  const blob = JSON.parse(P.debugInfo({}, dbg));
+  assert.deepEqual(Object.keys(blob), ["about", "version", "photo", "what_happened", "steps", "fine_details"]);
+  assert.equal(blob.version, "astro-id-0.12.8-abc1234");
+  assert.equal(blob.photo, "a.jpg");
+  // no tiers from the server (an older one): the old blob and the old list still work
+  P.drawCalibration({grade: "B", steps: [{stage: "solve", text: "x"}], warnings: ["w1"]}, null);
+  assert.match(els.vCalBody.innerHTML, /w1/);
+  assert.ok(JSON.parse(P.debugInfo({grade: "B"}, null)).calibration);
+  // 0.13.2: the fallback copy (no server blob) keeps the site rule, never the position
+  const priv = JSON.parse(P.debugInfo({grade: "B", steps: [{stage: "site", text: "Site set (34.71, -118.98) from the folder: x",
+    data: {site_set: true, lat: 34.71, lon: -118.98, elev_m: 140, site_rule: "folder"}}]}, null));
+  const sstep = priv.calibration.steps[0];
+  assert.deepEqual(sstep.data, {site_set: true, site_rule: "folder"});
+  assert.equal(sstep.text, "Site set from the folder: x");
+});
+
+// ---- side panel tabs and minimize (0.12.17, plan 2026-12-18-viewer-tabs). Owner 2026-12-18: "missed minimize side
+// bar when viewing, and the location, time, plate and export label, solver notes, as tabs to pick from"
+function tabsPage(opts) {
+  opts = opts || {};
+  const store = Object.assign({}, opts.stored || {}), el = {}, handlers = {}, calls = [];
+  const $ = (id) => (el[id] = el[id] || {id, hidden: false, textContent: "", innerHTML: "", checked: false, disabled: false, tabIndex: 0, attrs: {},
+    focused: 0, setAttribute(k, v) { this.attrs[k] = v; }, focus() { this.focused++; },
+    addEventListener(n, h) { handlers[id + ":" + n] = h; }, dispatchEvent(ev) { calls.push(["dispatch", id, ev.type]); }});
+  const W = require(path.join(__dirname, "..", "..", "astro_id", "facet", "static", "i18n.js"));
+  Object.defineProperty(globalThis, "localStorage", {value: {getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; }},
+    configurable: true, writable: true});
+  globalThis.self = globalThis.self || globalThis;
+  globalThis.Event = globalThis.Event || class { constructor(type) { this.type = type; } };
+  const info = between("const TIME_SRC", "let vInfoData = null;");   // plateAcc, raHm, decDm, whenText, TIME_SRC, TRUST
+  const src = between("/* ---- side panel tabs (0.12.17", "/* ---- side panel tabs (end) */")
+    + "\nreturn {setTab, tabKey, locLines, timeLines, skyCheck, plateLines, kvHtml, drawPhotoTabs, drawVExport, vExportTick, exportOne, get vTab() { return vTab; }, setExporting(v) { exportRunning = v; }};";
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const tolText = (m) => m < 60 ? `±${Math.max(1, Math.round(m))} min` : `±${Math.round(m / 6) / 10} h`;
+  const fineText = (d) => `${d < 0 ? "-" : "+"}${Math.abs(Math.round(d))} min`;
+  let panel = opts.panel !== false;
+  const env = {panel: () => panel, photos: opts.photos || [{path: "/n/06.jpg", sky: true}], vIdx: 0};
+  const T = new Function("$", "CAN_STORE", "window", "VIEW_KEYS", "panelOn", "setPanel", "esc", "tolText", "fineText", "timeFit", "folders",
+    "drawInfo", "openOnly", "viewerOn", "photos", "vIdx", "vPath", "api", "savedView", "exportOpts", "exPoller", "viewChangedLocal", "calls",
+    "let exportRunning = false;\n" + info + "\n" + src)(
+    $, true, {AstroI18n: W}, {panel: "astro-id.viewer.panel", info: "astro-id.viewer.info", tab: "astro-id.viewer.tab"},
+    () => panel, (on) => { panel = on; calls.push(["setPanel", on]); }, esc, tolText, fineText, opts.timeFit || null,
+    opts.folders || {}, () => calls.push(["drawInfo"]), (n) => calls.push(["openOnly", n]), () => true, env.photos, env.vIdx,
+    () => env.photos[env.vIdx].path, async (p, b) => { calls.push(["api", p, b]); return {started: 1}; }, () => ({score: 52}),
+    () => ({lines: true, scores: true, legend: true}), {start: () => calls.push(["poll"])}, () => calls.push(["viewChanged"]), calls);
+  return {T, el: $, store, calls, panel: () => panel};
+}
+
+test("tabs (0.12.17): six tabs, one shown; arrows, Home and End move and select; remembered; a click expands a minimized panel", () => {
+  const {T, el, store} = tabsPage({panel: false});
+  // the reload default: Labels, not kept (nothing written on load)
+  assert.equal(T.vTab, "labels"); assert.equal(el("vp-labels").hidden, false); assert.equal(el("vp-notes").hidden, true);
+  assert.equal(store["astro-id.viewer.tab"], undefined);
+  T.setTab("time");
+  assert.equal(el("vt-time").attrs["aria-selected"], "true"); assert.equal(el("vt-time").tabIndex, 0);
+  assert.equal(el("vt-labels").attrs["aria-selected"], "false"); assert.equal(el("vt-labels").tabIndex, -1);
+  assert.equal(el("vp-time").hidden, false); assert.equal(el("vp-labels").hidden, true);
+  assert.equal(store["astro-id.viewer.tab"], "time");
+  let stop = 0;
+  const key = (k) => T.tabKey({key: k, preventDefault: () => stop++});
+  key("ArrowRight"); assert.equal(T.vTab, "plate"); assert.equal(el("vt-plate").focused, 1);
+  key("ArrowDown"); assert.equal(T.vTab, "export", "the minimized strip is vertical: Down works too");
+  key("End"); assert.equal(T.vTab, "notes"); key("ArrowRight"); assert.equal(T.vTab, "labels", "wraps");
+  key("ArrowLeft"); assert.equal(T.vTab, "notes"); key("Home"); assert.equal(T.vTab, "labels");
+  assert.equal(stop, 6); key("p"); assert.equal(stop, 6, "other keys go on (P still minimizes)");
+  T.setTab("nonsense"); assert.equal(T.vTab, "labels");
+  assert.equal(tabsPage({stored: {"astro-id.viewer.tab": "plate"}}).T.vTab, "plate", "a reload reads it back");
+  // a click on a tab (a letter on the strip) expands the panel and selects it
+  const h = between("$(\"vTabs\").addEventListener(\"click\", (e) => {", "});");
+  assert.match(h, /if \(!panelOn\(\)\) setPanel\(true\);\s*setTab\(b\.dataset\.vtab\);/);
+  // the viewer keydown leaves a handled key alone: a tab's arrows never flip the photo
+  assert.match(html, /if \(e\.defaultPrevented\) return;   \/\/ 0\.12\.17/);
+});
+
+test("tabs markup: tablist, six tabs with panes, short letters for the strip, chevron on the panel", () => {
+  const side = html.slice(html.indexOf('<div class="side" id="vSide">'), html.indexOf('<details class="step" id="s1">'));
+  assert.match(side, /<div class="vtabs" id="vTabs" role="tablist" aria-label="Side panel" data-i18n-aria-label="vtab\.list">/);
+  const tabs = [...side.matchAll(/role="tab" id="vt-(\w+)" data-vtab="\1" aria-controls="vp-\1"/g)].map((m) => m[1]);
+  assert.deepEqual(tabs, ["labels", "location", "time", "plate", "export", "notes"]);
+  for (const id of tabs) {
+    assert.match(side, new RegExp(`<div role="tabpanel" id="vp-${id}" data-vpane="${id}" aria-labelledby="vt-${id}" tabindex="0"`));
+    assert.ok(en[`vtab.${id}`] && en[`vtab.${id}_s`], id);
+  }
+  assert.deepEqual(tabs.map((id) => en[`vtab.${id}`]), ["Labels", "Location", "Time", "Plate", "Export", "Notes"]);
+  assert.match(side, /<button type="button" id="vMin" class="vmin" aria-controls="vSide" aria-expanded="true" title="Minimize panel \(P\)"/);
+  assert.equal(en["viewer.min_tip"], "Minimize panel (P)");
+  // phone: stacked, the bar scrolls, minimized = the bar
+  assert.match(html, /@media \(max-width: 760px\) \{ \.viewer, \.viewer\.vmini \{ grid-template-columns:minmax\(0, 1fr\); \}/);
+  assert.match(html, /\.vtabs, \.viewer\.vmini \.vtabs \{ flex-wrap:nowrap; overflow-x:auto; flex-direction:row; \}/);
+});
+
+// photo 06-like calibration (the folder's -9h41m offset, no site, weak but checked): what the tabs say
+const CAL06 = {assumed_time: "2017-01-30T12:23:18-08:00", true_time: "2017-01-30T12:23:18-08:00", time_source: "config", time_tolerance_min: 120,
+  center_ra_deg: 63.482, center_dec_deg: 21.864, fov_deg: [19.7, 14.2], grade: "C", rms_px: 0.98, stars: 17, solve_trust: "weak_but_checked",
+  steps: [{stage: "detect", data: {image: [4288, 3216]}}, {stage: "time", data: {exif_raw: "2017-01-30T22:04:18", offset_applied: "-9h41m", time_source: "config",
+    true_time: "2017-01-30T12:23:18-08:00"}}, {stage: "site", data: {site_set: false}}]};
+
+test("Location, Time, Plate tabs: this photo's facts from its calibration (06-like)", () => {
+  const {T, el} = tabsPage({timeFit: {frames: 1, offset: "-9h41m"}});
+  assert.deepEqual(T.locLines({}, CAL06, []), [["Site", "no site set"], ["Source", "none"]]);
+  const site = {stage: "site", data: {site_set: true, lat: 34.71, lon: -118.98, elev_m: 140.4}};
+  assert.deepEqual(T.locLines({gps: [34.712, -118.981]}, {steps: [site]}, [{name: "Home field", lat: 34.71, lon: -118.98}]),
+    [["Site", "Home field (34.71, -118.98)"], ["Elevation", "140 m"], ["Source", "photo GPS"]]);
+  assert.deepEqual(T.locLines({gps: [null, null]}, {steps: [site]}, []), [["Site", "34.71, -118.98"], ["Elevation", "140 m"], ["Source", "folder setting"]]);
+  assert.deepEqual(T.locLines({}, null, []), [], "not solved: no rows");
+  assert.deepEqual(T.timeLines({}, CAL06, null, "The sky agrees with your time (Jupiter on 01.jpg)."), [
+    ["Camera says", "2017-01-30 22:04"],
+    ["Your offset", "-9h41m → time used 2017-01-30 12:23 UTC-08:00 · photo + folder offset"],
+    ["Rule", "camera time + folder offset"],
+    ["Sky check", "nothing in this photo pins the time. Folder: The sky agrees with your time (Jupiter on 01.jpg)."]]);
+  // a planet fit on the photo: agrees within its uncertainty, or suggests a change
+  const pf = (delta) => Object.assign({}, CAL06, {planet_fit: {body: "Jupiter", delta_min: delta, uncertainty_min: 116.8, clear: true}});
+  assert.equal(T.timeLines({}, pf(0.3), null, "")[3][1], "agrees (Jupiter ±1.9 h)");
+  assert.equal(T.timeLines({}, Object.assign(pf(0), {planet_fit: {body: "Jupiter", delta_min: 12, uncertainty_min: 5, clear: true}}), null, "")[3][1], "Jupiter suggests +12 min ±5 min");
+  // no photo time: dated from the planets (02-like), or the PC clock (07-like)
+  const c02 = {true_time: "2024-08-14T03:51:00+00:00", time_source: "sky", steps: [{stage: "time", data: {accepted: true, bodies: ["Mars", "Jupiter"], uncertainty_min: 11}}]};
+  assert.deepEqual(T.timeLines({}, c02, null, ""), [["Camera says", "no time in the photo"],
+    ["Your offset", "not used → time used 2024-08-14 03:51 UTC · dated from the planets"], ["Rule", "dated from the planets"], ["Sky check", "dated from Mars and Jupiter ±11 min"]]);
+  const c07 = {assumed_time: "2026-12-18T09:54:26-08:00", time_source: "clock", steps: [{stage: "time", data: {time_source: "clock", assumed_time: "2026-12-18T09:54:26-08:00"}}]};
+  assert.deepEqual(T.timeLines({}, c07, null, "")[1], ["Your offset", "not used → time used 2026-12-18 09:54 UTC-08:00 · assumed: this computer's clock"]);
+  assert.deepEqual(T.timeLines({date_taken: "2026-01-02T03:04:05"}, null, null, ""), [["Camera says", "2026-01-02 03:04"]], "not solved: the camera only");
+  // 0.13.1: a time corrected in Facet shows the camera's own time, the correction and its offset, and the rule
+  const fx = {date_taken: "2026:11:07 20:37:00", date_manually_set: true, date_taken_camera: "2026:11:07 20:34:00", time_correction: "+3m"};
+  assert.deepEqual(T.timeLines(fx, null, null, ""), [["Camera says", "2026-11-07 20:34"], ["Corrected in Facet", "2026-11-07 20:37 (+3m)"],
+    ["Rule", "Facet's corrected time"]], "not solved: camera, correction, rule");
+  const solved = T.timeLines(fx, {true_time: "2026-11-07T20:37:00-08:00", time_source: "facet", steps: [{stage: "time", data: {time_source: "facet", time_rule: "hint", exif_raw: "2026-11-07T20:34:00"}}]}, null, "");
+  assert.deepEqual(solved.slice(0, 2), [["Camera says", "2026-11-07 20:34"], ["Corrected in Facet", "2026-11-07 20:37 (+3m)"]]);
+  assert.equal(solved.find((r) => r[0] === "Rule")[1], "Facet's corrected time");
+  // an older Facet (no camera time, no offset) shows exactly what it did before
+  assert.deepEqual(T.timeLines({date_taken: "2026:11:07 20:37:00", date_manually_set: true}, null, null, ""), [["Camera says", "2026:11:07 20:37:00"]]);
+  assert.deepEqual(T.plateLines(CAL06, null), [["Plate accuracy", "weak but checked"], ["Stars matched", "17"], ["Fit error", "0.98 px"],
+    ["Centre", "RA 4h 14m · Dec +21° 52′"], ["Field", "19.7° × 14.2°"], ["Scale", "17″ per pixel"]]);
+  assert.deepEqual(T.plateLines({}, null), []);
+  T.drawPhotoTabs({}, CAL06, null);
+  assert.match(el("vPlateT").innerHTML, /<tr><th scope="row">Fit error<\/th><td>0\.98 px<\/td><\/tr>/);
+  assert.match(el("vLoc").innerHTML, /no site set/);
+  T.drawPhotoTabs({}, null, null);
+  assert.equal(el("vPlateT").innerHTML, '<tr><td class="muted">Not plate solved yet.</td></tr>');
+});
+
+test("Export tab: its ticks drive step 6's (one state); Export this photo = api/export with this one path", async () => {
+  const {T, el, calls} = tabsPage();
+  el("exLines").checked = true; el("exScores").checked = false; el("exLegend").checked = true;
+  T.drawVExport();
+  assert.equal(el("vExLines").checked, true); assert.equal(el("vExScores").checked, false); assert.equal(el("vExBtn").disabled, false);
+  T.vExportTick({target: {id: "vExScores", checked: true}});
+  assert.equal(el("exScores").checked, true, "step 6's tick is the state"); assert.equal(el("vScores").checked, true);
+  assert.deepEqual(calls.filter((c) => c[0] === "dispatch"), [["dispatch", "exScores", "change"]], "step 6's own change path (autosave)");
+  assert.ok(calls.some((c) => c[0] === "viewChanged"), "scores redraw the viewer");
+  T.vExportTick({target: {id: "vExLegend", checked: false}});
+  assert.equal(el("exLegend").checked, false);
+  await Promise.all([T.exportOne(), T.exportOne()]);   // a double click: one export
+  assert.equal(calls.filter((c) => c[0] === "api").length, 1);
+  const [, p, body] = calls.find((c) => c[0] === "api");
+  assert.equal(p, "api/export"); assert.deepEqual(body.paths, ["/n/06.jpg"]);
+  assert.deepEqual(body.options, {lines: true, scores: true, legend: true}); assert.deepEqual(body.view, {score: 52});
+  assert.ok(calls.some((c) => c[0] === "poll")); assert.equal(el("vExBtn").disabled, true);
+  assert.match(el("vExSt").innerHTML, /exporting/);
+  // a photo with no sky labels: nothing to export
+  const n = tabsPage({photos: [{path: "/n/x.jpg"}]});
+  n.T.drawVExport(); assert.equal(n.el("vExBtn").disabled, true); assert.equal(n.el("vExSt").textContent, "No sky labels for this photo yet: nothing to export.");
+  // pollExport writes the result line into the tab and keeps it while that photo is shown
+  assert.match(html, /if \(vExporting\) \{   \/\/ started from the viewer's Export tab/);
+  assert.match(html, /if \(vExporting \|\| vExSaid === path\) return;/);
+});
+
+test("Location and Time tabs (0.12.19): the photo's own GPS, used or not; the offset applied or not, and why", () => {
+  // owner 2026-12-18: "site info on side is wrong, all photos show none" / "I don't trust the time offset"
+  const {T} = tabsPage();
+  const own = {photo_gps: [47.621641, 6.896791, 365], gps: [47.621641, 6.896791], gps_source: "photo"};
+  // solved before 0.12.19 (no site): the photo's GPS is shown, not used by that solve
+  assert.deepEqual(T.locLines(own, CAL06, []), [["Site", "no site set"], ["Source", "none"],
+    ["Photo GPS", "47.6216, 6.8968 · not used by this solve: solve again"]]);
+  const site = {stage: "site", data: {site_set: true, lat: 47.62, lon: 6.9, elev_m: 365}};
+  assert.deepEqual(T.locLines(own, {steps: [site]}, []), [["Site", "47.62, 6.90"], ["Elevation", "365 m"], ["Source", "photo GPS"]]);
+  assert.deepEqual(T.locLines(own, null, []), [["Photo GPS", "47.6216, 6.8968"]], "not solved yet: its GPS still shows");
+  // a folder site the solve used although the photo has GPS elsewhere: folder setting, the photo's GPS named unused
+  const folderSite = {stage: "site", data: {site_set: true, lat: 34.71, lon: -118.98}};
+  assert.deepEqual(T.locLines(own, {steps: [folderSite]}, []).slice(-2), [["Source", "folder setting"], ["Photo GPS", "47.6216, 6.8968 · not used by this solve: solve again"]]);
+  const time = (data) => ({true_time: "2012-04-11T21:53:52+02:00", time_source: data.time_source, steps: [{stage: "time", data}]});
+  const other = T.timeLines({}, time({exif_raw: "2012-04-11T21:53:52", offset_applied: "+00m", time_source: "exif", camera: "NIKON D300",
+    clock_camera: "NIKON D5500", clock_note: "other_camera", zone: "+02:00", zone_source: "from the site"}), null, "");
+  assert.deepEqual(other.slice(0, 4), [["Camera says", "2012-04-11 21:53"], ["Camera", "NIKON D300"],
+    ["Your offset", "not applied (the folder's offset is for NIKON D5500, another camera) → time used 2012-04-11 21:53 UTC+02:00 · from the photo"],
+    ["Time zone", "+02:00 from the site"]]);
+  const match = T.timeLines({}, time({exif_raw: "2019-06-23T23:30:01", offset_applied: "-9h41m", time_source: "config", camera: "NIKON D5500",
+    clock_camera: "NIKON D5500", clock_note: "camera_match"}), null, "");
+  assert.match(match[2][1], /^-9h41m \(for NIKON D5500\) → /);
+  const unknown = T.timeLines({camera: "?"}, time({exif_raw: "2019-06-23T23:30:01", offset_applied: "+00m", time_source: "exif",
+    clock_camera: "NIKON D5500", clock_note: "camera_unknown"}), null, "");
+  assert.match(unknown.find((r) => r[0] === "Your offset")[1], /^not applied \(the folder's offset is for NIKON D5500; this photo names no camera\)/);
+});
+
+test("Time and Location (0.13.2): yours / Facet's conflict line, the clock-change row", () => {
+  const {T} = tabsPage();
+  const time = {true_time: "2024-06-23T23:40:01+02:00", time_source: "facet", steps: [{stage: "time", data: {time_source: "facet", time_rule: "folder_photo",
+    exif_raw: "2024-06-23T23:30:01", zone: "+02:00", zone_source: "set for this photo"}}]};
+  const p = {date_taken: "2024:06:23 23:35:00", date_manually_set: true, date_taken_camera: "2024:06:23 23:30:01", time_correction: "+4m59s",
+    info: {time: {rule: "folder_photo", time: "2024-06-23T23:40:01+02:00"}}};
+  const rows = T.timeLines(p, time, null, "");
+  assert.deepEqual(rows[rows.length - 1], ["Yours / Facet's", "2024-06-23 23:40 UTC+02:00 / 2024-06-23 23:35, using yours"]);
+  // the same time in both, or no Facet correction: no line
+  assert.ok(!T.timeLines({...p, date_taken: "2024:06:23 23:40:01"}, time, null, "").some((r) => r[0] === "Yours / Facet's"));
+  assert.ok(!T.timeLines({...p, date_manually_set: false}, time, null, "").some((r) => r[0] === "Yours / Facet's"));
+  // a site of yours beside a different one set in Facet
+  const site = {stage: "site", data: {site_set: true, lat: 45.5, lon: 6.5, site_rule: "folder_photo"}};
+  const loc = T.locLines({gps: [32.7, -117.0], gps_source: "facet-manual", info: {site: {rule: "folder_photo", lat: 45.5, lon: 6.5}}}, {steps: [site]}, []);
+  assert.deepEqual(loc[loc.length - 1], ["Yours / Facet's", "45.5000, 6.5000 / 32.7000, -117.0000, using yours"]);
+  assert.ok(!T.locLines({gps: [32.7, -117.0], gps_source: "facet-exif", info: {site: {lat: 45.5, lon: 6.5}}}, {steps: [site]}, []).some((r) => r[0] === "Yours / Facet's"));
+  // labels sent to Facet without the position (share_site off): the rule, not "no site"
+  assert.deepEqual(T.locLines({}, {steps: [{stage: "site", data: {site_set: true, site_rule: "folder"}}]}, []),
+    [["Site", "set (the position stays on the computer that solved it)"], ["Source", "the folder's site"]]);
+  // a wall time in the hour the clocks skipped
+  const gap = T.timeLines({}, {true_time: "2026-03-08T03:30:00-07:00", time_source: "config", steps: [{stage: "time", data: {time_source: "config",
+    exif_raw: "2026-03-08T02:30:00", offset_applied: "+00m", zone: "-07:00", zone_source: "set for the folder", zone_note: "gap"}}]}, null, "");
+  assert.deepEqual(gap.find((r) => r[0] === "Clock change"), ["Clock change", "this time does not exist in this zone (the clocks went forward): read one hour later"]);
+});
+
+test("step 2 (0.12.19): For camera in a mixed folder, the mixed-folder warning, and Auto never across cameras or zones", () => {
+  // owner 2026-12-18: "different dates and times, and same offset"; Fable: default to the camera with the most timed photos
+  const mixed = [{path: "D:/n/a.jpg", camera: "NIKON D5500", date_taken: "2019:06:23 23:30:01"},
+    {path: "D:/n/b.jpg", camera: "NIKON D300", date_taken: "2012:04:11 21:53:52"},
+    {path: "D:/n/c.jpg", camera: "NIKON D300", date_taken: "2012:04:11 22:10:00"}];
+  const el = {};
+  const $ = (id) => (el[id] = el[id] || {hidden: false, textContent: "", innerHTML: "", value: "", addEventListener() {}});
+  const esc = (s) => String(s ?? "");
+  const src = between("let clockCamSaved", "function drawTime(f)");
+  // 0.13.0: the mixed-folder warning shows only when a photo shows a Sun, Moon or planet (bodiesShown)
+  let bodies = 1;
+  const mk = (photos) => new Function("$", "B", "esc", "sameCam", "photos", "drawTime", "drawAuto", "autosave", "bodiesShown",
+    src.replace("let clockCamSaved", "var clockCamSaved") + "\nreturn {mixText, drawClockCam, set saved(v) { clockCamSaved = v; }};")(
+    $, B, esc, (a, b) => !!a && a.toLowerCase() === String(b || "").toLowerCase(), photos, () => {}, () => {}, () => {}, () => bodies);
+  const p = mk(mixed);
+  // the select's value: a stub keeps what was set (no option check)
+  p.drawClockCam(true);
+  assert.equal(el.clockCamRow.hidden, false); assert.equal(el.clockCam.value, "NIKON D300", "most timed photos");
+  assert.match(el.clockCam.innerHTML, /<option value="NIKON D300">NIKON D300 \(2 photos\)<\/option><option value="NIKON D5500">NIKON D5500 \(1 photo\)<\/option><option value="">All cameras<\/option>/);
+  assert.equal(el.mixWarn.hidden, false);
+  assert.equal(el.mixWarn.textContent, "This folder holds photos from 2 cameras on 2 nights: one clock offset can't fit them all. Put each outing in its own folder (see the guide). The offset applies only to the camera under For camera.");
+  bodies = 0; p.drawClockCam(true);
+  assert.equal(el.mixWarn.hidden, true, "0.13.0: no Sun, Moon or planet in any photo: the mix does not matter, no warning");
+  bodies = 1; p.drawClockCam(true);
+  // a folder with no astro-id.json: drawTime() with no setup; a select never filled is no choice yet (review)
+  const fresh = mk(mixed); el.clockCam.options = []; el.clockCam.value = "";
+  fresh.drawClockCam(false);
+  assert.equal(el.clockCam.value, "NIKON D300", "never filled: the default, not All cameras");
+  el.clockCam.options = [{value: "NIKON D300"}]; el.clockCam.value = "";
+  fresh.drawClockCam(false);
+  assert.equal(el.clockCam.value, "", "a choice made (All cameras) is kept");
+  delete el.clockCam.options;
+  const tie = mk([mixed[0], mixed[1]]);
+  tie.drawClockCam(true);
+  assert.equal(el.clockCam.value, "", "a tie: All cameras, never the first name");
+  p.saved = "NIKON D5500"; p.drawClockCam(true);
+  assert.equal(el.clockCam.value, "NIKON D5500", "the saved camera");
+  const single = mk([mixed[1], mixed[2]]);
+  single.drawClockCam(true);
+  assert.equal(el.clockCamRow.hidden, true, "one camera on one night: no choice, no warning"); assert.equal(el.mixWarn.hidden, true);
+  assert.equal(mk([mixed[0], {camera: "NIKON D5500", date_taken: "2019:06:25 22:00:00"}]).mixText(),
+    "This folder holds photos from 2 nights: a clock offset found on one night may not fit the others. Put each outing in its own folder (see the guide).");
+  // Auto: a fit made in this PC's guessed zone is shown, never offered; the camera is named in a mixed folder
+  const c = clockPanel({photos: mixed, timeFit: {frames: 1, files: ["a.jpg"], pinned_by: "Jupiter", offset: "-9h41m", delta_min: -581,
+    spread_min: 116.8, tolerance_min: 119, camera: "NIKON D5500", zone_guess: true}});
+  c.$("offset").value = ""; c.$("tol").value = "120";
+  c.page.drawAuto();
+  assert.equal(c.el.autoRow.hidden, true, "no Use");
+  assert.match(c.el.autoInfo.innerHTML, /^Jupiter on a\.jpg puts the clock -9h41m off, but that photo&#39;s time zone is this computer&#39;s/);
+  assert.match(c.el.autoInfo.innerHTML, /Camera: NIKON D5500\.$/);
+  c.$("autoApply").onclick();                                   // a stale click: nothing written (review)
+  assert.equal(c.$("offset").value, ""); assert.equal(c.saves.length, 0);
+  // a fit in a known zone: Use sets the offset and the camera it came from
+  const u = clockPanel({photos: mixed, timeFit: {frames: 1, files: ["a.jpg"], pinned_by: "Jupiter", offset: "+12m", delta_min: 12,
+    spread_min: 3, tolerance_min: 5, camera: "NIKON D5500"}});
+  u.$("offset").value = ""; u.$("tol").value = "15";
+  u.$("clockCam").options = [{value: "NIKON D300"}, {value: "NIKON D5500"}, {value: ""}]; u.$("clockCam").value = "NIKON D300";
+  u.page.drawAuto();
+  assert.equal(u.el.autoRow.hidden, false);
+  u.$("autoApply").onclick();
+  assert.equal(u.$("offset").value, "+12m"); assert.equal(u.$("clockCam").value, "NIKON D5500");
+  assert.match(u.el.autoInfo.innerHTML, /For camera NIKON D5500\./);
+  // the step 2 table's reference photo is one of the camera the offset is for
+  const r = clockPanel({photos: mixed});
+  r.$("clockCam").value = "NIKON D5500"; r.page.drawClock();
+  assert.equal(r.el.clkCamera.textContent, "2019-06-23 23:30");
+  r.$("clockCam").value = "NIKON D300"; r.page.drawClock();
+  assert.equal(r.el.clkCamera.textContent, "2012-04-11 21:53");
+  r.$("clockCamRow").hidden = true; r.$("clockCam").value = "NIKON D5500"; r.page.drawClock();
+  assert.equal(r.el.clkCamera.textContent, "2012-04-11 21:53", "no choice shown: the first photo by camera time");
 });

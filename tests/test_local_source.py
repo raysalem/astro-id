@@ -16,6 +16,7 @@ from astro_id.sources import local as L
 from astro_id.sources.base import FacetError
 from astro_id.sources.local import LocalSource, normalize_path
 from astro_id.sources.localstore import LIBRARY, RECENT_CAP, LocalStore, open_ledger, sidecar_path
+from conftest import read_cfg
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 FRAMES = sorted(EXAMPLES.glob("0*.jpg"))
@@ -262,20 +263,20 @@ def test_set_location_writes_folder_site(lib):
                                                                                  "elev_m": 9}}), encoding="utf-8")
     r = s.set_location(10.5, 20.5, path_prefix=str(folder))
     assert r["changed"] == 0 and r["skipped"] == 1 and r["scope"] == {"path_prefix": str(folder)}   # a only
-    assert json.loads((folder / "astro-id.json").read_text(encoding="utf-8"))["site"]["lat"] == 1
+    assert read_cfg(folder / "astro-id.json")["site"]["lat"] == 1
     r = s.set_location(10.5, 20.5, path_prefix=str(folder), overwrite=True, dry_run=True)
     assert r["changed"] == 1 and r["dry_run"] is True
-    assert json.loads((folder / "astro-id.json").read_text(encoding="utf-8"))["site"]["lat"] == 1
+    assert read_cfg(folder / "astro-id.json")["site"]["lat"] == 1
     r = s.set_location(10.5, 20.5, path_prefix=str(folder), overwrite=True)
-    cfg = json.loads((folder / "astro-id.json").read_text(encoding="utf-8"))
+    cfg = read_cfg(folder / "astro-id.json")
     assert r["changed"] == 1 and cfg["site"] == {"name": "Spot", "lat": 10.5, "lon": 20.5} and cfg["timezone"] == "UTC"
     sub = folder / "sub"
-    assert not (sub / "astro-id.json").exists()                       # the subfolder is not part of the folder
+    assert not (sub / "astro-id.toml").exists()                       # the subfolder is not part of the folder
     assert s.photo(str(b))["gps_latitude"] is None                    # and the parent's file never applies to it
-    (folder / "astro-id.json").unlink()
+    (folder / "astro-id.toml").unlink()                               # 0.13.0: the save wrote the TOML (JSON -> .bak)
     aid = s.create_album("A", [str(sub)])
     assert s.set_location(3.0, 4.0, album_id=aid)["changed"] == 1
-    assert json.loads((sub / "astro-id.json").read_text(encoding="utf-8"))["site"] == {"lat": 3.0, "lon": 4.0}
+    assert read_cfg(sub / "astro-id.json")["site"] == {"lat": 3.0, "lon": 4.0}
     with pytest.raises(ValueError):
         s.set_location(1, 2)
     with pytest.raises(ValueError):
@@ -481,11 +482,11 @@ def test_site_is_the_folders_own_config_only_like_the_engine(lib):
     (sub / "astro-id.json").write_text(json.dumps({"timezone": "UTC"}), encoding="utf-8")
     r = s.set_location(5.5, 6.5, path_prefix=str(sub))
     assert r["changed"] == 1 and r["skipped"] == 0
-    cfg = json.loads((sub / "astro-id.json").read_text(encoding="utf-8"))
+    cfg = read_cfg(sub / "astro-id.json")
     assert cfg["site"] == {"lat": 5.5, "lon": 6.5} and cfg["timezone"] == "UTC"
-    assert json.loads((folder / "astro-id.json").read_text(encoding="utf-8"))["site"]["lat"] == 1.0
+    assert read_cfg(folder / "astro-id.json")["site"]["lat"] == 1.0
     found = cfgmod.find_config(b.parent)                               # what the solve will read
-    assert found is not None and found.resolve() == (sub / "astro-id.json").resolve()
+    assert found is not None and found.resolve() == (sub / "astro-id.toml").resolve()   # the save wrote the TOML
     assert s.photo(str(b))["gps_latitude"] == 5.5
 
 
@@ -494,7 +495,7 @@ def test_set_location_folder_scope_writes_one_file(lib):
     s = src(db, folder)
     r = s.set_location(7.0, 8.0, path_prefix=str(folder))
     assert r["changed"] == 1
-    assert sorted(p.relative_to(folder).as_posix() for p in folder.rglob("astro-id.json")) == ["astro-id.json"]
+    assert sorted(p.relative_to(folder).as_posix() for p in folder.rglob("astro-id.toml")) == ["astro-id.toml"]
     assert s.photo(str(a))["gps_latitude"] == 7.0 and s.photo(str(b))["gps_latitude"] is None
 
 
@@ -504,8 +505,8 @@ def test_set_location_album_scope_writes_one_file_per_folder(lib):
     aid = s.create_album("Both", [str(a), str(b)])
     r = s.set_location(7.0, 8.0, album_id=aid)
     assert r["changed"] == 2
-    assert sorted(p.relative_to(folder).as_posix() for p in folder.rglob("astro-id.json")) == [
-        "astro-id.json", "sub/astro-id.json"]
+    assert sorted(p.relative_to(folder).as_posix() for p in folder.rglob("astro-id.toml")) == [
+        "astro-id.toml", "sub/astro-id.toml"]
 
 
 def test_set_location_config_above_the_folder_is_ignored(lib, tmp_path):
@@ -514,8 +515,8 @@ def test_set_location_config_above_the_folder_is_ignored(lib, tmp_path):
     s = src(db, folder)
     assert s.photo(str(a))["gps_latitude"] is None                     # a file above the folder never applies
     s.set_location(3.0, 4.0, path_prefix=str(folder), overwrite=True)
-    assert json.loads((tmp_path / "astro-id.json").read_text(encoding="utf-8"))["site"]["lat"] == 1.0   # not written
-    assert json.loads((folder / "astro-id.json").read_text(encoding="utf-8"))["site"] == {"lat": 3.0, "lon": 4.0}
+    assert read_cfg(tmp_path / "astro-id.json")["site"]["lat"] == 1.0   # not written
+    assert read_cfg(folder / "astro-id.json")["site"] == {"lat": 3.0, "lon": 4.0}
 
 
 def test_set_location_never_writes_outside_the_chosen_scope(lib):
@@ -533,7 +534,7 @@ def test_set_location_never_writes_outside_the_chosen_scope(lib):
     r = s.set_location(9.0, 8.0, path_prefix=str(n2), overwrite=True)
     assert r["changed"] == 1
     assert root_cfg.read_bytes() == before
-    assert json.loads((n2 / "astro-id.json").read_text(encoding="utf-8"))["site"] == {"lat": 9.0, "lon": 8.0}
+    assert read_cfg(n2 / "astro-id.json")["site"] == {"lat": 9.0, "lon": 8.0}
     assert s.photo(str(n1 / "p1.jpg"))["gps_latitude"] is None        # the root's file does not reach night1/
     assert s.photo(str(n2 / "p2.jpg"))["gps_latitude"] == 9.0
     # a subfolder of the chosen folder is not part of it: its file is left alone
@@ -542,7 +543,7 @@ def test_set_location_never_writes_outside_the_chosen_scope(lib):
     shutil.copy(FRAMES[4], deep / "p3.jpg")
     (deep / "astro-id.json").write_text(json.dumps({"timezone": "UTC"}), encoding="utf-8")
     s.set_location(5.0, 6.0, path_prefix=str(n2), overwrite=True)
-    assert json.loads((deep / "astro-id.json").read_text(encoding="utf-8")) == {"timezone": "UTC"}
+    assert read_cfg(deep / "astro-id.json") == {"timezone": "UTC"}
     assert root_cfg.read_bytes() == before
 
 
@@ -558,7 +559,7 @@ def test_set_location_album_never_writes_a_parent_config(lib):
     aid = s.create_album("n2", [str(n2 / "p2.jpg")])
     r = s.set_location(9.0, 8.0, album_id=aid, overwrite=True)
     assert r["changed"] == 1 and root_cfg.read_bytes() == before
-    assert json.loads((n2 / "astro-id.json").read_text(encoding="utf-8"))["site"] == {"lat": 9.0, "lon": 8.0}
+    assert read_cfg(n2 / "astro-id.json")["site"] == {"lat": 9.0, "lon": 8.0}
     assert s.photo(str(a))["gps_latitude"] == 1.0 and s.photo(str(n2 / "p2.jpg"))["gps_latitude"] == 9.0
 
 
@@ -615,7 +616,9 @@ def test_rows_carry_the_photos_own_gps_but_the_site_stays_the_folders(lib):
     rows = {r["filename"]: r for r in s.list_photos(path_prefix=str(folder))}
     lat, lon, alt = rows["phone.jpg"]["photo_gps"]
     assert abs(lat - 32.614028) < 1e-5 and abs(lon + 116.333056) < 1e-5 and alt == 1128.8
-    assert rows["phone.jpg"]["gps_latitude"] is None                  # offered only: the solve reads the folder file
+    # 0.12.19 (B-E8): the photo's own GPS is its position (gps_manually_set 0); the folder site fills the rest
+    assert rows["phone.jpg"]["gps_latitude"] == lat and rows["phone.jpg"]["gps_manually_set"] == 0
+    assert rows["a.jpg"]["gps_latitude"] is None
     assert rows["a.jpg"]["photo_gps"] is None
     assert L._gps(Image.open(p).getexif()) == rows["phone.jpg"]["photo_gps"]
     assert src(db, folder).photo(str(p))["photo_gps"] == rows["phone.jpg"]["photo_gps"]   # from the cache
@@ -652,6 +655,33 @@ def test_labels_lost_from_the_sidecar_are_written_again(lib, tmp_path):
     assert "astro-id" in json.loads(sidecar_path(a).read_text(encoding="utf-8"))["annotations"]
     # a ledger that matches what the photo holds still skips the write
     assert S.apply_results(ctx, {pa: frame()})[0]["annotation"] == "unchanged"
+    ctx.ledger.close()
+
+
+def test_older_labels_in_the_sidecar_are_replaced_by_the_same_solve_again(lib, tmp_path):
+    """0.13.3 (gui-tester recheck of 0.13.2, "Solve again" said saved, the sidecar kept "made_by": "0.12.16"): the
+    ledger held this payload's hash from an earlier save, the sidecar was replaced by a copy with older labels (a
+    folder copied again, a backup restored). The photo holding *some* labels is not the photo holding *these*: the
+    save must write, and the row must not say saved over a file it did not write."""
+    from astro_id.facet import sync as S
+    from test_facet_model_d import frame
+
+    folder, a, _, db = lib
+    pa = a.resolve().as_posix()
+    s = src(db, folder)
+    ctx = S.SyncContext(client=s, ledger=open_ledger(tmp_path / "state" / "ledger.sqlite")).prepare()
+    new = {**frame(), "made_by": "0.13.3"}
+    assert S.apply_results(ctx, {pa: {**frame(), "made_by": "0.12.16"}})[0]["annotation"] == "stored"
+    old_doc = sidecar_path(a).read_text(encoding="utf-8")
+    assert S.apply_results(ctx, {pa: new})[0]["annotation"] == "stored"     # the ledger now holds the new hash
+    sidecar_path(a).write_text(old_doc, encoding="utf-8")                     # the copy with the older labels is back
+    os.utime(sidecar_path(a), ns=(1_600_000_000_000_000_000, 1_600_000_000_000_000_000))
+    rep = S.apply_results(ctx, {pa: new})[0]
+    assert rep["annotation"] == "stored" and "error" not in rep
+    held = json.loads(sidecar_path(a).read_text(encoding="utf-8"))["annotations"]["astro-id"]
+    assert held["calibration"]["made_by"] == "0.13.3"
+    # the photo holding exactly this payload still skips the write
+    assert S.apply_results(ctx, {pa: new})[0]["annotation"] == "unchanged"
     ctx.ledger.close()
 
 

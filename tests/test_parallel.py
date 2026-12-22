@@ -60,7 +60,7 @@ def test_pool_matches_serial(tmp_path, monkeypatch):
         for f in frames:
             shutil.copy(f, d / f.name)
         monkeypatch.setenv(parallel.ENV, n)
-        cfg = EXAMPLES / "astro-id.json"
+        cfg = EXAMPLES / "astro-id.toml"
         if cfg.exists():
             shutil.copy(cfg, d / cfg.name)
         main(["solve", str(d), "--no-overlay"])

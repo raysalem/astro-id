@@ -51,7 +51,11 @@ const STEPS: Record<string, (page: Page) => Promise<void>> = {
     await page.locator('#vDebugBtn').click();
     await expect(page.locator('#vCalBody')).toContainText(/Solved by/);
     await expect(page.locator('#vCalBody')).toContainText(/Grade/);
+    // 0.12.8 owner "the debug should be tiered": What happened is shown, Steps and Fine details are folds
+    await expect(page.locator('#vDbgWhat')).toBeVisible();
+    await expect(page.locator('#vDbgWhat')).toContainText(/Solved/);
     // 0.8.0 owner "a rationale for each photo ... debuggable": the steps in order, and Copy debug info
+    await page.locator('#vDbgSteps > summary').click();
     await expect(page.locator('#vCalBody ol.cal li').first()).toBeVisible();
     await expect(page.locator('#vCalCopy')).toBeVisible();
     // 0.8.2 owner: one column per kind instead of "0 object tags · 14 found"

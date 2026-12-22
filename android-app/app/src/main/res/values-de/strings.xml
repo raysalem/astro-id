@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">astro-id</string>
+    <string name="cd_language">Sprache</string>
+    <string name="cd_settings">Einstellungen</string>
+    <string name="cd_night_mode">Rotlicht-Nachtsichtmodus</string>
+    <string name="cd_sky_photo">Nachthimmel-Foto</string>
+
+    <string name="lang_en">English</string>
+    <string name="lang_fr">Français</string>
+    <string name="lang_es">Español</string>
+    <string name="lang_it">Italiano</string>
+    <string name="lang_de">Deutsch</string>
+    <string name="lang_pt">Português</string>
+    <string name="lang_zh">简体中文</string>
+    <string name="lang_ja">日本語</string>
+    <string name="lang_ko">한국어</string>
+
+    <string name="empty_photo_hint">Wähle ein Nachthimmel-Foto (JPG oder RAW), nimm eins auf oder importiere eine .astro.json-Datei.</string>
+    <string name="action_pick_photo">Galerie</string>
+    <string name="action_take_photo">Kamera</string>
+    <string name="action_import_json">JSON importieren</string>
+    <string name="action_identify_sky">Himmel erkennen</string>
+    <string name="action_save">Speichern</string>
+    <string name="action_cancel">Abbrechen</string>
+    <string name="action_test_connection">Verbindung testen</string>
+    <string name="action_use_gps">Geräte-GPS nutzen</string>
+    <string name="action_save_to_gallery">In Galerie speichern</string>
+    <string name="action_share">Teilen</string>
+
+    <string name="toggle_annotated">Beschriftet</string>
+    <string name="toggle_original">Original</string>
+
+    <string name="status_solving">Astrometrische Lösung…</string>
+    <string name="status_saved_gallery">Beschriftetes Bild unter Pictures/astro-id gespeichert</string>
+    <string name="status_bridge_ok">Bridge verbunden und ASTAP bereit</string>
+    <string name="status_bridge_failed">astro-id Bridge nicht erreichbar</string>
+
+    <string name="mode_sky_solve">Nachthimmel</string>
+    <string name="mode_moon">Mond</string>
+
+    <string name="label_site_coords">Standort (Lat,Lon)</string>
+    <string name="label_clock_offset">Uhrzeit-Versatz</string>
+    <string name="label_utc_time">UTC-Zeit</string>
+    <string name="label_search_objects">Objekte filtern…</string>
+
+    <string name="server_settings_title">astro-id Bridge &amp; Anzeige</string>
+    <string name="server_url_label">Bridge-Server-URL</string>
+    <string name="night_vision_label">Rotlicht-Nachtsicht-Design</string>
+
+    <string name="confidence_threshold">Namen ab Konfidenz ≥ %1$d%%</string>
+    <string name="objects_found_count">%1$d Objekte angezeigt</string>
+    <string name="solve_time_label">Gelöst in %1$s s</string>
+
+    <string name="group_constellations">Sternbilder</string>
+    <string name="group_deep_sky">Messier / NGC / IC</string>
+    <string name="group_solar_system">Sonne, Mond &amp; Planeten</string>
+    <string name="group_asterisms">Asterismen</string>
+    <string name="group_stars">Sterne</string>
+
+    <string name="grade_header">Bildbewertung: %1$s</string>
+    <string name="grade_metrics">Sterne: %1$d · Fokus: %2$s · Nachführfehler: %3$s px</string>
+    <string name="verdict_keep">Behalten</string>
+    <string name="verdict_review">Prüfen</string>
+    <string name="verdict_reject">Verwerfen</string>
+</resources>

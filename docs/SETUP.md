@@ -1,9 +1,7 @@
 # astro-id: setup
 
 ## Install (users)
-1. Install Python 3.12+, [uv](https://docs.astral.sh/uv/getting-started/installation/), and the ASTAP command-line solver with the W08 star database ([REQUIREMENTS](REQUIREMENTS.md)).
-2. Clone this repo, then `uv sync`.
-3. `uv run astro-id check` verifies the setup.
+Moved to the [user guide, "Requirements and one-time setup"](GUIDE.md#2-requirements-and-one-time-setup).
 
 ## Develop
 1. Clone, then `uv sync --frozen`.
@@ -14,7 +12,8 @@
 ## Configuration
 | Key / file | Default | Meaning |
 |---|---|---|
-| `astro-id.json` (per folder or album) | none | site, clock offset, tolerance, source (JPG/RAW), export options; see [REFERENCE](REFERENCE.md) |
+| `astro-id.toml` (per folder or album; an older `astro-id.json` is read) | none | notes, site, clock offset, tolerance, source (JPG/RAW), export options, `[photos]`; see [REFERENCE](REFERENCE.md) |
+| `<photo>.astro-id.toml` (per photo) | none | one photo's own time, site and notes; see [GUIDE](GUIDE.md#remember-it-one-file-per-folder-one-file-per-photo) |
 | Facet add-on manifest | written by `astro-id facet install` | one `addon.json` under Facet's data folder |
 
 ## Environment variables

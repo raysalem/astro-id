@@ -1,6 +1,6 @@
 """Fixture ``realshape`` for the gate 3 specs j, k and n: a photo tree shaped like a real camera-card copy, built
 only from the example frames in ``examples/`` (public-safe: generic names, the example site that ships in
-``examples/astro-id.json``). See docs/TESTING.md, "Gate 3".
+``examples/astro-id.toml``). See docs/TESTING.md, "Gate 3".
 
     python tests/live/standalone-gui/fixtures/realshape.py <dest>
 

@@ -18,7 +18,7 @@ Flow (one page, two sections):
 
 - **A. Setup for this folder or album**: photos (Facet's scope in add-on mode, else a folder or an album), location
   (one site for the folder / album, R-LOC), time offset, JPG/RAW. ``api/save-config`` writes it to every folder's
-  ``astro-id.json`` and, for an album, to the album setup store (the ledger's meta table, key ``album_setup:<id>``
+  ``astro-id.toml`` and, for an album, to the album setup store (the ledger's meta table, key ``album_setup:<id>``
   per Facet library).
 - **B. Run**: plate solve (background thread, JSON-lines events; it writes **nothing** to Facet) -> the results
   review in the panel (``api/job`` ``done.review``) -> ``api/save`` writes object tags + sky labels (annotations) for the
@@ -44,6 +44,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -57,13 +58,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, parse_qsl, unquote, urlparse
 
+from datetime import timezone
+
 from .. import config as cfgmod
+from .. import photoinfo
+from .. import timeutil as tu
 from ..cull import DEFAULT_RULE, merge_rule, validate_rule
 from . import keeper
 from .client import ALL_FRAMES, FacetClient, FacetError, addon_credentials, client_from_env, connect
 from ..requirements import requirements_block
 from .ledger import Ledger
-from .sync import (ANNOTATION_SOURCE, TAG_REVIEW, SyncContext, apply_results, facet_hints, gps_source,
+from .sync import (ANNOTATION_SOURCE, TAG_REVIEW, SyncContext, apply_results, facet_correction, facet_hints, gps_source,
+                   parse_facet_date,
                    parse_path_map, to_local, undo as undo_saved)
 
 if TYPE_CHECKING:
@@ -79,7 +85,13 @@ EXPORT_KEYS = ("lines", "scores", "legend")   # Export's plain-language options 
 # an add-on process running while the page is read from disk on every load, so after an update the page can be newer
 # than its server. The panel then asks the server to restart itself on the new code (api/restart, keeper.py); only
 # a server too old for that gets the one-line "click Stop, then Open". Bump both together.
-PAGE_VERSION = "2026-12-05.4"
+PAGE_VERSION = "2026-12-21.3"
+# 0.13.0: a local row's site rule (photoinfo.list_site) -> the photo list's gps_source word
+SITE_RULE_SOURCE = {"photo_file": "note", "folder_photo": "note", "xmp": "xmp", "exif_gps": "photo",
+                    "folder": "folder-config"}
+# The step 4 cut ("Save object tags at confidence >=", astro-id.toml ``min_confidence``) when nothing set one: the
+# step 3 counts, the save and the job use it. The page's slider starts at the same value.
+DEFAULT_MIN_CONFIDENCE = 65
 PACKAGE = Path(__file__).resolve().parents[1]    # the astro_id package: its .py files are what a restart reloads
 UPDATING = "Astro is updating: try again in a moment"
 BUSY_WORDS = {"solve": "a plate solve is running: try again when it ends",
@@ -126,6 +138,21 @@ def build_info(root: Path = PACKAGE) -> dict:
 
 
 _BUILD: dict | None = None
+
+
+def debug_notes(cal: dict | None) -> dict | None:
+    """0.12.8 owner "the debug should be tiered": the viewer's Debug notes and Copy debug info in three tiers
+    (``steps.debug_info``), explained by this version (old sidecars too). None without notes; never raises."""
+    if not isinstance(cal, dict) or not cal:
+        return None
+    from .. import __version__
+    from ..steps import debug_info
+
+    try:
+        return debug_info(cal, __version__)
+    except Exception as exc:  # noqa: BLE001 - the notes never cost the view
+        log.warning("debug notes failed (%s)", exc)
+        return None
 
 
 def build_badge() -> dict:
@@ -240,7 +267,34 @@ def _base(p) -> str:
     return str(p).replace(chr(92), "/").rsplit("/", 1)[-1]
 
 
-def time_fit(results: dict, offset) -> dict:
+def _fit_frames(results: dict, clock_camera: str | None) -> tuple[dict, str | None]:
+    """0.12.19: the frames Auto may fit the clock from, and the camera that clock is. A frame whose folder offset was
+    not applied (another camera, or no camera name) is left out: its fit is relative to no offset. With the folder's
+    ``clock_camera``, only that camera's frames; without, the camera with the most frames that pin the time (ties:
+    by name), so a fit is never taken from one camera for another (owner 2026-12-18, reviewed with Fable)."""
+    from ..config import same_camera
+
+    ok = {p: fr for p, fr in (results or {}).items() if isinstance(fr, dict)
+          and ((fr.get("clock") or {}).get("note") not in ("other_camera", "camera_unknown"))}
+    if clock_camera:
+        return {p: fr for p, fr in ok.items() if same_camera(fr.get("camera"), clock_camera)}, clock_camera
+
+    from ..session import _one_camera
+
+    keep = {id(fr) for fr in _one_camera(list(ok.values()))}
+    narrowed = {p: fr for p, fr in ok.items() if id(fr) in keep}
+    cams = {fr.get("camera") or "" for fr in narrowed.values() if _pins(fr)}
+    return narrowed, (next(iter(cams)) or None) if len(cams) == 1 else None
+
+
+def _pins(fr: dict) -> bool:
+    pf = fr.get("planet_fit")
+    return bool(fr.get("solved") and fr.get("solver") != "stack-copy" and fr.get("time_source") not in ("facet", "sky")
+                and ((isinstance(pf, dict) and pf.get("clear") and isinstance(pf.get("delta_min"), (int, float)))
+                     or isinstance(fr.get("best_fit_delta_min"), (int, float))))
+
+
+def time_fit(results: dict, offset, clock_camera: str | None = None) -> dict:
     """Auto time: what the sky says about the camera clock, from the frames whose result pins the time
     (``best_fit_delta_min``; today only the Moon does). The median shift is added to the offset the solve used and
     rounded to whole minutes; the tolerance covers the spread between those frames plus 2 min. Nothing is
@@ -255,12 +309,15 @@ def time_fit(results: dict, offset) -> dict:
 
     from ..timeutil import format_offset, parse_offset
 
+    all_results = results
+    results, camera = _fit_frames(results, clock_camera)
     pins = sorted((_base(p), float(fr["best_fit_delta_min"])) for p, fr in (results or {}).items()
                   if isinstance(fr, dict) and fr.get("solved") and fr.get("solver") != "stack-copy"
                   and isinstance(fr.get("best_fit_delta_min"), (int, float)))
     out = {"frames": len(pins), "pinned_by": "the Moon", "files": [f for f, _ in pins][:20], "offset": None,
            "delta_min": None, "spread_min": None, "tolerance_min": None}
-    below = sorted(_base(p) for p, fr in (results or {}).items()
+    out["camera"] = camera
+    below = sorted(_base(p) for p, fr in (all_results or {}).items()
                    if isinstance(fr, dict) and fr.get("solved") and isinstance(fr.get("time_hint"), dict)
                    and fr["time_hint"].get("code") == "sky_below_horizon")
     out.update(sky_below=len(below), sky_below_files=below[:20])
@@ -274,6 +331,12 @@ def time_fit(results: dict, offset) -> dict:
     from ..session import folder_clock
 
     fc = folder_clock([fr for fr in (results or {}).values() if isinstance(fr, dict)])
+    if fc or pins:
+        # 0.12.19: a fit from a photo whose zone was this PC's guess measures the zone difference too (the -9h41m of
+        # 2026-12-18 was mostly the PC's -07:00 standing in for a European zone): Auto shows it, Use is refused
+        used = set(fc.get("files") or []) if fc else {f for f, _ in pins}
+        out["zone_guess"] = any(fr.get("zone_guess") for p, fr in results.items()
+                                if isinstance(fr, dict) and (_base(p) in used or _base(fr.get("file") or "") in used))
     if fc and any(b != "Moon" for b in fc.get("sources") or {}):
         names = [("the Moon" if b == "Moon" else b) for b in fc["sources"]]
         out.update(frames=fc["n"], pinned_by=" and ".join(names), files=fc["files"], delta_min=round(fc["delta_min"], 1),
@@ -344,6 +407,9 @@ def sky_view(v) -> dict | None:
     sm = v.get("star_mag")
     if isinstance(sm, (int, float)) and not isinstance(sm, bool) and -2 <= sm <= 6.5:
         out["star_mag"] = sm
+    o = v.get("order")   # label priority, first wins (export.label_order checks the ids against the payload)
+    if isinstance(o, list):
+        out["order"] = list(dict.fromkeys(str(k)[:40] for k in o[:20] if isinstance(k, str) and k))
     return out
 
 
@@ -398,6 +464,13 @@ def _confidence(v) -> int | None:
         return None
 
 
+def _cut(v) -> int:
+    """The step 4 cut (``min_confidence``) from a page, a job file or a config: ``_confidence``, else the default.
+    0 stays 0 (the old ``int(v or 65)`` read a 0 as 65)."""
+    c = _confidence(v)
+    return DEFAULT_MIN_CONFIDENCE if c is None else c
+
+
 def _elevation(lat: float, lon: float):
     """Ground elevation for a site picked without one (USGS EPQS; None when it cannot be looked up)."""
     from ..site import fetch_elevation
@@ -409,6 +482,7 @@ def _elevation(lat: float, lon: float):
 LOOPBACK = {"127.0.0.1", "localhost", "[::1]"}
 ADDON_ID = "astro-id"
 BRIDGE_MARKER = "<!--ASTRO_BRIDGE-->"
+I18N_MARKER = "<!--ASTRO_I18N-->"     # i18n.js and the language bundles (static/i18n/*.json)
 MAX_SCOPE_PHOTOS = 2000
 MAX_SELECTION = 500
 MAX_QUERY = 2048
@@ -426,15 +500,42 @@ ADDON_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsa
              "form-action 'none'")
 
 
+def i18n_bundles(folder: Path | None = None) -> dict:
+    """Every language bundle in ``static/i18n`` (``<code>.json``, a two-letter code), as {code: words}. A bundle that
+    cannot be read or is not a JSON object is left out (the page then shows English for that language)."""
+    out: dict = {}
+    for f in sorted((folder or STATIC / "i18n").glob("*.json")):
+        if not re.fullmatch(r"[a-z]{2}", f.stem):
+            continue
+        try:
+            doc = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            log.warning("language bundle %s not used: %s", f.name, e)
+            continue
+        if isinstance(doc, dict):
+            out[f.stem] = doc
+    return out
+
+
+def i18n_script() -> str:
+    """i18n.js and the bundles, as one inline script. ``<`` is written as ``\\u003c`` so no bundle text can end
+    the script element (same JSON, same strings)."""
+    js = (STATIC / "i18n.js").read_text(encoding="utf-8")
+    data = json.dumps(i18n_bundles(), ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    return "<script>\n" + js + "\nwindow.ASTRO_I18N_BUNDLES = " + data + ";\n</script>"
+
+
 def page_html(local: bool = False) -> bytes:
-    """The page with the bridge script inlined (no second script request, so it does not depend on whether
-    ``script-src 'self'`` resolves inside an opaque-origin sandbox). ``local`` (``--source local``): the body carries
-    its mode from the first byte, so the standalone page never paints Facet's layout before api/state answers."""
+    """The page with the bridge script, i18n.js and the language bundles inlined (no second request, so nothing
+    depends on whether ``script-src 'self'`` or a fetch resolves inside an opaque-origin sandbox; neither mode has a
+    static file route). ``local`` (``--source local``): the body carries its mode from the first byte, so the
+    standalone page never paints Facet's layout before api/state answers."""
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     bridge = (STATIC / "bridge.js").read_text(encoding="utf-8")
     if local:
         html = html.replace("<body>", '<body class="local">', 1)
-    return html.replace(BRIDGE_MARKER, "<script>\n" + bridge + "\n</script>", 1).encode("utf-8")
+    html = html.replace(BRIDGE_MARKER, "<script>\n" + bridge + "\n</script>", 1)
+    return html.replace(I18N_MARKER, i18n_script(), 1).encode("utf-8")
 
 
 def health_ack(secret: str, challenge: str) -> str:
@@ -461,28 +562,35 @@ class StopSolve(BaseException):
     ``except Exception`` handlers do not swallow it)."""
 
 
-def sky_summary(payload, cut: int | None = 65, tags: list[str] | None = None) -> dict | None:
-    """One photo's saved sky labels in a line: ``found`` items, ``names`` at or above ``cut``, the frame's grade and
-    the legend (date, time, solve); with ``tags`` (what is saved on the photo) also ``tags``, its object tags, and
-    ``status``, its status tags, so every line of the page counts the same thing (finding N01). None without a
-    payload."""
+def sky_summary(payload, cut: int | None = DEFAULT_MIN_CONFIDENCE, tags: list[str] | None = None) -> dict | None:
+    """One photo's saved sky labels in a line: ``found`` items, ``names`` at or above ``cut`` (the step 4
+    ``min_confidence``; ``DEFAULT_MIN_CONFIDENCE`` when unset), ``cut`` itself, ``scores`` (each counted kind's item
+    scores, so the page recounts at the step 4 slider without a round trip) and the legend; with ``tags`` (what is
+    saved on the photo) also ``tags``, its object tags, and ``status``, its status tags, so every line of the page
+    counts the same thing (finding N01). No grade: the quality (cull) grade belongs to Culling, the solve check to
+    Debug notes (owner 2026-12-17). None without a payload."""
     if not isinstance(payload, dict):
         return None
     items = [it for it in payload.get("items") or [] if isinstance(it, dict)]
-    cut = 65 if cut is None else cut
-    q = payload.get("quality") if isinstance(payload.get("quality"), dict) else {}
+    cut = DEFAULT_MIN_CONFIDENCE if cut is None else cut
     out = {"found": len(items), "names": sum(1 for it in items if (it.get("score") or 0) >= cut),
-           "grade": q.get("grade"), "legend": payload.get("legend")}
+           "cut": cut, "legend": payload.get("legend")}
     # 0.8.2 owner "0 object tags · 14 found means nothing; columns for stars, constellations, moon/planets":
     # names at or above the cut by kind (asterisms count with constellations, Messier/NGC/IC as deep-sky)
     kinds = {"star": "stars", "constellation": "constellations", "asterism": "constellations",
              "planet": "planets", "catalog": "deep_sky"}
     by = {"stars": 0, "constellations": 0, "planets": 0, "deep_sky": 0}
+    scores: dict[str, list[int]] = {k: [] for k in by}
     for it in items:
         k = kinds.get(it.get("group"))
-        if k and (it.get("score") or 0) >= cut:
+        if not k:
+            continue
+        sc = it.get("score") or 0
+        scores[k].append(int(sc) if isinstance(sc, (int, float)) and not isinstance(sc, bool) else 0)
+        if sc >= cut:
             by[k] += 1
     out["by_kind"] = by
+    out["scores"] = scores
     if tags is not None:
         from .sync import STATUS_TAGS
 
@@ -503,7 +611,7 @@ class Job:
         self.error: str | None = None
         self.saved = False                 # "Save to Facet" ran for these results
         self.saved_paths: set[str] = set() # the photos it wrote (culling's review tag goes only on these)
-        self.min_confidence = 65
+        self.min_confidence = DEFAULT_MIN_CONFIDENCE
         self.stop = False                  # standalone: Stop was asked for (the run ends after the current photo)
         self.paths: list[str] = []         # the photos of this run, in order (a page reloaded mid-solve rejoins it)
         self.label = ""                    # what was loaded when it started (named when another load is refused)
@@ -561,25 +669,50 @@ class App:
         except OSError:
             c, d = None, {}
         return {"file": str(c).replace("\\", "/") if c else None, "clock_offset": d.get("clock_offset"),
+                # 0.13.0: the folder info file (astro-id.toml): its notes, the [photos] entries, and why it cannot be
+                # read (a hand edit with a typo; saving is refused until it is fixed)
+                "notes": d.get("notes") if isinstance(d.get("notes"), str) else None,
+                "photos": d.get("photos") if isinstance(d.get("photos"), dict) else {},
+                "problem": cfgmod.config_problem(c),
+                "clock_camera": cfgmod.clock_camera_of(d),
                 "time_tolerance_min": d.get("time_tolerance_min"), "timezone": d.get("timezone"),
-                "solve_source": d.get("solve_source"), "site": d.get("site"), "cull": d.get("cull"),
+                "solve_source": d.get("solve_source"), "solve_mode": d.get("solve_mode"), "site": d.get("site"),
+                "cull": d.get("cull"),
                 "labeled_copies": labeled_copies(d), "sky_labels": sky_view(d.get("sky_labels")),
                 "min_confidence": _confidence(d.get("min_confidence")), "export": export_options(d.get("export")),
                 "clock_warning": d.get("clock_warning") if isinstance(d.get("clock_warning"), dict) else None,
                 "skip": skip_choice(d.get("skip"))}
 
+    @staticmethod
+    def _time_fix(p: dict) -> dict:
+        """``date_taken_camera`` and ``time_correction`` for a photo Facet corrected; nothing for an older Facet or a
+        photo whose date is the camera's (the row is then exactly as before 0.13.1)."""
+        fix = facet_correction(p)
+        if fix is None or not (fix["camera"] or fix["correction"]):
+            return {}
+        return {**({"date_taken_camera": p["date_taken_camera"]} if fix["camera"] else {}),
+                **({"time_correction": fix["correction"]} if fix["correction"] else {})}
+
     def photo_row(self, p: dict, fcfg: dict) -> dict:
         src = gps_source(p)
         site = fcfg.get("site") if isinstance(fcfg.get("site"), dict) else None
         if self.grants and src != "none":
-            src = "folder-config"           # a local row's position is the folder's astro-id.json site
+            # a local row's position (0.13.0, photoinfo.list_site): the photo's own file or [photos] site ("note"), its
+            # XMP GPS ("xmp"), its EXIF GPS ("photo", 0.12.19), else the folder file's site ("folder-config")
+            src = SITE_RULE_SOURCE.get(p.get("site_rule")) or ("folder-config" if p.get("gps_manually_set") else "photo")
         led = self.ledger.get(self.ctx.library, p["path"])
         return {"path": p["path"], "filename": p.get("filename") or p["path"].replace("\\", "/").rsplit("/", 1)[-1],
                 "date_taken": p.get("date_taken"), "date_manually_set": bool(p.get("date_manually_set")),
+                # 0.13.1: a Facet time correction keeps the camera's own time and the correction beside date_taken
+                **self._time_fix(p),
                 "category": p.get("category"), "gps": [p.get("gps_latitude"), p.get("gps_longitude")],
                 "gps_source": src if src != "none" else ("folder-config" if site else "none"),
                 "raw_companion": p.get("raw_companion") if "raw_companion" in p else None,
                 **({"photo_gps": p["photo_gps"]} if p.get("photo_gps") else {}),
+                # 0.13.0: the photo's own info (its astro-id.toml, the folder file's [photos], an XMP sidecar), each
+                # value with the rule it comes from, for the viewer's Location, Time and Notes before a solve
+                **({"info": info} if (info := self._photo_info(p["path"], fcfg)) else {}),
+                **({"camera": p["camera"]} if p.get("camera") else {}),
                 **({"exposure_s": p["exposure_s"]} if p.get("exposure_s") else {}),
                 **{k: p[k] for k in ("iso", "focal_mm", "f") if p.get(k)},
                 # None when the source has no page for a photo (local folders): the panel hides the link
@@ -590,6 +723,12 @@ class App:
                 **({"sidecar_problem": p["sidecar_problem"]} if p.get("sidecar_problem") else {}),
                 # standalone: the sky labels saved beside the photo, in a line (the results table and the viewer)
                 **({"sky": self._saved_sky(p["path"], fcfg)} if self.grants else {})}
+
+    def _photo_info(self, path: str, fcfg: dict) -> dict:
+        try:
+            return photoinfo.summary(Path(self.local(path)), {"photos": fcfg.get("photos") or {}})
+        except Exception:     # a nicety: never fail a listing over it
+            return {}
 
     def _saved_sky(self, path: str, fcfg: dict) -> dict | None:
         store = getattr(self._src(), "store", None)
@@ -655,7 +794,10 @@ class App:
         for fp in paths:
             ph = self.photos.get(fp) or self.client.photo(fp) or {"path": fp}
             self.photos[fp] = ph
-            hints[self.local(fp)] = facet_hints(ph)
+            # 0.13.0: standalone sends no hints; the engine reads the photo's own GPS, its XMP and its files itself
+            # (config.resolve), so a local row's position (the folder site or the photo GPS) never outranks them
+            if not self.grants:
+                hints[self.local(fp)] = facet_hints(ph)
         tol = body.get("tolerance_min")
         copies = labeled_copies(body)       # also reads an older caller's "overlay"
         if copies is None:                  # older callers: no_overlay / overlay_lines / overlay_scores; default off
@@ -664,7 +806,8 @@ class App:
         opts = SessionOptions(offset=(body.get("offset") if body.get("offset") not in (None, "") else None),
                               tolerance_min=float(tol) if tol not in (None, "") else None,
                               source=body.get("source") or None, tz=body.get("tz") or None,
-                              site=body.get("site") or None, min_confidence=int(body.get("min_confidence") or 65),
+                              solve_mode=body.get("solve_mode") or None,
+                              site=body.get("site") or None, min_confidence=_cut(body.get("min_confidence")),
                               hints=hints, cull=body.get("cull") or None, overlay_dir=body.get("overlay_dir") or None,
                               no_overlay=not copies.get("on"), include_results=False,
                               overlay_scores=bool(copies.get("scores")),
@@ -782,7 +925,7 @@ class App:
             job.error = j.get("error")
             job.saved = bool(j.get("saved"))
             job.saved_paths = set(j.get("saved_paths") or [])
-            job.min_confidence = int(j.get("min_confidence") or 65)
+            job.min_confidence = _cut(j.get("min_confidence"))
             self.job = job
             self.photos = dict(doc.get("photos") or {})
             ld = doc.get("loaded")
@@ -847,13 +990,45 @@ class App:
         folder = Path(str(paths[0])).parent.as_posix()
         return self.runs_dir / (hashlib.sha1(folder.encode("utf-8")).hexdigest()[:20] + ".json")
 
-    def _keep_run(self, job: Job, paths: list[str]) -> None:
+    def _failed_last(self, folder: str) -> set[str]:
+        """Standalone (B-L2, 0.12.12): the photos of ``folder`` (a resolved key) whose latest solve failed, from the
+        run in memory when it holds that folder, else the folder's kept run. Step 3 shows them "not solved", so the
+        recents and subfolder counts leave them out even when an earlier solve's labels are still beside them (a
+        failed photo is never written, so its sidecar keeps them)."""
+        key = Path(str(folder)).as_posix()
+
+        def failed(results) -> set[str]:
+            return {p for p, r in results.items() if isinstance(p, str) and Path(p).parent.as_posix() == key
+                    and not (r or {}).get("solved")}
+
+        with self.job.lock:
+            now = dict(self.job.results or {})     # this server's run (a run of the photos left holds only those)
+        f = self._run_file([key + "/-"])
+        try:
+            doc = json.loads(f.read_text(encoding="utf-8")) if f is not None and f.is_file() else None
+        except (OSError, ValueError):
+            doc = None
+        kept = doc.get("results") if isinstance(doc, dict) else None
+        kept = kept if isinstance(kept, dict) else {}
+        return {p for p in failed(kept) if p not in now} | failed(now)
+
+    def _keep_run(self, job: Job, paths: list[str], offset=...) -> bool:
         """Standalone (bug hunt 2, R2-07, R2-15): keep the finished or stopped run of this folder (its done summary,
         the row words and the results Apply tag needs), so a reload or a restart shows the same culling and rows."""
         f = self._run_file(paths)
         if f is None or not job.done:
-            return
-        self._merge_earlier_run(job, paths, f)
+            return False
+        od = self._merge_earlier_run(job, paths, f)
+        merged = od is not None
+        if merged and offset is not ...:
+            # 0.12.15 Solve again (one photo): a photo that pins no time keeps the folder's earlier sky fit. Not a fit
+            # over the joined results: their best_fit_delta_min is relative to the offset each photo was solved with,
+            # so adding today's offset to them doubled it (gui-tester round 2: -9h41m became -19h22m)
+            mine = job.done.get("time_fit") or {}
+            old = od.get("time_fit") if isinstance(od.get("time_fit"), dict) else None
+            if old and not mine.get("frames"):
+                with job.lock:
+                    job.done["time_fit"] = {**old, "sky_below": max(old.get("sky_below") or 0, mine.get("sky_below") or 0)}
         with job.lock:
             doc = {"paths": list(paths), "done": job.done, "results": job.results, "min_confidence": job.min_confidence,
                    "rows": [e for e in job.events if e.get("event") == "row"]}
@@ -865,8 +1040,9 @@ class App:
             os.replace(tmp, f)
         except OSError:
             log.warning("could not keep the last run in %s", f)
+        return merged
 
-    def _merge_earlier_run(self, job: Job, paths: list[str], f: Path) -> None:
+    def _merge_earlier_run(self, job: Job, paths: list[str], f: Path) -> dict | None:
         """A run of only the photos left (after a Stop, R2-05) adds to the folder's earlier run instead of replacing
         it: the earlier photos keep their rows, culling and results (and Apply tag sees them as saved), and the Done
         counts cover the whole folder (review finding 2)."""
@@ -877,18 +1053,20 @@ class App:
         except (OSError, ValueError):
             old = None
         if not isinstance(old, dict) or not isinstance(old.get("done"), dict):
-            return
+            return None
         now = set(paths)
         prev = {p: r for p, r in (old.get("results") or {}).items()
                 if p not in now and (not (r or {}).get("solved") or sidecar_path(Path(self.local(p))).is_file())}
         if not any((r or {}).get("solved") for r in prev.values()):
-            return
+            return None
         od = old["done"]
         with job.lock:
             job.results = {**prev, **job.results}
             job.saved_paths |= {p for p, r in prev.items() if (r or {}).get("solved")}
             job.saved = bool(job.saved_paths)
-            job.events = [e for e in old.get("rows") or [] if (e.get("row") or {}).get("path") in prev] + job.events
+            # appended, never put first (0.13.3): the page reads events from its own index (api/job?after=N); rows
+            # put in front moved that index, so its last read gave this run's events again (and older rows)
+            job.events = job.events + [e for e in old.get("rows") or [] if (e.get("row") or {}).get("path") in prev]
             d = job.done
             cull = d.setdefault("cull", {})
             cull["frames"] = {**{p: v for p, v in ((od.get("cull") or {}).get("frames") or {}).items() if p in prev},
@@ -901,6 +1079,7 @@ class App:
             d["solved"] = sum(1 for r in res if r.get("solved") and r.get("solver") != "stack-copy")
             d["stack_copies"] = sum(1 for r in res if r.get("solver") == "stack-copy")
             d["failed"] = sum(1 for r in res if not r.get("solved"))
+        return od
 
     def _last_run(self, photo_paths: list) -> dict | None:
         """Standalone: the last run of the folder just loaded, as far as its photos still have their label files
@@ -924,7 +1103,7 @@ class App:
             job.done, job.paths = doc["done"], list(doc.get("paths") or [])
             job.results = dict(doc.get("results") or {})
             job.events = list(doc.get("rows") or [])
-            job.min_confidence = int(doc.get("min_confidence") or 65)
+            job.min_confidence = _cut(doc.get("min_confidence"))
         keep = set()
         for p in mine & set(job.results):
             solved = bool((job.results.get(p) or {}).get("solved"))
@@ -949,7 +1128,7 @@ class App:
     # refused, and a write from a tab that lost the hold changes nothing. Requests without the header are not checked.
     TAB_LIVE = 180.0   # Chrome runs a hidden tab's timers about once a minute
     TAB_WRITES = frozenset({"location", "save_config", "solve", "review_tags", "save", "export", "undo", "stop",
-                            "recent_remove", "local_at", "local_sites", "restart"})
+                            "recent_remove", "local_at", "local_sites", "restart", "photo_info"})
     TAB_BUSY = ("astro-id is open in another browser tab, and only one tab can use it at a time. Use that tab, or "
                 "close it and press F5 here.")
     TAB_LOST = "astro-id is open in another tab now: use that tab. Nothing was changed here."
@@ -971,8 +1150,11 @@ class App:
                 return self.TAB_BUSY
             self.holder = {"tab": tab, "seen": now}
             return None
-        if h is None and name in self.TAB_WRITES:
-            self.holder = {"tab": tab, "seen": now}   # a fresh server: the first tab that writes holds it
+        if name in self.TAB_WRITES and (h is None or now - h["seen"] >= self.TAB_LIVE):
+            # a fresh server, or (0.13.3) a holder not seen for TAB_LIVE (a tab that died without closing, so its
+            # release never came): the first tab that writes holds it. Before, only a load took a stale hold over,
+            # so the tab left open answered 409 to every write until a folder load or a restart (ISSUES).
+            self.holder = {"tab": tab, "seen": now}
             return None
         return self.TAB_LOST if name in self.TAB_WRITES else None
 
@@ -1042,7 +1224,7 @@ class App:
 
         folder = Path(self._norm_key(str(prefix)))
         if folder.is_dir():
-            out["subfolders"] = self._src().subfolders(folder)
+            out["subfolders"] = self._src().subfolders(folder, failed_in=self._failed_last)
             if is_export_folder(folder):
                 out["export_folder"] = True
 
@@ -1058,6 +1240,10 @@ class App:
             extra["album_config"] = self.album_config(album["id"])
         out = self.listing(list(self.photos.values()), scope={"kind": "restored"}, **extra)
         self._folder_extras((self.loaded.get("body") or {}).get("path_prefix"), out)
+        if self.grants:   # 0.12.15 (gui-tester round 3): F5 gets the folder's last run too (step 2 Auto, step 3 Done)
+            lr = self._last_run([ph.get("path") for ph in out.get("photos") or []])
+            if lr:
+                out["last_run"] = lr
         return {**out, "loaded": self.loaded}
 
     # ------------------------------------------------------ album setup store ---
@@ -1182,7 +1368,7 @@ class App:
         ``{scope: {folder} | {album_id}, text, overwrite?, confirm?, name?}``. Without ``confirm``: parse the text
         (Google Earth / Maps URL, decimal ``lat, lon[, elev]`` or DMS) and count what would change (a dry run of
         ``set_gps``). With ``confirm``: write it, remember it as the last site, and save it as the site of each
-        local folder in the scope (``astro-id.json``) for plate solving."""
+        local folder in the scope (``astro-id.toml``) for plate solving."""
         from ..site import parse_location
 
         scope = b.get("scope") if isinstance(b.get("scope"), dict) else {}
@@ -1238,7 +1424,7 @@ class App:
                 for p in self.client.list_photos(album_id=kw["album_id"], limit=MAX_SCOPE_PHOTOS)}
 
     def _save_site(self, kw: dict, site: dict, keep: set[str] = frozenset()) -> list[str]:
-        """Write ``site`` into ``astro-id.json`` of every local folder of the scope (existing keys kept), except the
+        """Write ``site`` into ``astro-id.toml`` of every local folder of the scope (existing keys kept), except the
         ``keep`` folders (they keep the site they have). Add-on mode writes the folder's data-home entry instead
         (``config.config_target``), seeded from a file beside the photos, which stays as it is."""
         from ..config import Site
@@ -1255,8 +1441,7 @@ class App:
             except (OSError, ValueError):
                 existing = {}
             merged = merge_config(existing, Site(site["lat"], site["lon"], site["elev_m"], site["name"]))
-            path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
-            written.append(str(path).replace("\\", "/"))
+            written.append(str(cfgmod.write_config(path, merged)).replace("\\", "/"))
         return written
 
     def preview(self, _q, b):
@@ -1271,7 +1456,7 @@ class App:
         return {"preview": rows}
 
     def save_config(self, _q, b):
-        """"Save setup": every folder's ``astro-id.json`` and, with ``album_id``, the album's own setup."""
+        """"Save setup": every folder's ``astro-id.toml`` and, with ``album_id``, the album's own setup."""
         from ..session import save_folder_config
         from ..timeutil import format_offset, parse_offset
 
@@ -1291,6 +1476,12 @@ class App:
         exp = export_options(b.get("export"))
         if exp is not None:
             extra["export"] = exp                    # Export's options (panel step 6)
+        if "notes" in b:                        # 0.13.0: the folder's notes ([folder] notes); "" removes them
+            n = b.get("notes")
+            extra["notes"] = str(n).strip()[:2000] if isinstance(n, str) and n.strip() else None
+        if "clock_camera" in b:                 # 0.12.19: the camera the clock offset is for; "" or None = all
+            cam = b.get("clock_camera")
+            extra["clock_camera"] = " ".join(cam.split())[:80] if isinstance(cam, str) and cam.strip() else None
         sk = skip_choice(b.get("skip"))
         if sk is not None and self.grants:
             extra["skip"] = sk                       # standalone: photos marked "skip" / "solve anyway" (0.4.0)
@@ -1309,9 +1500,239 @@ class App:
             setup = {"clock_offset": off,
                      "time_tolerance_min": (int(tol) if float(tol).is_integer() else tol) if tol is not None else None,
                      "timezone": opts.tz, "solve_source": opts.source if opts.source in ("jpg", "raw", "auto") else None,
+                     "solve_mode": opts.solve_mode or None,
                      "labeled_copies": extra.get("labeled_copies"), "sky_labels": extra.get("sky_labels"),
                      "min_confidence": cut, "export": extra.get("export")}
             out["album"] = {"album_id": int(b["album_id"]), "changed": self.save_album_config(b["album_id"], setup)}
+        return out
+
+    PHOTO_INFO_KEYS = ("notes", "time", "clock_offset", "timezone", "site")
+
+    def photo_info(self, _q, b):
+        """``POST api/photo-info`` (0.13.0, owner 2026-12-20 "support both one file per image and one file per
+        folder"): set or clear one photo's own time, clock offset, time zone, site and notes.
+
+        ``{path, notes?, time?, clock_offset?, timezone?, site?: {lat, lon, elev_m?}, clear?: [keys]}``. Written to the
+        photo's own ``<photo>.astro-id.toml`` beside it, with ``camera_time`` (the camera's time, a copy for reading);
+        ``time`` and ``clock_offset`` are never both (setting one drops the other). Add-on mode writes nothing beside
+        the photos: there it is the photo's ``[photos."name"]`` entry in the folder's data-home file. A file left with
+        nothing but ``camera_time`` is removed. Returns ``{file, info}`` (``info`` as the photo rows carry it)."""
+        from ..imageio import read_exif
+        from ..sources.localstore import write_atomic
+        from ..timeutil import format_offset, get_tz, parse_offset
+        from ..folderfile import photo_toml
+
+        path = b.get("path")
+        if not isinstance(path, str) or not path:
+            raise ValueError("path is required")
+        if self.grants:
+            local = self._src()._photo_file(path)          # 403 outside the chosen folders, 415 not a photo
+        else:
+            if path not in self.photos and self.client.photo(path) is None:
+                raise ValueError("that photo is not in the current photo set")
+            local = Path(self.local(path))
+        change: dict = {}
+        for k in self.PHOTO_INFO_KEYS:
+            if k not in b or b[k] is None:
+                continue
+            v = b[k]
+            if k == "notes":
+                change[k] = str(v).strip()[:2000] or None
+            elif k == "time":
+                v = str(v).strip()
+                if v:
+                    cfgmod.parse_time_flag(v, "UTC")                  # ValueError on a bad time
+                change[k] = v or None
+            elif k == "clock_offset":
+                v = str(v).strip()
+                change[k] = format_offset(parse_offset(v)) if v else None
+            elif k == "timezone":
+                v = str(v).strip()
+                if v and get_tz(v) is None:
+                    raise ValueError(f"unknown timezone {v!r}")
+                change[k] = v or None
+            elif k == "site":
+                if not isinstance(v, dict):
+                    raise ValueError("site must be {lat, lon[, elev_m]}")
+                try:
+                    lat, lon = float(v.get("lat")), float(v.get("lon"))
+                    elev = None if v.get("elev_m") in (None, "") else float(v["elev_m"])
+                except (TypeError, ValueError):
+                    raise ValueError("site must be {lat, lon[, elev_m]} with numbers") from None
+                if not (math.isfinite(lat) and math.isfinite(lon)):
+                    raise ValueError("site must be {lat, lon[, elev_m]} with numbers")
+                if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                    raise ValueError(f"site out of range: {lat},{lon}")
+                site = {"lat": round(lat, 6), "lon": round(lon, 6)}
+                if elev is not None and math.isfinite(elev):
+                    site["elev_m"] = round(elev, 1)
+                change[k] = site
+        if change.get("time"):
+            change["clock_offset"] = None                         # never both
+        if change.get("clock_offset"):
+            change["time"] = None
+        clear = [k for k in (b.get("clear") or []) if k in self.PHOTO_INFO_KEYS]
+        facet = self._facet_capture(path, local, change, clear) if not self.grants else {}
+        if not change and not clear:                              # all of it went to Facet
+            fcfg = self.folder_config(path)
+            return {"file": None, "facet": facet, "info": self._photo_info(path, fcfg)}
+
+        def apply(entry: dict) -> dict:
+            entry = dict(entry)
+            entry.pop("problem", None)
+            for k, v in change.items():
+                if v is None:
+                    entry.pop(k, None)
+                else:
+                    entry[k] = v
+            for k in clear:
+                entry.pop(k, None)
+            return entry
+
+        def camera_time():
+            try:
+                dt = read_exif(local).datetime_original
+            except Exception:
+                dt = None
+            return dt.isoformat() if dt else None
+
+        if cfgmod.data_home() is not None:                       # add-on: the folder's home file, [photos]
+            cam = camera_time()
+
+            def edit(cfg):
+                photos = dict(cfg.get("photos") or {})
+                key = next((n for n in photos if n.lower() == local.name.lower()), local.name)
+                e = apply(photos.get(key) or {})
+                if any(e.get(k) not in (None, "") for k in self.PHOTO_INFO_KEYS):
+                    # 0.13.2: the camera's time beside the entry, so a later change in Facet shows as a conflict
+                    e["camera_time"] = cam
+                    photos[key] = {k: v for k, v in e.items() if v is not None}
+                else:
+                    photos.pop(key, None)
+                cfg["photos"] = photos or None
+            written = cfgmod.update_config(local.parent, edit)
+        else:
+            with cfgmod._WRITE_LOCK:                              # one read-change-write at a time
+                written = photoinfo.photo_file(local)
+                own = photoinfo.load_photo_file(local)
+                if own.get("problem"):
+                    raise ValueError(f"{own['problem']}; fix the file (or delete it), then save again")
+                e = apply(own)
+                if any(e.get(k) not in (None, "") for k in self.PHOTO_INFO_KEYS):
+                    e["camera_time"] = camera_time()             # the camera's own time, kept beside the real one
+                    try:
+                        write_atomic(written, photo_toml({k: v for k, v in e.items() if v is not None}))
+                    except OSError:
+                        raise FacetError("this folder is read-only, so the photo's info was not saved", 403) from None
+                else:
+                    try:
+                        written.unlink(missing_ok=True)
+                    except OSError:
+                        raise FacetError("this folder is read-only, so the photo's info was not cleared", 403) from None
+        fcfg = self.folder_config(path)
+        return {"file": str(written).replace("\\", "/"), "facet": facet, "info": self._photo_info(path, fcfg)}
+
+    def _capture_writer(self):
+        from .capture_write import CaptureWriter
+
+        w = getattr(self, "_capwriter", None)
+        if w is None or w.client is not self.client:
+            w = self._capwriter = CaptureWriter(self.client)
+        return w
+
+    def _camera_zone(self, local: Path, path: str, change: dict, own: dict):
+        """The zone the photo's camera clock was on, in ``config.resolve``'s order: the zone set for this photo (now
+        or before) > the camera's EXIF offset > the folder's ``timezone``. None when none is known."""
+        names = [change.get("timezone"), (own.get("timezone") or {}).get("name")]
+        try:
+            from ..imageio import read_exif
+
+            off = read_exif(local).utc_offset
+        except Exception:  # noqa: BLE001 - an unreadable photo has no EXIF offset
+            off = None
+        for n in names[:2]:
+            if n:
+                z = tu.get_tz(str(n))
+                if z is not None:
+                    return z
+        if off is not None:
+            return timezone(off)
+        n = self.folder_config(path).get("timezone")
+        return tu.get_tz(str(n)) if n else None
+
+    def _facet_capture(self, path: str, local: Path, change: dict, clear: list) -> dict:
+        """0.13.2 (review 2026-12-21, "one owner per mode"): in Facet mode the photo's time and position belong to
+        Facet. A time or site set here goes to Facet when this client may write it (``capture_write``), and leaves
+        ``change`` / ``clear`` (so astro-id's file keeps no copy); otherwise they stay and are written to astro-id's
+        file as before (the viewer then shows "yours / Facet's, using yours"). A clear resets Facet only when
+        astro-id's file holds no copy of its own (clearing that copy comes first) and Facet has a reset. A site Facet
+        does not take because the photo has its own position (``skipped_reason`` "has_position") stays in astro-id's
+        file. Returns what Facet did: ``{"time": "set"|"reset"|"refused", "site": "set"|"kept"|"reset"|"refused",
+        "site_skipped"?, "message"?}``."""
+        w = self._capture_writer()
+        can = w.can()
+        if not (can.get("time") or can.get("site")):
+            return {}
+        out: dict = {}
+        try:
+            row = self.photos.get(path) or self.client.photo(path) or {}
+        except FacetError:
+            row = {}
+        own = photoinfo.summary(local, {"photos": (self.folder_config(path).get("photos") or {})})
+
+        def attempt(key, fn):
+            try:
+                fn()
+                return True
+            except (FacetError, ValueError) as exc:
+                out[key], out["message"] = "refused", str(exc)[:200]
+                log.warning("Facet refused the %s for %s: %s", key, Path(path).name, exc)
+                return False
+
+        if can.get("time") and change.get("time"):
+            try:
+                t = cfgmod.parse_naive_or_aware(change["time"])
+            except ValueError:
+                t = None                                  # photo_info validated it; never a 500 here
+            if t is not None and t.tzinfo is not None:
+                # Facet v0.6.12 takes the photo's wall time in its camera clock's zone, no zone: an instant typed with
+                # an offset is turned into that zone first; with no known zone it stays in astro-id's file
+                zone = self._camera_zone(local, path, change, own)
+                t = t.astimezone(zone) if zone is not None else None
+            if t is not None and attempt("time", lambda: w.set_time(path, t, parse_facet_date(row.get("date_taken")))):
+                out["time"] = "set"
+                change.pop("time")
+                change.pop("clock_offset", None)
+                clear.extend(k for k in ("time", "clock_offset") if k not in clear)   # no copy left in astro-id's file
+        elif can.get("time_reset") and "time" in clear and not (own.get("time") or {}).get("time"):
+            if attempt("time", lambda: w.clear_time(path)):
+                out["time"] = "reset"
+                clear.remove("time")
+        if can.get("site") and isinstance(change.get("site"), dict):
+            st, said = change["site"], {}
+
+            def put():
+                said.update(w.set_site(path, st["lat"], st["lon"]) or {})
+            if attempt("site", put):
+                if said.get("skipped_reason") == "has_position":
+                    # v0.6.12: Facet keeps the photo's own position (no overwrite): yours stays in astro-id's file
+                    out["site"], out["site_skipped"] = "kept", "has_position"
+                else:
+                    out["site"] = "set"
+                    change.pop("site")
+                    if "site" not in clear:
+                        clear.append("site")
+        elif can.get("site_reset") and "site" in clear and not own.get("site"):
+            if attempt("site", lambda: w.clear_site(path)):
+                out["site"] = "reset"
+                clear.remove("site")
+        if out.get("time") in ("set", "reset") or out.get("site") in ("set", "reset"):
+            try:
+                fresh = self.client.photo(path)
+                if fresh:
+                    self.photos[path] = fresh
+            except Exception as exc:  # noqa: BLE001 - the next listing refreshes it
+                log.info("photo %s not re-read after the Facet write: %s", Path(path).name, exc)
         return out
 
     def solve(self, _q, b):
@@ -1360,6 +1781,7 @@ class App:
             if not fr.get("solved"):   # 0.8.2: a photo that did not solve still has its debug notes (not saved)
                 from .sync import calibration
                 row["calibration"] = calibration(fr) or None
+                row["debug"] = debug_notes(row["calibration"])
             with job.lock:
                 job.results[fp] = fr
                 if saved:
@@ -1370,8 +1792,16 @@ class App:
                 raise StopSolve()
         return emit
 
+    def _clock_camera(self, paths: list[str]) -> str | None:
+        """The camera the folder's clock offset is for (astro-id.toml ``clock_camera``, 0.12.19), from the first photo's
+        folder (a solve is one folder or album)."""
+        try:
+            return (self.folder_config(paths[0]) or {}).get("clock_camera") if paths else None
+        except Exception:
+            return None
+
     def _keep_clock_warning(self, paths: list[str], tf: dict, offset) -> None:
-        """Standalone: "the sky was below the horizon at the camera's time" stays with the folder (its astro-id.json
+        """Standalone: "the sky was below the horizon at the camera's time" stays with the folder (its astro-id.toml
         ``clock_warning``) until the offset changes, so a reload or a restart still shows it (findings T01, T02)."""
         from ..session import SessionOptions, save_folder_config
 
@@ -1409,7 +1839,7 @@ class App:
                     "quality": {fp: fr.get("quality") for fp, fr in res.items()},
                     "solved_by_path": {fp: bool(fr.get("solved")) for fp, fr in res.items()},
                     "review": review_rows([p for p in paths if p in res], res),
-                    "time_fit": time_fit(res, opts.offset)}
+                    "time_fit": time_fit(res, opts.offset, self._clock_camera(paths))}
         from ..session import folder_clock
         job.done["folder_clock"] = folder_clock(frames)   # a stopped run keeps the folder clock too (0.8.0)
         if self.grants:   # bug hunt 2, R2-04: a stopped run keeps its clock warning as a finished one does (T02)
@@ -1441,10 +1871,13 @@ class App:
             job.done["quality"] = {fp: fr.get("quality") for fp, fr in job.results.items()}
             job.done["solved_by_path"] = {fp: bool(fr.get("solved")) for fp, fr in job.results.items()}
             job.done["review"] = review_rows(paths, job.results)
-            job.done["time_fit"] = time_fit(job.results, opts.offset)
+            job.done["time_fit"] = time_fit(job.results, opts.offset, self._clock_camera(paths))
             if self.grants:
-                self._keep_clock_warning(paths, job.done["time_fit"], opts.offset)
-                self._keep_run(job, paths)
+                # 0.12.15 Solve again (one photo) or a resume after Stop: the run joins the folder's earlier one first;
+                # when the new photos pin no time the earlier sky fit stays (see _keep_run), and the clock warning
+                # covers every photo of the joined run
+                self._keep_run(job, paths, opts.offset)
+                self._keep_clock_warning(list(job.results) or paths, job.done["time_fit"], opts.offset)
         except Exception as exc:   # surfaced to the page
             log.exception("solve job failed")
             job.error = plain_error(exc)
@@ -1799,7 +2232,7 @@ class App:
 
     def recent(self, _q, _b):
         """``GET api/recent``: the newest 20 loads (folder or album), newest first; a folder entry also says how many
-        of its photos have sky labels saved (``solved``, from the index of the sidecars)."""
+        of its photos are solved (``solved``: step 3's count, ``sources.local.solved_beside_photos``)."""
         out = []
         store = getattr(self._src(), "store", None)
         state = getattr(self._src(), "folder_state", None)
@@ -1818,11 +2251,12 @@ class App:
                 if st is not None:
                     r.update(count=st["count"], site=st["site"], time=st["time"])
                 if st is not None and not st.get("photo"):
-                    # the label files beside photos that still exist (R2-10, P01): the folder's own count
-                    from ..sources.local import _sidecars_beside_photos, is_export_folder
+                    # the photos a load lists whose label file holds sky labels (R2-10, P01; B-L2 0.12.12: the
+                    # same count as step 3, so a failed photo's label file does not count)
+                    from ..sources.local import is_export_folder, solved_beside_photos
                     if is_export_folder(Path(pp)):
                         continue      # an Export folder is not a night (R2-16)
-                    r["solved"] = _sidecars_beside_photos(Path(pp))
+                    r["solved"] = solved_beside_photos(Path(pp), store, self._failed_last(pp))
                 elif store is not None and hasattr(store, "labeled_count"):
                     r["solved"] = store.labeled_count(pp, ANNOTATION_SOURCE)
             out.append(r)
@@ -1847,12 +2281,12 @@ class App:
                      and isinstance(r.get("payload"), dict)), None)
         cal = mine.get("calibration") if isinstance(mine, dict) and isinstance(mine.get("calibration"), dict) else None
         if not mine or not mine.get("items"):   # 0.8.2 owner "photo 2 needs a debug note": no names, still the notes
-            return {"path": path, "labels": None, "calibration": cal}
+            return {"path": path, "labels": None, "calibration": cal, "debug": debug_notes(cal)}
         view = sky_view(b.get("view")) or {}
         lay = screen_layout(mine, view, width, lines=b.get("lines") is not False, scores=b.get("scores") is True)
         img = mine.get("image") if isinstance(mine.get("image"), dict) else {}
         return {"path": path, "labels": lay, "legend": mine.get("legend"),
-                "calibration": mine.get("calibration") if isinstance(mine.get("calibration"), dict) else None,
+                "calibration": cal, "debug": debug_notes(cal),
                 "grade": (mine.get("quality") or {}).get("grade") if isinstance(mine.get("quality"), dict) else None,
                 "image": {"width": img.get("width"), "height": img.get("height")},
                 "groups": [{k: g.get(k) for k in ("id", "label", "default") if k in g}
@@ -2058,6 +2492,7 @@ class App:
               ("GET", "api/annotations"): "annotations", ("POST", "api/count"): "count",
               ("POST", "api/export"): "export", ("GET", "api/export"): "export_state",
               ("POST", "api/restart"): "restart", ("GET", "api/loaded"): "loaded_set",
+              ("POST", "api/photo-info"): "photo_info",
               ("POST", "api/undo"): "undo"}
     BINARY = {("GET", "api/thumb"): "thumb"}
     # only for a source that grants folders (``App.grants``, local folders); 404 for a Facet source

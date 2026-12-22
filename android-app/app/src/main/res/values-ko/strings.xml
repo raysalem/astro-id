@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">astro-id</string>
+    <string name="cd_language">언어</string>
+    <string name="cd_settings">설정</string>
+    <string name="cd_night_mode">적색 야간 시야 모드</string>
+    <string name="cd_sky_photo">밤하늘 사진</string>
+
+    <string name="lang_en">English</string>
+    <string name="lang_fr">Français</string>
+    <string name="lang_es">Español</string>
+    <string name="lang_it">Italiano</string>
+    <string name="lang_de">Deutsch</string>
+    <string name="lang_pt">Português</string>
+    <string name="lang_zh">简体中文</string>
+    <string name="lang_ja">日本語</string>
+    <string name="lang_ko">한국어</string>
+
+    <string name="empty_photo_hint">밤하늘 사진(JPG 또는 RAW)을 고르거나, 촬영하거나, .astro.json 파일을 가져오세요.</string>
+    <string name="action_pick_photo">갤러리</string>
+    <string name="action_take_photo">카메라</string>
+    <string name="action_import_json">JSON 가져오기</string>
+    <string name="action_identify_sky">하늘 식별</string>
+    <string name="action_save">저장</string>
+    <string name="action_cancel">취소</string>
+    <string name="action_test_connection">브리지 연결 테스트</string>
+    <string name="action_use_gps">기기 GPS 사용</string>
+    <string name="action_save_to_gallery">갤러리에 저장</string>
+    <string name="action_share">공유</string>
+
+    <string name="toggle_annotated">주석</string>
+    <string name="toggle_original">원본</string>
+
+    <string name="status_solving">플레이트 솔빙 중…</string>
+    <string name="status_saved_gallery">주석 이미지를 Pictures/astro-id에 저장했습니다</string>
+    <string name="status_bridge_ok">브리지 연결됨, ASTAP 준비 완료</string>
+    <string name="status_bridge_failed">astro-id 브리지에 연결할 수 없습니다</string>
+
+    <string name="mode_sky_solve">밤하늘</string>
+    <string name="mode_moon">달</string>
+
+    <string name="label_site_coords">관측지(위도,경도)</string>
+    <string name="label_clock_offset">시계 오차</string>
+    <string name="label_utc_time">UTC 시간</string>
+    <string name="label_search_objects">천체 필터…</string>
+
+    <string name="server_settings_title">astro-id 브리지 및 표시</string>
+    <string name="server_url_label">브리지 서버 URL</string>
+    <string name="night_vision_label">적색 야간 시야 테마</string>
+
+    <string name="confidence_threshold">신뢰도 %1$d%% 이상 이름만</string>
+    <string name="objects_found_count">천체 %1$d개 표시</string>
+    <string name="solve_time_label">%1$s초 만에 해석</string>
+
+    <string name="group_constellations">별자리</string>
+    <string name="group_deep_sky">메시에 / NGC / IC</string>
+    <string name="group_solar_system">태양, 달 및 행성</string>
+    <string name="group_asterisms">성군</string>
+    <string name="group_stars">별</string>
+
+    <string name="grade_header">프레임 등급: %1$s</string>
+    <string name="grade_metrics">별: %1$d · 초점: %2$s · 궤적: %3$s px</string>
+    <string name="verdict_keep">유지</string>
+    <string name="verdict_review">검토</string>
+    <string name="verdict_reject">거부</string>
+</resources>

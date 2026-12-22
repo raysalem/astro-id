@@ -26,7 +26,7 @@ from scipy.spatial import cKDTree
 from scipy.stats import binom
 
 from . import data
-from .stars import Detections, detect, fwhm_estimate
+from .stars import Detections, detect, detect_bg, fwhm_estimate, refine, smoothed_noise
 
 log = logging.getLogger("astro_id")
 warnings.simplefilter("ignore", FITSFixedWarning)
@@ -669,11 +669,14 @@ def _residuals(w: WCS, det: Detections, cat_idx, det_idx, epoch: float) -> np.nd
     return np.hypot(x - det.x[det_idx], y - det.y[det_idx])
 
 
-def refit(w0: WCS, det: Detections, width: int, height: int, epoch: float, log_: list[str]):
+def refit(w0: WCS, det: Detections, width: int, height: int, epoch: float, log_: list[str], warm: float | None = None):
     """Grow the match from the solved center outwards and fit TAN-SIP over the whole frame.
 
     Each round re-matches with a radius set from the previous fit (about 2.5x its median residual),
     fits, clips 2.5x-median outliers and refits. SIP degree tops out at 4 (5 is unstable on 80+ deg fields).
+
+    ``warm`` (coarse-to-fine): ``w0`` is already a full-frame TAN-SIP fit good to about this many px, so only the
+    full-frame rounds run, with the match radius starting from it.
     """
     half = math.hypot(width, height) / 2
     scale = max(width, height) / 3000.0  # radii are tuned on a ~3000 px wide frame
@@ -690,6 +693,10 @@ def refit(w0: WCS, det: Detections, width: int, height: int, epoch: float, log_:
     ]
     radius = 0.04 * max(width, height)
     cap = radius
+    if warm is not None:   # only the full-frame rounds: the start already holds the corners
+        rounds = [r for r in rounds[1:] if r[0] > 1]
+        cap = 5.0 * scale
+        radius = float(min(cap, max(2.5 * warm, 0.8 * scale)))
     prev_med = np.inf
     ci = dj = np.zeros(0, int)
     for frac, mag, nmax, sip, growth in rounds:
@@ -949,18 +956,159 @@ def limiting_mag_from_zero_point(det: Detections | None, match_xy: np.ndarray,
     return float(min(max(lim, v_max), v_max + LIM_BEYOND_MATCHED))
 
 
+# ---------------------------------------------------------------- solve modes
+SOLVE_MODES = ("full", "fast", "coarse_fine")  # see solve_image and docs/plans/2026-12-15-coarse-fine.md
+FAST_BIN = 2         # fast: the whole solve on a FAST_BIN x FAST_BIN binned work image
+CF_BIN = 2           # coarse-to-fine: the coarse pass (detection, ASTAP, crude fit) on a CF_BIN x CF_BIN binned copy
+CF_MIN_EDGE = 1500   # fast / coarse-to-fine only when the binned long edge keeps at least this many px
+CF_MIN_COARSE = LADDER_MIN_STARS  # coarse-to-fine: fewer coarse detections than this -> full resolution
+CF_MIN_MATCH = 20    # coarse-to-fine: a fit with fewer matched stars (narrow, sparse fields) -> full resolution
+CF_ACCEPT = ("A", "B")  # coarse-to-fine: a fine fit of another grade (C: weak or wrong) -> full resolution
+CF_CAT_MAG = 7.5     # coarse-to-fine: a full-resolution window at each Hipparcos star to this magnitude in view
+#                      (the faintest the refit matches)
+CF_BRIGHT = 200      # coarse-to-fine: ... and at the brightest coarse blobs
+CF_DOWNSTREAM = "merged"  # sol.det for identify: "merged" (fine stars + other coarse blobs) or "full" (one
+#                           full-resolution pass at the chosen scale)
+CF_SCORE_SHARE = 0.75  # coarse-to-fine: scales scoring this share of the best on the coarse pass are refined
+#                       (the full path's rule for the scales it refits)
+
+
+def bin_image(a: np.ndarray, k: int) -> np.ndarray:
+    """Mean of k x k blocks (PIL BOX to w // k x h // k, so ``full_w / width`` maps pixels back as for load_gray)."""
+    h, w = a.shape
+    return np.asarray(Image.fromarray(np.asarray(a, np.float32), mode="F").resize((w // k, h // k), Image.BOX),
+                      dtype=np.float32)
+
+
+def solve_coarse_fine(gray: np.ndarray, exif, reduce: int, epoch: float, attempts: list[str]) -> Solution | None:
+    """Coarse-to-fine solve (plan 2026-12-15-coarse-fine): detect and solve (ASTAP) on a CF_BIN x CF_BIN binned
+    copy and fit it crudely (``refit`` on the coarse stars, corners included); then measure the stars at the work
+    image's own resolution in small windows only (``stars.refine``: the CF_BRIGHT brightest compact coarse blobs and
+    every Hipparcos star to CF_CAT_MAG the crude fit puts in the frame) and run the normal verification
+    (``_verify``) on those, starting from the best crude fit (``refit(warm=...)``: full-frame rounds only). The
+    sources identify reads (``sol.det``) are those stars plus the other coarse blobs (CF_DOWNSTREAM).
+
+    Returns None (the caller then runs the full-resolution path from the start, so a fallback frame gets exactly
+    the full result) when the binned copy is too small, has too few stars or does not solve, no crude fit holds
+    CF_MIN_MATCH stars, or the fine fit has fewer or is not grade A or B (CF_ACCEPT)."""
+    t_start = time.time()
+    full_w, full_h = exif.width, exif.height
+    gh, gw = gray.shape
+    if max(gh, gw) // CF_BIN < CF_MIN_EDGE:
+        attempts.append(f"coarse-fine: work image under {CF_MIN_EDGE * CF_BIN} px, full resolution")
+        return None
+    small = bin_image(gray, CF_BIN)
+    sh, sw = small.shape
+    kx, ky = gw / sw, gh / sh          # work px per coarse px
+    Rw, Rc = full_w / gw, full_w / sw  # full px per work / coarse px
+    cell = max(32, gw // 75)
+    coarse = {sm: detect_bg(small, 5.0, sm / CF_BIN, cell=max(cell, int(10 * sm)) // CF_BIN)
+              for sm in SMOOTH_SCALES}
+    det_c1 = coarse[SMOOTH_SCALES[0]][0]
+    if max(len(c[0]) for c in coarse.values()) < CF_MIN_COARSE:
+        attempts.append("coarse-fine: too few stars on the binned copy, full resolution")
+        return None
+    scale = pixel_scale_deg(exif, full_w, full_h)
+    trail: list[dict] = []
+    w0 = solve_with_astap(small, scale, full_w, full_h, attempts, det_c1, trail)
+    if w0 is None:
+        attempts.append("coarse-fine: no plate solution on the binned copy, full resolution")
+        return None
+    half = math.hypot(full_w, full_h) / 2
+    rad = max(5.0 * max(full_w, full_h) / 3000.0, 10.0)
+    cscore = {sm: len(match(w0, c[0].scaled(Rc), full_w, full_h, 6.0, rad, epoch, 800, 0.35 * half)[0])
+              for sm, c in coarse.items()}
+    top = max(cscore.values())
+    attempts.append("coarse-fine: coarse detect scale " + ", ".join(f"s{k}={v}" for k, v in cscore.items()))
+    # a crude full-frame fit (corners included) on each agreeing scale's coarse stars; the best one is refined
+    crude = None   # (key, scale, WCS, rms)
+    for sm in [k for k, v in cscore.items() if v >= CF_SCORE_SHARE * top and v >= 6]:
+        wc, cci, _, cres = refit(w0, coarse[sm][0].scaled(Rc), full_w, full_h, epoch, [])
+        crms = float(np.sqrt(np.mean(cres ** 2))) if len(cres) else float("nan")
+        attempts.append(f"coarse-fine: s{sm} crude fit {len(cci)} stars, rms {crms:.2f} px")
+        if wc is None or len(cci) < CF_MIN_MATCH:
+            continue
+        if crude is None or -crms > crude[0]:      # the full path's rule among fits of 20+ stars: lowest RMS
+            crude = (-crms, sm, wc, crms)
+    if crude is None:
+        attempts.append(f"coarse-fine: no crude fit of {CF_MIN_MATCH}+ stars, full resolution")
+        return None
+    _, sm, wc, crms = crude
+    dc, bgc = coarse[sm]
+
+    def bg(a0, a1, b0, b1):   # the coarse background map at work pixels (nearest coarse pixel)
+        yi = np.clip(((np.arange(a0, a1) + 0.5) / ky).astype(int), 0, sh - 1)
+        xi = np.clip(((np.arange(b0, b1) + 0.5) / kx).astype(int), 0, sw - 1)
+        return bgc[np.ix_(yi, xi)]
+
+    def bg_at(yy, xx):
+        return bgc[np.clip(((yy + 0.5) / ky).astype(int), 0, sh - 1), np.clip(((xx + 0.5) / kx).astype(int), 0, sw - 1)]
+
+    # the coarse blobs in work px; flux and pixel count as the work image would sum them
+    cw = Detections((dc.x + 0.5) * kx - 0.5, (dc.y + 0.5) * ky - 0.5, dc.flux * kx * ky, dc.peak,
+                    dc.npix * kx * ky, dc.noise, dc.background)
+    psf_w = fwhm_estimate(dc) * kx
+    r = int(math.ceil(max(1.5 * psf_w, 5.0)))
+    # windows at the brightest compact coarse blobs (bright stars, planets) and at every catalog star the refit
+    # can use, placed by the crude fit
+    bright = cw.order()[:CF_BRIGHT]
+    bright = bright[cw.npix[bright] <= math.pi * r * r]
+    _, px, py = _catalog_in_view(wc, full_w, full_h, CF_CAT_MAG, epoch)
+    px, py = (px + 0.5) / Rw - 0.5, (py + 0.5) / Rw - 0.5
+    fd = refine(gray, bg_at, np.r_[cw.x[bright], px], np.r_[cw.y[bright], py], r, sm, smoothed_noise(gray, bg, sm),
+                noise=dc.noise, background=dc.background)
+    attempts.append(f"coarse-fine: s{sm}: {len(bright)} bright blobs + {len(px)} catalog windows -> "
+                    f"{len(fd)} full-resolution stars (of {len(dc)} coarse)")
+    det = fd.scaled(Rw)
+    sol = Solution(False, width=full_w, height=full_h, det=det, psf_px=fwhm_estimate(fd) * Rw, attempts=attempts,
+                   reduce=reduce)
+    sol.trail = trail
+    sol = _verify(sol, [("astap", wc)], {sm: det}, {sm: sol.psf_px}, epoch, attempts, lambda default: default, crms)
+    if not sol.solved or sol.grade not in CF_ACCEPT or sol.matched < CF_MIN_MATCH:
+        attempts.append(f"coarse-fine: fine fit grade {sol.grade}, {sol.matched} stars, full resolution")
+        return None
+    # what identify, the decision trail and stacking read: the full-resolution stars plus the other coarse blobs
+    if CF_DOWNSTREAM == "full":
+        sol.det = detect(gray, sigma=5.0, smooth=sm, cell=max(cell, int(10 * sm))).scaled(Rw)
+    elif len(fd) and len(cw):
+        far = cKDTree(np.c_[fd.x, fd.y]).query(np.c_[cw.x, cw.y])[0] > max(2.0 * psf_w, 3.0)
+        extra = Detections(cw.x[far], cw.y[far], cw.flux[far], cw.peak[far], cw.npix[far], cw.noise,
+                           cw.background).scaled(Rw)
+        sol.det = Detections(np.r_[det.x, extra.x], np.r_[det.y, extra.y], np.r_[det.flux, extra.flux],
+                             np.r_[det.peak, extra.peak], np.r_[det.npix, extra.npix], det.noise, det.background)
+        sol.psf_px = fwhm_estimate(sol.det)   # over all the sources, as the full path measures it
+    sol.lim_mag = limiting_mag(sol.wcs, sol.det, full_w, full_h, epoch, max(2.0, 2.5 * sol.rms_px), sol.match_xy)
+    sol.lim_method = "catalog stars detected" if sol.lim_mag is not None else None
+    if sol.lim_mag is None:
+        sol.lim_mag = limiting_mag_from_zero_point(sol.det, sol.match_xy, sol.match_hip)
+        sol.lim_method = "zero point of the matched stars" if sol.lim_mag is not None else None
+    attempts.append(f"coarse-fine: done in {time.time() - t_start:.1f}s")
+    return sol
+
+
 # ---------------------------------------------------------------- main entry
 def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026.0, source: Path | None = None,
-                raw_crop: tuple[int, int, int, int] | None = None) -> Solution:
+                raw_crop: tuple[int, int, int, int] | None = None, mode: str = "full") -> Solution:
     """Solve ``path`` (whose EXIF/size ``exif`` describes). ``source`` (a RAW twin) supplies the pixels
     instead, cropped by ``raw_crop`` = (left, top, width, height) to the frame of ``path``, so every
-    coordinate stays in ``path``'s pixel space."""
+    coordinate stays in ``path``'s pixel space. ``mode``: ``SOLVE_MODES`` (full resolution, fast, coarse-to-fine)."""
     from .imageio import load_gray
 
     attempts: list[str] = []
     full_w, full_h = exif.width, exif.height
     reduce = reduce_for(full_w, full_h)
     gray = load_gray(source or path, reduce, crop=raw_crop)
+    if mode == "coarse_fine":
+        sol = solve_coarse_fine(gray, exif, reduce, epoch, attempts)
+        if sol is not None:
+            return sol
+    elif mode == "fast":
+        if max(gray.shape) // FAST_BIN >= CF_MIN_EDGE:
+            gray = bin_image(gray, FAST_BIN)
+            reduce *= FAST_BIN
+            attempts.append(f"fast: detection and solve on a {FAST_BIN}x{FAST_BIN} binned copy")
+        else:
+            attempts.append(f"fast: image too small to bin (under {CF_MIN_EDGE * FAST_BIN} px), full resolution")
     R = full_w / gray.shape[1]
     cell = max(32, gray.shape[1] // 75)
     # Several smoothing scales: sharp stars need ~1 px, defocused discs need several px.
@@ -999,22 +1147,31 @@ def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026
             sol.error = failed("no plate solution")
         return sol
 
+    return _verify(sol, candidates, {sm: d.scaled(R) for sm, d in dets.items()},
+                   {sm: fwhm_estimate(d) * R for sm, d in dets.items()}, epoch, attempts, failed)
+
+
+def _verify(sol: Solution, candidates, dets: dict, psfs: dict, epoch: float, attempts: list[str], failed,
+            warm: float | None = None) -> Solution:
+    """Refit each competitive detection scale (``dets``: full-resolution detections per smoothing scale, ``psfs``
+    their star widths in full-resolution px) from the solver's WCS and fill ``sol`` with the best fit, or with the
+    narrow-field check, or an error."""
+    full_w, full_h = sol.width, sol.height
     # Score each detection scale by its center agreement with the first solution, then fully
     # refit the competitive ones and keep the lowest RMS (defocused discs centroid better smoothed).
     half = math.hypot(full_w, full_h) / 2
     rad = max(5.0 * max(full_w, full_h) / 3000.0, 10.0)
     scores = {}
     for sm, d in dets.items():
-        dd = d.scaled(R)
-        scores[sm] = max(len(match(wc, dd, full_w, full_h, 6.0, rad, epoch, 800, 0.35 * half)[0]) for _, wc in candidates)
+        scores[sm] = max(len(match(wc, d, full_w, full_h, 6.0, rad, epoch, 800, 0.35 * half)[0]) for _, wc in candidates)
     attempts.append("detect scale " + ", ".join(f"s{k}={v}" for k, v in scores.items()))
     top = max(scores.values())
     best = None
     for sm in [k for k, v in scores.items() if v >= 0.75 * top and v >= 6]:
-        det = dets[sm].scaled(R)
+        det = dets[sm]
         for solver, wc in candidates:
             sub_log: list[str] = []
-            w, ci, dj, res = refit(wc, det, full_w, full_h, epoch, sub_log)
+            w, ci, dj, res = refit(wc, det, full_w, full_h, epoch, sub_log, warm)
             attempts.extend(f"[s{sm}] {m}" for m in sub_log)
             if w is None or len(ci) < 6:
                 continue
@@ -1025,7 +1182,7 @@ def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026
     if best is not None:
         _, sm, solver, w, ci, dj, res, det = best
         attempts.append(f"chose detect scale s{sm}")
-        sol.det, sol.psf_px, sol.det_smooth = det, fwhm_estimate(dets[sm]) * R, sm
+        sol.det, sol.psf_px, sol.det_smooth = det, psfs[sm], sm
         best = (solver, w, ci, dj, res)
     if best is None or len(best[2]) < 6:
         narrow = None

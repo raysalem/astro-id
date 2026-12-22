@@ -5,7 +5,7 @@
 
 ``<gold dir>`` holds sky photos and one ``<photo>.gold.json`` each (schema in the plan). Each photo is solved the
 way the standalone page solves it (``session.run_session`` with ``astro-id serve``'s defaults; the folder's
-``astro-id.json`` is read by the engine), the saved payload (``sync.annotation_payload``) is filtered per setting
+``astro-id.toml`` is read by the engine), the saved payload (``sync.annotation_payload``) is filtered per setting
 with ``export.settings`` + ``export.visible_items`` (what the viewer draws), and each setting is scored against the
 gold: recall, ``must_not`` names, names with no gold object, position error, centre and field error, and the
 monotonic checks across the sweep. Each metric gets a band against the best run in the history CSV (green, amber,
@@ -478,13 +478,15 @@ def judge_photo(photo: str, gold: dict, per_setting: dict[str, dict], sm: dict, 
 
 # ------------------------------------------------------------------ engine ---
 
-def run_engine(photos: list[Path]) -> dict[str, dict | None]:
-    """Solve the photos as the standalone page does (``astro-id serve`` defaults) and return the payload it saves
-    per photo (``sync.annotation_payload``): None when it did not solve."""
+def run_engine(photos: list[Path], solve_mode: str | None = None) -> dict[str, dict | None]:
+    """Solve the photos as the standalone page does (``astro-id serve`` defaults; ``solve_mode`` as the page's Speed
+    choice, None = the folder's astro-id.toml, else full) and return the payload it saves per photo
+    (``sync.annotation_payload``): None when it did not solve."""
     from astro_id.facet.sync import _UNSET, annotation_payload
     from astro_id.session import SessionOptions, run_session
 
-    opts = SessionOptions(min_confidence=65, no_overlay=True, include_results=True, no_report=True)
+    opts = SessionOptions(min_confidence=65, no_overlay=True, include_results=True, no_report=True,
+                          solve_mode=solve_mode)
     done = run_session([str(p) for p in photos], opts)
     out = {}
     for p in photos:
@@ -845,6 +847,8 @@ def main(argv: list[str] | None = None, engine=run_engine, client=None, out=prin
                     help="fill missing gold solves from Astrometry.net: local (WSL solve-field, default) or web")
     ap.add_argument("--refresh", action="store_true", help="with --astrometry: re-read every photo's solve")
     ap.add_argument("--fetch-only", action="store_true", help="with --astrometry: stop before the engine run")
+    ap.add_argument("--solve-mode", choices=("full", "fast", "coarse_fine"),
+                    help="the engine's speed method (default: the folder's astro-id.toml, else full)")
     a = ap.parse_args(argv)
     gd = a.gold_dir
     if not gd.is_dir():
@@ -865,7 +869,10 @@ def main(argv: list[str] | None = None, engine=run_engine, client=None, out=prin
     history = a.history or gd / "golden-history.csv"
     report = a.report or gd / "golden-report.json"
     settings = make_settings(a.settings)
-    payloads = engine([e["photo_path"] for e in entries])
+    paths = [e["photo_path"] for e in entries]
+    t0 = time.time()
+    payloads = engine(paths, solve_mode=a.solve_mode) if a.solve_mode else engine(paths)
+    took = time.time() - t0
     best = read_best(history)
     photos = evaluate(entries, payloads, settings, best)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -875,8 +882,9 @@ def main(argv: list[str] | None = None, engine=run_engine, client=None, out=prin
     for p in photos:
         out(f"{p['photo']:<{w}}  {p['colour']:<5}  {p['worst']}")
     out(f"{len(photos)} photos, settings {a.settings}: {reds} red, "
-        f"{sum(1 for p in photos if p['colour'] == 'amber')} amber; report {report.name}, history {history.name}")
-    doc = {"run": stamp, "settings": [s["id"] for s in settings], "photos": [
+        f"{sum(1 for p in photos if p['colour'] == 'amber')} amber; report {report.name}, history {history.name}; "
+        f"engine {took:.0f} s" + (f", solve mode {a.solve_mode}" if a.solve_mode else ""))
+    doc = {"run": stamp, "solve_mode": a.solve_mode, "engine_s": round(took, 1), "settings": [s["id"] for s in settings], "photos": [
         {**{k: v for k, v in p.items() if k != "settings"},
          "settings": {sid: strip_private(r) for sid, r in p["settings"].items()}} for p in photos]}
     report.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")

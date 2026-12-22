@@ -3,7 +3,7 @@
 - Photos: image files under the folders the user loaded (``imageio`` extensions, a RAW twin of a JPG is dropped),
   sorted by capture date then name, rows shaped like Facet's. ``path`` is the resolved path with forward slashes.
 - Truth is beside the photo: tags and sky labels in ``<photo>.astro-id.json`` (``localstore``); the database is an
-  index plus the user's albums and recent loads. The site of a folder stays in its ``astro-id.json``.
+  index plus the user's albums and recent loads. The site of a folder stays in its ``astro-id.toml``.
 - Safety: the page server is the boundary (loopback plus a secret URL); this source adds a guard so a page bug or
   a crafted path cannot reach outside the folders the user chose. Only ``allow_root(path)`` grants a folder (or one
   image); every read, thumbnail and write needs its path inside a granted root, else a 403 ``FacetError`` (``photo``
@@ -16,9 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
 import logging
-import math
 import os
 import re
 import threading
@@ -29,9 +27,10 @@ from pathlib import Path
 from PIL import ExifTags, Image
 
 from .. import config as cfgmod
-from ..imageio import DIRECT_EXT, RAW_EXT, load_rgb_preview, select_inputs
+from .. import photoinfo
+from ..imageio import DIRECT_EXT, RAW_EXT, camera_name, exif_gps, load_rgb_preview, select_inputs
 from .base import FacetError
-from .localstore import LIBRARY, LocalStore, load_sidecar, sidecar_path, sidecar_stamp, write_atomic, write_sidecar
+from .localstore import LIBRARY, LocalStore, load_sidecar, sidecar_path, sidecar_stamp, write_sidecar
 
 log = logging.getLogger("astro_id.sources.local")
 
@@ -96,27 +95,8 @@ def _dir_writable(folder: Path) -> bool:
 
 
 def _gps(ex) -> list | None:
-    """EXIF GPS IFD -> [lat, lon] or [lat, lon, elev_m]; None when absent, (0, 0) or unreadable."""
-    try:
-        g = ex.get_ifd(ExifTags.IFD.GPSInfo) if ex else {}
-        if not g or 2 not in g or 4 not in g or not g.get(1) or not g.get(3):
-            return None                     # no N/S or E/W: the hemisphere is not guessed
-
-        def deg(v, ref):
-            d, m, s = (float(x) for x in v)
-            out = d + m / 60 + s / 3600
-            return -out if str(ref or "").strip("\x00 ").upper() in ("S", "W") else out
-        lat, lon = deg(g[2], g.get(1)), deg(g[4], g.get(3))
-        if not (-90 <= lat <= 90 and -180 <= lon <= 180) or (lat == 0 and lon == 0):
-            return None
-        out = [round(lat, 6), round(lon, 6)]
-        if 6 in g:
-            alt = float(g[6])
-            if math.isfinite(alt):
-                out.append(round(-alt if g.get(5) in (1, b"\x01") else alt, 1))
-        return out
-    except Exception:
-        return None
+    """EXIF GPS IFD -> [lat, lon] or [lat, lon, elev_m] (``imageio.exif_gps``, 0.13.0: one reader for the engine too)."""
+    return exif_gps(ex)
 
 
 def _num(v) -> float | None:
@@ -133,7 +113,8 @@ def _num(v) -> float | None:
 def _capture_exif(path: Path) -> tuple[str | None, list | None, float | None, dict]:
     """EXIF capture time as Facet's naive ``YYYY:MM:DD HH:MM:SS`` (Pillow only, also for most RAW), the GPS
     position the camera or phone recorded, the exposure time in seconds, and the other shot settings
-    ``{iso, focal_mm, f}`` (0.5.0, columns of the photo list); each None or left out when absent."""
+    ``{iso, focal_mm, f}`` (0.5.0, columns of the photo list) plus ``camera`` (0.12.19, ``imageio.camera_name``);
+    each None or left out when absent."""
     try:
         with Image.open(path) as im:
             ex = im.getexif()
@@ -142,10 +123,13 @@ def _capture_exif(path: Path) -> tuple[str | None, list | None, float | None, di
             gps = _gps(ex)
             exp = sub.get(33434)
             shot = {k: _num(sub.get(t)) for k, t in (("iso", 34855), ("focal_mm", 37386), ("f", 33437))}
+            cam = camera_name(ex.get(271), ex.get(272)) if ex else None
     except Exception:
         return None, None, None, {}
     exposure = _num(exp)
     shot = {k: (round(v) if k == "iso" else round(v, 1)) for k, v in shot.items() if v}
+    if cam:
+        shot["camera"] = cam     # 0.12.19: kept with the shot settings (the clock offset is per camera)
     if not raw:
         return None, gps, exposure, shot
     try:
@@ -177,13 +161,49 @@ def _photos_below(d: Path, depth: int = 4, budget: int = 2000) -> int:
     return n
 
 
-def _sidecars_beside_photos(d: Path) -> int:
-    """How many photos directly in ``d`` have their ``<photo>.astro-id.json`` beside them: the sidecar is the truth
-    (a copied-in night, or a lost index, still counts); a leftover file of a deleted photo does not."""
-    tail = ".astro-id.json"
+SKY_SOURCE = "astro-id"   # the annotation source of astro-id's sky labels (``facet.sync.ANNOTATION_SOURCE``)
+
+
+def listed_photos(d: Path) -> list[Path]:
+    """The photos a load of folder ``d`` lists: directly in it, not hidden, one per stem (``select_inputs``: a JPG
+    beats its RAW twin). Raises OSError when the folder cannot be read."""
+    found = [d / f for f in sorted(os.listdir(d))
+             if not f.startswith(".") and Path(f).suffix.lower() in IMAGE_EXT and (d / f).is_file()]
+    return select_inputs(found)
+
+
+def _sync_index(store: LocalStore, p: Path) -> None:
+    """Make the database index of photo ``p`` agree with its sidecar (the sidecar wins); a sidecar whose stamp did
+    not change is not read again."""
+    k, stamp = _key(p), sidecar_stamp(p)
+    if store.indexed_stamp(k) != stamp:
+        doc, problem = load_sidecar(p) if stamp else (None, None)
+        store.index_sidecar(k, stamp, doc, problem)
+
+
+def has_sky_labels(p: Path, store: LocalStore | None = None) -> bool:
+    """Is photo ``p`` solved: does its sidecar hold astro-id's sky labels (the ``astro-id`` annotation payload, which
+    a save writes only for a solved frame)? A sidecar with only the "plate-solve failed" status tag is not.
+    ``store``: through its index (the step 3 rows read the same index), else the sidecar is read."""
+    if not sidecar_stamp(p):
+        return False
+    if store is None:
+        doc = load_sidecar(p)[0]
+        return isinstance(((doc or {}).get("annotations") or {}).get(SKY_SOURCE), dict)
+    p = p.resolve()
+    _sync_index(store, p)
+    return any(r.get("source") == SKY_SOURCE and isinstance(r.get("payload"), dict)
+               for r in store.annotations(_key(p)))
+
+
+def solved_beside_photos(d: Path, store: LocalStore | None = None, failed: set[str] | frozenset = frozenset()) -> int:
+    """B-L2 (0.12.12): how many of the photos a load of ``d`` lists are solved, the same count as step 3's
+    "k / n solved": a photo is solved when its sidecar holds sky labels (:func:`has_sky_labels`) and its latest solve
+    did not fail (``failed``: the resolved paths the folder's last run did not solve; their sidecar may still hold an
+    earlier solve's labels, which a failed photo never overwrites). A leftover sidecar of a deleted photo and the
+    sidecar of a RAW whose JPG is listed do not count either (the recents line said "9 of 9" for 6 / 9)."""
     try:
-        return sum(1 for f in d.iterdir() if f.name.endswith(tail) and f.is_file()
-                   and (d / f.name[: -len(tail)]).is_file())
+        return sum(1 for p in listed_photos(d) if _key(p.resolve()) not in failed and has_sky_labels(p, store))
     except OSError:
         return 0
 
@@ -309,7 +329,7 @@ class LocalSource:
     @staticmethod
     def folder_state(folder: str | Path) -> dict | None:
         """What a folder holds now, read from disk (no grant needed: it is only counted, never listed or read):
-        ``count`` photos directly in it (as a load would count them), whether its own ``astro-id.json`` has a
+        ``count`` photos directly in it (as a load would count them), whether its own ``astro-id.toml`` has a
         ``site`` and a ``clock_offset``. A single photo (loaded by itself) is ``{"count": 1, "photo": True}``. None
         when it is gone (moved or deleted)."""
         base = Path(folder)
@@ -319,19 +339,19 @@ class LocalSource:
                         if base.suffix.lower() in IMAGE_EXT else None)
             if not base.is_dir():
                 return None
-            found = [base / f for f in sorted(os.listdir(base))
-                     if not f.startswith(".") and Path(f).suffix.lower() in IMAGE_EXT and (base / f).is_file()]
+            n = len(listed_photos(base))
         except OSError:
             return None
         cfg = cfgmod.load_config(cfgmod.find_config(base))
-        return {"count": len(select_inputs(found)), "site": cfgmod.site_from_dict(cfg.get("site")) is not None,
+        return {"count": n, "site": cfgmod.site_from_dict(cfg.get("site")) is not None,
                 "time": "clock_offset" in cfg, "setup": bool(cfg)}
 
-    def subfolders(self, folder: str | Path, limit: int = 20) -> list[dict]:
-        """The folders directly below ``folder`` that hold photos or their own ``astro-id.json`` (nights kept one per
+    def subfolders(self, folder: str | Path, limit: int = 20, failed_in=None) -> list[dict]:
+        """The folders directly below ``folder`` that hold photos or their own ``astro-id.toml`` (nights kept one per
         subfolder), by name: ``[{name, path, count, setup, solved}]``. Export folders (``<name>-annotated`` beside
         ``<name>``) and hidden ones are left out. Used to point from a parent folder to its nights; never loaded
-        (findings H01, H02)."""
+        (findings H01, H02). ``failed_in(folder) -> set``: the photos whose latest solve failed
+        (:func:`solved_beside_photos`)."""
         base = Path(folder)
         out = []
         try:
@@ -350,7 +370,9 @@ class LocalSource:
                 continue
             key = d.resolve().as_posix()
             out.append({"name": d.name, "path": key, "count": st["count"], "setup": st["setup"],
-                        "solved": _sidecars_beside_photos(d), "below": below})
+                        "solved": solved_beside_photos(d, getattr(self, "store", None),
+                                                     failed_in(key) if failed_in else frozenset()),
+                        "below": below})
             if len(out) >= limit:
                 break
         return out
@@ -373,13 +395,10 @@ class LocalSource:
 
     def _sync_index(self, p: Path) -> None:
         """Make the database index agree with the sidecar (the sidecar wins)."""
-        k, stamp = _key(p), sidecar_stamp(p)
-        if self.store.indexed_stamp(k) != stamp:
-            doc, problem = load_sidecar(p) if stamp else (None, None)
-            self.store.index_sidecar(k, stamp, doc, problem)
+        _sync_index(self.store, p)
 
     def _config_for(self, p: Path, cache: dict) -> Path | None:
-        """The ``astro-id.json`` the engine would use for ``p``: the one in ``p``'s own folder (``find_config``; parents
+        """The ``astro-id.toml`` the engine would use for ``p``: the one in ``p``'s own folder (``find_config``; parents
         are never searched), the same file the engine reads."""
         d = p.parent
         if d not in cache:
@@ -387,7 +406,7 @@ class LocalSource:
         return cache[d]
 
     def _site(self, p: Path, cache: dict) -> tuple[float, float] | None:
-        """The site the engine would solve ``p`` with: the ``site`` of the ``astro-id.json`` in ``p``'s folder, or
+        """The site the engine would solve ``p`` with: the ``site`` of the ``astro-id.toml`` in ``p``'s folder, or
         nothing."""
         f = self._config_for(p, cache)
         site = cfgmod.site_from_dict(cfgmod.load_config(f).get("site")) if f else None
@@ -396,15 +415,28 @@ class LocalSource:
     def _row(self, p: Path, cache: dict | None = None) -> dict:
         self._sync_index(p)
         k = _key(p)
-        site = self._site(p, {} if cache is None else cache)
+        cache = {} if cache is None else cache
+        site = self._site(p, cache)
         date, gps = self._exif(p)
+        # 0.12.19 (owner 2026-12-18: the side panel said "no site" for a photo that carries GPS): a photo's own EXIF
+        # GPS is its site; the folder's site fills only photos without one. 0.13.0: by the solve's one rule
+        # (photoinfo.list_site): the photo's astro-id.toml or [photos] site, its XMP GPS, its EXIF GPS, the folder's.
+        # gps_manually_set 1 = the folder's site; ``site_rule`` says which
+        f = self._config_for(p, cache)
+        if ("cfg", f) not in cache:
+            cache[("cfg", f)] = cfgmod.load_config(f) if f else {}
+        cfg = cache[("cfg", f)]
+        pos, rule = photoinfo.list_site(p, cfg, gps, site)
         row = {"path": k, "filename": p.name, "date_taken": date, "date_manually_set": 0,
-               "category": "astro", "gps_latitude": site[0] if site else None,
-               "gps_longitude": site[1] if site else None, "gps_manually_set": 1 if site else 0,
+               "category": "astro", "gps_latitude": pos[0] if pos else None,
+               "gps_longitude": pos[1] if pos else None, "gps_manually_set": 1 if rule == "folder" else 0,
+               "site_rule": rule,
                "manual_tags": self.store.tags(k), "album_tags": [], "tags": [],
-               # where the photo itself says it was taken (a phone records it): offered on the page, never used
-               # by the solve until it is saved as the folder's site
+               # where the photo itself says it was taken ([lat, lon] or [lat, lon, elev_m]): its site for the solve
+               # (with its elevation), and the page still offers it as the folder's site for the other photos
                "photo_gps": gps,
+               # the camera that took it (EXIF Make + Model), for the per-camera clock offset (0.12.19)
+               "camera": self.store.cached_camera(k),
                # the exposure time (s): a daytime shutter speed marks a photo as not a night-sky photo (0.4.0)
                "exposure_s": self.store.cached_exposure(k),
                # ISO, focal length (mm) and f-number: columns of the photo list, sortable (0.5.0)
@@ -636,7 +668,7 @@ class LocalSource:
     def set_location(self, lat: float, lon: float, *, path_prefix: str | None = None, album_id: int | None = None,
                      overwrite: bool = False, dry_run: bool = False) -> dict:
         """One site for a whole folder or album, never written outside what was chosen. Per changed photo the target
-        is the ``astro-id.json`` in the photo's own folder (the file the engine reads; parents are never searched),
+        is the ``astro-id.toml`` in the photo's own folder (the file the engine reads; parents are never searched),
         created if missing. A photo that already has a site is skipped unless ``overwrite``. Every target must be
         inside a granted folder (a single-file root has none): checked, 403, before anything is written."""
         if (path_prefix is None) == (album_id is None):
@@ -672,7 +704,7 @@ class LocalSource:
             moved.add(fk)
             near = self._config_for(p, cache)
             # the photo's own folder's file (the one the solve reads), new if it has none
-            target = near if near is not None else p.parent / cfgmod.CONFIG_NAME
+            target = (near if near is not None else p.parent / cfgmod.CONFIG_NAME).with_name(cfgmod.CONFIG_NAME)
             if not self._dir_allowed(target.parent):
                 raise FacetError("the folder of this photo was not chosen, only the photo; choose the folder to set "
                                  "its location", 403)
@@ -681,13 +713,15 @@ class LocalSource:
         if not dry_run:
             with self._lock:
                 for t in targets.values():
-                    cfg = cfgmod.load_config(t) if t.is_file() else {}
+                    cfg = cfgmod.load_config(cfgmod.find_config(t.parent))
                     site = {k: v for k, v in (cfg.get("site") or {}).items() if k == "name"}
                     cfg["site"] = {**site, "lat": lat, "lon": lon}
                     try:
-                        write_atomic(t, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+                        cfgmod.write_config(t, cfg)
                     except OSError:
                         raise FacetError("this folder is read-only, so the location was not saved", 403) from None
+                    except ValueError as exc:   # the folder's astro-id.toml has an error: never overwritten
+                        raise FacetError(str(exc), 409) from None
         return {"scope": scope, "latitude": lat, "longitude": lon, "overwrite": bool(overwrite),
                 "dry_run": bool(dry_run), "changed": changed, "skipped": skipped,
                 "kept_folders": sorted(held - moved)}   # every photo of these keeps its own site: nothing may be written there

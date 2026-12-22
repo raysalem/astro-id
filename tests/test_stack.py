@@ -107,7 +107,7 @@ def test_sequence_representative_and_copies(seq_dir, monkeypatch, capsys, tmp_pa
         return T.perturbed(*a)
 
     monkeypatch.setattr(solve, "solve_with_astap", astap)
-    r = _solve(capsys, seq_dir, tmp_path / "o")
+    r = _solve(capsys, seq_dir, tmp_path / "o", "--stack-mode", "representative")
     T._check_contract({"contract": 1, "results": list(r.values())})
     rep = r["SEQ0002.JPG"]
     assert rep["solver"] == "astap" and rep["stack_of"] is None
@@ -148,6 +148,20 @@ def test_repointed_frame_in_sequence_is_solved_alone(tmp_path, monkeypatch, caps
     T.render(d / "RP0002.JPG", "2026:11:08 05:15:40", (0.0, 0.0), 10.0)
     T.render(d / "RP0003.JPG", "2026:11:08 05:16:20", (400.0, 150.0), 10.0)  # re-pointed by ~9 deg
     monkeypatch.setattr(solve, "solve_with_astap", T.perturbed)
-    r = _solve(capsys, d, tmp_path / "o", "--no-overlay")
+    r = _solve(capsys, d, tmp_path / "o", "--stack-mode", "representative", "--no-overlay")
     assert r["RP0001.JPG"]["solver"] == "stack-copy"
     assert r["RP0003.JPG"]["solver"] != "stack-copy" and r["RP0003.JPG"]["stack_of"] is None
+
+
+def test_default_solves_every_frame_on_its_own(seq_dir, monkeypatch, capsys, tmp_path):
+    """Owner 2026-12-16: single-photo processing by default; no frame reuses another's solve."""
+    calls = []
+
+    def astap(*a):
+        calls.append(1)
+        return T.perturbed(*a)
+
+    monkeypatch.setattr(solve, "solve_with_astap", astap)
+    r = _solve(capsys, seq_dir, tmp_path / "o", "--no-overlay")
+    assert all(x["solver"] != "stack-copy" and x["stack_of"] is None for x in r.values())
+    assert len(calls) == len(r)

@@ -9,27 +9,152 @@ astro-id solve <file-or-folder> [--min-confidence 65] [--offset +2559d11h08m]
                [--time ISO8601 [--timezone IANA]]
                [--time-tolerance 15m] [--site lat,lon[,elev_m]]
                [--overlay-dir DIR] [--json] [--no-overlay] [--no-fallback] [--no-results-file]
-astro-id site <folder>          # interactive: Google Maps pin -> astro-id.json
+astro-id site <folder>          # interactive: Google Maps pin -> astro-id.toml
 ```
 
-- Flags override the `astro-id.json` in each photo's own folder (parent folders are never searched).
+- Flags override the `astro-id.toml` (or an older `astro-id.json`) in each photo's own folder (parent folders are never searched), and a photo's own `<photo>.astro-id.toml` overrides the folder's for that photo.
 - `--json`: print ONE JSON document to stdout: `{"contract": 1, "results": [<frame>, ...]}`. All logging goes to stderr.
 - Exit code 0 when the run completed (even if some frames failed to solve); non-zero only for usage/environment errors.
 - Inputs: JPG/JPEG/TIF/PNG directly; RAW (ARW, CR2, CR3, NEF, DNG...) is mapped to its same-stem JPG when present, otherwise decoded.
 
-## `astro-id.json` (per photo folder, never in the repo)
+## Folder and photo info files (never in the repo)
 
-```json
-{
-  "clock_offset": "+2559d11h08m",
-  "time_tolerance_min": 15,
-  "timezone": "America/Los_Angeles",
-  "site": {"name": "Tierra del Sol", "lat": 32.6064, "lon": -116.3239, "elev_m": 1100}
-}
+`astro-id.toml` per photo folder and `<photo>.astro-id.toml` per photo.
+
+0.13.1 (2026-12-21, plan 2026-12-21-facet-camera-time; non-breaking): Facet mode asks Facet for `date_taken_camera` and
+`time_correction` / `time_correction_seconds` (or the former `time_offset`); a Facet that refuses them is asked again
+without, as before. A corrected Facet date is the session hint `time` (rule `hint`, text "Facet's corrected time");
+the hint also carries `camera_time` and `time_correction` for display, and the photo row gains `date_taken_camera` and
+`time_correction` only when Facet corrected the time. Nothing is written to Facet.
+
+0.13.0 (2026-12-20, plan 2026-12-20-photo-notes; owner: "let astro id support both one file per image and one file
+per folder! can be auto read"). Both optional, both plain TOML read with Python's `tomllib`, written by astro-id's own
+writer (`astro_id/folderfile.py`), which keeps a fixed header comment and drops other comments.
+
+Folder file, `astro-id.toml` beside the photos (add-on mode: in the folder's data-home entry):
+
+```toml
+# astro-id folder info. Optional: only used to name the Sun, Moon and planets.
+# Stars, constellations and deep-sky objects are named without any of it.
+#
+# [folder]          for every photo in this folder
+# [settings]        what the astro-id page saved (solve mode, labels, export ...)
+# [photos."name"]   one photo (a file "<photo>.astro-id.toml" beside the photo wins over it)
+#
+# Time used, first that applies: the photo's own file or [photos] time > XMP sidecar time >
+# camera time + clock_offset > camera time as is > dated from the planets > this computer's clock.
+# A real time for one photo goes under [photos."name"] (time = "...") or in its own file.
+# Site used: the photo's own file or [photos] site > XMP sidecar GPS > the photo's GPS > folder site > none.
+# Zone of every time of a photo: its own timezone > the camera's EXIF offset > folder timezone > the site's zone.
+#
+# You can edit this file in any text editor. astro-id rewrites it when it saves:
+# this header stays, other comments you add are not kept.
+
+[folder]
+notes = "Desert trip, new moon"
+site = { lat = 32.6, lon = -116.3, elev_m = 1100 }   # lat, lon in degrees, elev_m in metres
+timezone = "America/Los_Angeles"   # the zone the camera clock was set to (IANA name, UTC or +hh:mm); the camera's EXIF offset wins
+clock_offset = "+3m"   # camera clock error added to every photo's camera time; "" = the clock was right
+clock_camera = "NIKON D5500"   # the camera the clock correction is for (EXIF Make + Model)
+
+[settings]
+time_tolerance_min = 15
+solve_mode = "full"
+
+[photos."IMG_0102.JPG"]
+notes = "Jupiter and moons, 300mm"
+time = "2026-08-14T23:30:01-07:00"
 ```
-`clock_offset` is added to EXIF `DateTimeOriginal` (camera local time) to get true local time in `timezone`.
+
+- In code it is one flat dict (`config.load_config`): the `[folder]` keys (`notes`, `site`, `timezone`,
+  `clock_offset`, `clock_camera`) and the `[settings]` keys at the top level, `[photos]` under `photos` (keys match
+  the file name case-insensitively; each entry takes the per-photo keys below). `[folder]` wins over a duplicate in
+  `[settings]`. A dict setting is written as a `[settings.<key>]` sub-table; `None` drops a key.
+- `clock_offset` is added to EXIF `DateTimeOriginal` (camera local time) to get true local time in `timezone`;
+  `""` = "the clock was right" (still a stated offset, `time_source` `"config"`). There is no folder `time` key: the
+  page's **Real time** box computes and saves `clock_offset`; a real time for one photo is a `[photos]` or per-photo `time`.
+- Migration: with no `astro-id.toml`, an `astro-id.json` in the same place is read. The first write writes
+  `astro-id.toml`, then renames the JSON to `astro-id.json.bak` (never over an existing .bak; a failed rename is
+  logged). When both exist the TOML wins and a JSON newer than it is logged as ignored.
+- A TOML file that does not parse is never overwritten: `config.read_config` raises, `load_config` returns `{}` and
+  logs; writers (`config.write_config`, `api/save-config`, `api/photo-info`) refuse with the parse error, and
+  `api/folder-config` returns it as `problem`. Writes are atomic; `config.update_config`, `session.save_folder_config`
+  and `api/photo-info` hold one lock over the read, change and write.
+
+Photo file, `<photo file name>.astro-id.toml` beside the photo (never the results sidecar `<photo>.astro-id.json`;
+never listed as a photo):
+
+```toml
+# astro-id info for one photo. Optional: only used to name the Sun, Moon and planets.
+# It wins over the folder's astro-id.toml for this photo.
+#
+# time          the real time the photo was taken (with +hh:mm, or read in timezone / the site's zone)
+# clock_offset  or: the camera clock error for this photo, added to camera_time (never both)
+# camera_time   the camera's own time, copied from the photo for reference; astro-id does not read it back
+#
+# You can edit this file in any text editor. astro-id rewrites it when it saves:
+# this header stays, other comments you add are not kept.
+
+notes = "Jupiter and moons, 300mm"
+camera_time = "2026-08-14T23:27:01"   # from the camera, for reference
+time = "2026-08-14T23:30:01-07:00"   # the real time
+site = { lat = 32.6, lon = -116.3 }   # lat, lon in degrees, elev_m in metres
+```
+
+Keys: `notes`, `time` (ISO 8601; with an offset used as is, naive = read in the photo's zone), `clock_offset` (never
+with `time`), `timezone`, `site` (`lat`, `lon`, optional `elev_m`), `camera_time` (a copy of the EXIF time for the
+reader; never read back). A damaged photo file is reported (`info.problem`) and ignored.
+
+XMP sidecar, read only (`<photo>.JPG.xmp` before `<photo>.xmp`; DOCTYPE refused; 2 MB cap): `exif:DateTimeOriginal`
+(else `photoshop:DateCreated`, 0.13.2: only in a sidecar Facet wrote (`facet:DateState` or `facet:CameraDateTimeOriginal`) and only as a full date and time that is not midnight; a date alone is never a time) counts as a real time only when it is at least 2 s from the EXIF wall time or the photo has no EXIF time (an XMP time
+that only adds a zone gives the zone); `exif:GPSLatitude`/`GPSLongitude`/`GPSAltitude` (degrees-minutes or decimal);
+`dc:description` (shown as notes, read only). 0.13.1, Facet branch `wip/time-correction` (PLUGIN_BOUNDARY v0.6.10): a
+sidecar with `facet:DateState` = `set` makes `exif:DateTimeOriginal` a real time whatever the EXIF holds (the 2 s test
+is skipped), rule `xmp`, but only while `exif:DateTimeOriginal - facet:CameraDateTimeOriginal` still equals the stated
+correction within 2 s (0.13.2; else `info.xmp.stale` and it is a plain XMP time); `facet:CameraDateTimeOriginal` and
+`facet:TimeCorrection` (`facet:TimeCorrectionSeconds` wins when present; the v0.6.10 name `facet:TimeOffset` is not
+read since 0.13.2) are read for display (`api/photo-info` `info.xmp`: `corrected`, `stale`, `camera_time`,
+`correction`). Facet times are naive local wall time: resolved in the photo's one zone (below), never as UTC. An older Facet export writes none of these and reads exactly as before.
+
+Precedence, one rule (`config.resolve(..., photo=, exif=, hint_time=, hint_site=)`):
+
+| | First found wins | `time_rule` / `site_rule` |
+|---|---|---|
+| time | `--time` > photo file > folder `[photos]` > hint (Facet's corrected date, session `--hint-time`) > XMP time > EXIF + clock offset (photo's own `clock_offset` > `--offset` > folder, if `clock_camera` matches) > EXIF as is > dated from the planets > PC clock | `flag`, `photo_file`, `folder_photo`, `hint`, `xmp`, `exif_offset`, `exif`, `sky`, `clock` |
+| site | `--site` > photo file > folder `[photos]` > hint (Facet's GPS, session `--hint-site`) > XMP GPS > EXIF GPS > folder `site` > none | `flag`, `photo_file`, `folder_photo`, `hint`, `xmp`, `exif_gps`, `folder`; `null` = no site |
+| zone (0.13.2: one per photo, used for every wall time of it: the set time, `[photos]`, Facet's date, XMP, EXIF) | the set time's own offset > `--timezone` > the photo's own `timezone` (photo file, `[photos]`) > EXIF OffsetTimeOriginal / OffsetTime > folder `timezone` (the zone the camera clock was set to) > the XMP copy's zone > the site's zone > system | `zone_rule`: `time`, `flag`, `photo_file`, `folder_photo`, `exif`, `folder`, `xmp`, `site`, `null` (= this PC); the time step's `zone_rule`, `zone_source` |
+
+`time_source` keeps its values: `photo_file`, `folder_photo`, `hint` and `xmp` are `"facet"` (a set time, trusted);
+`exif_offset` is `"config"`; `exif`, `sky`, `clock` as before. Nothing is looked up online for an elevation (0.13.2:
+a `--site` without one is at 0 m). A `timezone` is an IANA name, `UTC` or a fixed offset (`+02:00`, `UTC-7`).
+
+A wall time that does not exist in the zone (the hour the clocks skip) is read one hour later; one that exists twice
+(the hour they repeat) is the first. Either adds a frame warning and `zone_note` (`gap` | `fold`) to the time step and
+the `capture` block (0.13.2).
 
 ## Frame result
+
+### `capture` (0.13.2, non-breaking)
+
+The time, zone and site the frame was really solved with, and the rule behind each (`astro_id/capture.py`); the
+same object goes to Facet in the annotation payload beside `quality` (ANNOTATIONS.md). `null` when the frame failed
+before its time was set up.
+
+```json
+"capture": {"time_utc": "2026-11-08T13:15:00Z", "utc_offset_min": -480, "zone": "America/Los_Angeles",
+            "time_rule": "exif_offset", "zone_rule": "folder", "camera_time": "2026-11-08T05:12:00",
+            "correction_s": 180, "tolerance_min": 15, "confirmed": true, "site_rule": "folder"}
+```
+
+- `time_utc` the instant used (`null` without one); `utc_offset_min` and `zone` (an IANA name, else `+hh:mm`) the
+  zone it was read in; `time_rule` / `zone_rule` / `site_rule` as in the precedence table (`time_rule` adds `sky` and
+  `clock`); `camera_time` the EXIF wall time; `correction_s` = time used minus camera time in wall-clock seconds
+  (`null` for a sky date or the PC clock); `confirmed` = a set time or camera time + a stated clock offset (the
+  clock identify trusts); `zone_note` (`gap` | `fold`) only when the wall time is not one instant.
+- `site` `{lat, lon, elev_m}` only when the folder opts in (`share_site = true` in its `astro-id.toml`; default off,
+  privacy). Without it the block names the rule only, and the payload sent to Facet carries the site step of
+  `calibration.steps` without its `lat`, `lon`, `elev_m` (`sync.calibration(keep_site=False)`); the standalone
+  sidecar on this computer keeps them for the viewer.
 
 ```json
 {
@@ -42,7 +167,7 @@ astro-id site <folder>          # interactive: Google Maps pin -> astro-id.json
   "center_ra_deg": 300.1, "center_dec_deg": 40.2, "fov_deg": [84.0, 62.0],
   "true_time": "2026-11-07T20:34:00-08:00",
   "time_tolerance_min": 15,
-  "time_source": "config" | "exif" | "facet",
+  "time_source": "config" | "exif" | "facet" | "sky" | "clock",
   "best_fit_time": "2026-11-07T20:36:00-08:00" | null,
   "time_flag": null | "best_fit_outside_tolerance",
   "overlay": "C:/abs/path/astro-annotated/DSC07610_astro.jpg" | null,
@@ -62,17 +187,43 @@ astro-id site <folder>          # interactive: Google Maps pin -> astro-id.json
 
 - `objects` lists EVERY identified object, all tiers; the consumer filters by `--min-confidence`.
 - `tag` is already lowercase, no comma, ≤ 64 chars.
-- `confidence` is an integer 0–100. Tiers: high ≥ 80, likely ≥ 65, candidate < 65 (the tier boundaries are fixed; `--min-confidence` only moves the tag cut).
+- `confidence` is an integer 0–100: **how visible the object is in this photo** (since 0.12.16; see "Confidence = visibility" below). Tiers: high ≥ 80, likely ≥ 65, candidate < 65 (the tier boundaries are fixed; `--min-confidence` only moves the tag cut). A tier is visibility only; it does not mean taggable: a held body can read `tier: "high"` with `taggable: false`.
 - `x`, `y` are pixels in the full-resolution source image (origin top-left); `null` for constellations.
 - Unsolved frame: `solved: false`, `objects: []`, `error` set.
 
 A stub with realistic values lives at `tests/fixtures/contract_stub.json`.
 
+### Confidence = visibility; plate accuracy is separate (0.12.16, 2026-12-18)
+
+Owner: "we are mixing two things: plating accuracy vs object identification by a human eye, or sufficient pixels
+and/or light pollution." Rule: **Solve check = how accurate the plate is; confidence = how visible the object is in
+this photo.** Plate accuracy is never multiplied into `confidence`.
+
+- `confidence` = 100 x detectability x margin, capped at 100; at most 79 when the photo does not detect the object at
+  its spot (predicted only). The solve grade, the fit error at the object and the clock and site are no longer in it.
+  A solve with no A/B/C grade names nothing (all 0).
+- Plate accuracy per frame: `grade`, `stars`, `rms_px`, `solve_trust`, `solve_check` (unchanged).
+- `objects[].position_err_px` (new, additive): plate accuracy at that object, pixels, 1 decimal: how far its label may
+  sit from it (local fit error; for bodies also their motion over the clock tolerance and, without a site, the Moon's
+  parallax; a stack copy adds its registration error). Absent for constellations and asterisms.
+- `objects[].held` (new, additive): `"clock"` on a Sun, Moon or planet whose place rests on a clock that is not
+  confirmed (`time_source` `exif` or `clock`, or a `time_hint`), unless the photo shows a bright planet on its own
+  source or a clock or date fit placed it. A held object has `taggable: false`; its `confidence` is still its
+  visibility. Annotation items carry `held` too, and the overlay and export draw a held object gray.
+- Tags: a consumer still tags `taggable && confidence >= min_confidence`. At the default cut 65 nothing is tagged that
+  was not before for an unconfirmed clock (the old 64 cap). Below 65 a body on an unconfirmed clock is no longer
+  tagged (it was at 64 or under). Above 70 or 79 a Moon or planet without a site can now be tagged (the 70/79 caps
+  are gone). Grade-C frames read higher (no 0.75 factor); grade-A frames change only by the removed position factor.
+- The horizon margin stays in `confidence` (low sky is dimmer and behind trees) and is applied only with a confirmed
+  time and site.
+- CSV: `position_err_px` and `held` are new last columns; `taggable` is false for a held object.
+
+
 ## v1 additions (non-breaking, Facet as source of truth)
 
-- `--time <ISO-8601>` (single file only; a folder is a usage error, exit 2): the true local time of that frame, overriding EXIF + offset. With an offset (`2026-11-07T20:34:00-08:00`) it is used as is; a naive value is read in `--timezone`, else the folder's `astro-id.json` timezone, else the zone inferred from the site, else the system zone. The result carries `"time_source": "facet"`; time-dependent IDs are not capped (the time is trusted).
+- `--time <ISO-8601>` (single file only; a folder is a usage error, exit 2): the true local time of that frame, overriding EXIF + offset. With an offset (`2026-11-07T20:34:00-08:00`) it is used as is; a naive value is read in `--timezone`, else the folder's `astro-id.json` timezone, else the zone inferred from the site, else the system zone. The result carries `"time_source": "facet"`; time-dependent IDs are not held (the time is trusted).
 - `--site lat,lon` without elevation looks it up on USGS EPQS (cached per coordinate rounded to 3 decimals); on failure 0 m is used and a warning is logged.
-- Timezone: when `astro-id.json` has no `timezone` (absent or null) it is inferred from the site lat/lon (timezonefinder), else the system zone. `astro-id site` writes the inferred zone, never null.
+- Timezone: when `astro-id.toml` has no `timezone` (absent or null) it is inferred from the site lat/lon (timezonefinder), else the system zone. `astro-id site` and the page's site save write no zone (0.13.2: the folder `timezone` is the camera clock's zone and outranks a photo's own site, so the site's zone is never written as one; the solve infers it), never null.
 - Consumers must treat unknown `time_source` values as opaque strings.
 
 ## v1 additions (non-breaking, 2026-11-10): tag hierarchy, tag policy, stacking sequences
@@ -93,7 +244,7 @@ Every object gains five fields; consumers must ignore fields they do not know.
 - `taggable`: the engine's tag policy says this object should become a tag. A consumer tags `taggable && confidence >= min_confidence` and nothing else. Members of a group that is itself taggable and >= `--min-confidence` are not taggable.
 - `tag`, `parent` and `member_of` follow the tag style: `plain` (`orion`, `jupiter`, `m45 pleiades`) or `kind` (`constellation/orion`, `planet/jupiter`, `moon`, `messier/m45 pleiades`, `ngc/...`, `asterism/orion's belt`, `star/sirius`).
 
-Tag policy (flags override `astro-id.json` `"tag_policy": {...}` which overrides the defaults):
+Tag policy (flags override `astro-id.toml` `tag_policy` which overrides the defaults):
 
 | Flag | json key | Default | Meaning |
 |---|---|---|---|
@@ -102,11 +253,11 @@ Tag policy (flags override `astro-id.json` `"tag_policy": {...}` which overrides
 | `--max-catalog-mag M` | `max_catalog_mag` | `6.0` | faintest level-3 object to tag |
 | `--tag-style plain\|kind` | `tag_style` | `plain` | tag spelling, see above |
 
-Stacking sequences (folder runs; flags override `astro-id.json` `stack_mode`, `stack_gap_s`, `stack_tolerance`):
+Stacking sequences (folder runs; flags override `astro-id.toml` `stack_mode`, `stack_gap_s`, `stack_tolerance`):
 
 | Flag | json key | Default | Meaning |
 |---|---|---|---|
-| `--stack-mode representative\|all` | `stack_mode` | `representative` | `all` solves every frame |
+| `--stack-mode representative\|all` | `stack_mode` | `all` | `all` solves every frame (default since 0.12.1); `representative` solves the middle frame and reuses it |
 | `--stack-gap S` | `stack_gap_s` | `120` | max seconds between consecutive frames of one sequence |
 | (json only) | `stack_tolerance` | `0.02` | max pointing change, fraction of the frame diagonal |
 
@@ -131,9 +282,14 @@ The JSON document keeps `"contract": 1` (the major version; v1.1 only adds field
 
 - `quality`: per-frame metrics for culling, or `null` (`--no-quality`, or the image could not be read). Present on solved, unsolved and stack-copy frames. Measured on the frame's own pixels (the JPG, or a lone RAW), never on the solve source.
 - `best_fit_delta_min`: `best_fit_time - true_time` in minutes (1 decimal), `null` when there is no best fit (today only a Moon in the frame pins the time).
-- `--timezone` now also applies to the camera-local EXIF time + offset (before: only to a naive `--time`). Precedence: `--timezone` > `astro-id.json` `timezone` > the camera's own EXIF OffsetTimeOriginal / OffsetTime (2026-12-13) > inferred from the site > system zone.
-- `steps` (2026-12-14, non-breaking): the frame's decision trail, in order, at most 12 entries `{"text": plain sentence, "stage": "detect" | "solve" | "time" | "site" | "correct" | "limit", "data": {numbers behind it}}`; the same lines go to the log at INFO. detect: sources, `psf_px`, `brightest` `{x, y, flux, npix}`, `disc_like`, EXIF focal lengths. solve: failed ASTAP attempts in one entry (`attempts`: `[label, fov, database, elapsed_s, result]`, at most 16, `more` = the rest; `radius_deg` 180, `downsample` ASTAP auto), the attempt that solved (`fov`, `database`, `radius_deg`, `tolerance`, `image`, `elapsed_s`), then the accepted solution (`grade`, `stars`, `rms_px`, centre, `fov_deg`, `narrow` with the narrow-field check's counts and false-accept rate). An unsolved frame ends with `Not solved: <error>`. time: `exif_raw`, `offset_applied`, `zone`, `zone_source`, `utc_offset_min`, `true_time`, `tolerance_min`. site: `site_set` and its rounded position. correct: the planet fit (`pred` and `src` pixels, `delta_min`, `uncertainty_min`, `rate_px_h`, `clear`, `guard` = the first clear-guard that failed, `outside`, `applied`), the Moon's best fit, a sky below the horizon. limit: names at the minimum confidence, `lim_mag` and `lim_method` (`catalog stars detected` or `zero point of the matched stars`). A stack copy has one solve entry. File names only, no paths; under ~4 KB a frame. Text may change between versions; read `data` in code.
-- `planet_fit` (2026-12-13, non-breaking): `null`, or the time a planet pins when a bright source sits within 0.25 deg of its predicted spot (fastest-moving planet in the frame; searched over +-14 h): `{"body", "best_fit_time", "delta_min" (best fit - true_time), "uncertainty_min" (the fit's position error as time along the planet's track), "outside" (off by more than that and the tolerance), "clear" (one source in the radius, far brighter than the frame's stars, a magnitude consistent with the planet's against the matched stars, not on a catalog star or next to the Moon, a track long enough to time), "applied"}`. `applied` (clear and outside, and only on an unconfirmed EXIF clock: an offset, Facet's date or `--time` is never overruled): that planet's object is placed on the source and carries `"placed": "photo"`, and the Sun, Moon and other planets are computed at `best_fit_time`; stars and deep-sky objects never depend on the time. Not clear: labels stay at the clock's prediction. `null` without an EXIF or given time. `best_fit_delta_min` stays the Moon's.
+- `--timezone` now also applies to the camera-local EXIF time + offset (before: only to a naive `--time`). Precedence since 0.13.2: see the zone row of "Folder and photo info files" (the camera's EXIF offset now outranks the folder's `timezone`).
+- `steps` (2026-12-14, non-breaking): the frame's decision trail, in order, at most 12 entries `{"text": plain sentence, "stage": "detect" | "solve" | "time" | "site" | "correct" | "limit", "data": {numbers behind it}}`; the same lines go to the log at INFO. detect: sources, `psf_px`, `brightest` `{x, y, flux, npix}`, `disc_like`, EXIF focal lengths. solve: failed ASTAP attempts in one entry (`attempts`: `[label, fov, database, elapsed_s, result]`, at most 16, `more` = the rest; `radius_deg` 180, `downsample` ASTAP auto), the attempt that solved (`fov`, `database`, `radius_deg`, `tolerance`, `image`, `elapsed_s`), then the accepted solution (`grade`, `stars`, `rms_px`, centre, `fov_deg`, `narrow` with the narrow-field check's counts and false-accept rate). An unsolved frame ends with `Not solved: <error>`. time: `exif_raw`, `offset_applied`, `zone`, `zone_source`, `zone_rule` and `zone_note` (0.13.2), `utc_offset_min`, `true_time`, `tolerance_min`. site: `site_set`, `site_rule` and its rounded position (the text names the rule only; Copy solver notes drops the position, 0.13.2). correct: the planet fit (`pred` and `src` pixels, `delta_min`, `uncertainty_min`, `rate_px_h`, `clear`, `guard` = the first clear-guard that failed, `outside`, `applied`), the Moon's best fit, a sky below the horizon. limit: names at the minimum confidence, `lim_mag` and `lim_method` (`catalog stars detected` or `zero point of the matched stars`). A stack copy has one solve entry. File names only, no paths; under ~4 KB a frame. Text may change between versions; read `data` in code.
+- `planet_fit` (2026-12-13, non-breaking): `null`, or the time a planet pins when a bright source sits within 0.25 deg of its predicted spot (fastest-moving planet in the frame; searched over +-14 h): `{"body", "best_fit_time", "delta_min" (best fit - true_time), "uncertainty_min" (the fit's position error as time along the planet's track), "outside" (off by more than that and the tolerance), "clear" (one source in the radius, far brighter than the frame's stars, a magnitude consistent with the planet's against the matched stars, not on a catalog star or next to the Moon, a track long enough to time), "applied"}`. `applied` (clear and outside, and only on an unconfirmed clock, EXIF or, since 0.12.12, the machine clock of a photo with no time: an offset, Facet's date or `--time` is never overruled): that planet's object is placed on the source and carries `"placed": "photo"`, and the Sun, Moon and other planets are computed at `best_fit_time`; stars and deep-sky objects never depend on the time. Not clear: labels stay at the clock's prediction. `null` without an EXIF or given time. `best_fit_delta_min` stays the Moon's.
+- `date_fit` (2026-12-15, non-breaking): `null`, or the planet date search on a solved frame with no EXIF time (plan 2026-12-15-planet-date): `{"accepted", "reason", "time" (UTC, minutes), "bodies", "xy" (each body's disc core, px), "dist_px", "uncertainty_min", "tol_px", "sources" (disc-like sources searched), "landings" (every planet date found, at most 8), "elapsed_s", "trigger" ("no_time" | "set_time_contradicted")}`. Accepted: `true_time` is that time, `time_source` is `"sky"`, the bodies in `bodies` are placed on their discs (`"placed": "photo"`), everything else time-dependent uses that time, `best_fit_delta_min` stays `null` (a sky date is not a clock) and a warning `date found from <bodies>: <date> ~<HH:MM> UTC (+/- N min); ...` is added in place of `no EXIF DateTimeOriginal`. A frame with an EXIF time is never searched; one with no disc-like bright source is skipped (`null`).
+- `steps[].level` and tier 1 (2026-12-17, 0.12.8, non-breaking; owner "the debug should be tiered, easy to read, more detail, then fine details"): every step gains `"level": "ok" | "note" | "problem"` (the failed field sizes before a solve are a `note`: normal searching). The no-photo-time step is stage `time` (was `limit`) and names `assumed_time`. The `limit` step's data gains `bodies_considered`: `{"Sun" | "Moon" | planet: plain reason}` ("named, confidence 88", "in the field, confidence 50: below 65, not named", "not in the field at the assumed time (95 deg away)"). Every frame gains `verdict` (`named` | `solved_nothing_named` | `not_solved` | `failed`), `summary`, `cause_code`, `cause`, `next_step`, `solve_trust` (`trustworthy` | `weak_but_checked` | `doubtful` | null), `solve_check` (plain sentence), `assumed_time` (the time Sun, Moon and planets were computed for, also the current clock when the photo has none; null when not solved) and `made_by` (the astro-id version); the text fields are English and may change between versions, read the codes in code. The saved sidecar's `calibration` carries the same keys beside its old ones (its shape is unchanged).
+- `time_source` `"clock"` (2026-12-17, 0.12.8): the photo has no time (no EXIF, none set) and the current clock was used. Before 0.12.8 such a frame said `"config"` when the folder stated a clock offset; read `"config"` with no `true_time` as `"clock"`. `"config"` now means only: the EXIF time plus a stated clock offset. `session` previews say `"clock"` for a photo with no time (was null). Since 0.12.12 (B-E6) the engine also treats such a frame as unconfirmed (bodies held since 0.12.16, the candidate cap before; no horizon check) whatever the folder states; 0.12.8 to 0.12.11 still scored it as `"config"`.
+- `objects[].confirmed` (2026-12-16, non-breaking, B-G9): only on a deep-sky object whose glow the photo itself confirms (its star-free footprint sits where the fit puts it, at the catalogue size, plainly bright): `"pair"` (a second confirmed object at the catalogue offset: scored at grade-A solve quality), `"shape"` (big, at least 10 % of the frame's short side, with the catalogue axis ratio and orientation: grade A), `"seen"` (at most grade B). Absent otherwise. A `correct` step in `steps` names them.
+- `camera`, `clock`, `zone_guess` (2026-12-18, 0.12.19, non-breaking; plan 2026-12-18-site-time): every frame has `camera` (the photo's EXIF Make + Model as one name, or `null`), `clock` and `zone_guess`. `clock` is `null` unless the folder's `astro-id.json` names a `clock_camera`, then `{"camera", "clock_camera", "note": "camera_match" | "other_camera" | "camera_unknown"}` (not a match: the offset is not applied, `time_source` is `"exif"`); `zone_guess` is `true` when the EXIF time was read in this computer's zone (no zone in the file, none set, no site). The time step's `data` gains `camera`, and with a `clock_camera` also `clock_camera` and `clock_note`.
 - New flag `--no-quality`.
 
 ```jsonc
@@ -159,7 +315,7 @@ Size and shape use stars within 60 % of the half diagonal when there are at leas
 
 ### Culling (`astro_id/cull.py`, pure functions)
 
-Rule, from (first found) the session's `--cull-rule`, the folder's `astro-id.json` `"cull"`, or the defaults (the Facet plugin validates the same shape under `astro_id.cull` for the session page):
+Rule, from (first found) the session's `--cull-rule`, the folder's `astro-id.toml` `"cull"`, or the defaults (the Facet plugin validates the same shape under `astro_id.cull` for the session page):
 
 ```json
 {"enabled": true, "order": ["focus", "trailing", "stars"],
@@ -204,8 +360,8 @@ astro-id cull --metrics-file F [--cull-rule JSON|@file]
 ```
 
 - `--paths-file`: JSON list of paths, or `{"paths": [...], "hints": {path: {"site": "lat,lon[,elev]", "time": "ISO-8601"}}}`. `--hints-file`: the hints object alone. A hint `time` is that photo's true local time (naive = read in the session timezone); a hint `site` is that photo's own position.
-- Precedence: time = hint time > EXIF + offset (`--offset` > `astro-id.json`) > EXIF as is; site = hint site > `--site` > `astro-id.json` > none; timezone = `--tz` > `astro-id.json` > inferred from the site > system; tolerance, source, cull rule = flag > `astro-id.json` > default (15 min, jpg, built-in rule).
-- `--save-folder-config` writes `clock_offset`, `time_tolerance_min`, `timezone` (the ones given) into each photo folder's own `astro-id.json` before solving (merged into the folder's own file if it has one, otherwise a new file; a parent's file is never read or copied). Event `config_saved` per file written.
+- Precedence (0.13.0): the table under [`astro-id.toml`](#folder-and-photo-info-files-never-in-the-repo); a session hint or the session `--site` goes to the engine as the hidden flags `--hint-time` / `--hint-site` (rank `hint`), never as `--time` / `--site`: a session site outranks the photo's XMP and EXIF GPS and gets no online elevation lookup. Tolerance, source, cull rule = flag > `astro-id.toml` > default (15 min, jpg, built-in rule).
+- `--save-folder-config` writes `clock_offset`, `time_tolerance_min`, `timezone` (the ones given) into each photo folder's own `astro-id.toml` before solving (merged into the folder's own file if it has one, otherwise a new file; a parent's file is never read or copied). Event `config_saved` per file written.
 - Jobs: photos are grouped per (folder, site) and solved together (stacking sequences intact); a photo with a hint time runs alone with `--time`. A RAW path is solved through its same-stem JPG and reported under the RAW path.
 - stdout = JSON lines, one event per line, flushed; logs on stderr. Exit 0 when the session ran (frames may fail), 2 for a bad option (after an `error` event `{"event": "error", "error": "..."}`).
 
@@ -220,7 +376,7 @@ Events, `--preview`:
  "tz_source": "session | config | site | system",
  "site": {"lat": 32.6, "lon": -116.3, "elev_m": 1128.8, "name": "..."},
  "site_source": "photo | session | config | none", "raw_companion": ".../DSC07610.ARW",
- "solve_source": "jpg | raw", "config": ".../astro-id.json", "warnings": ["..."], "error": null}
+ "solve_source": "jpg | raw", "config": ".../astro-id.toml", "site_rule": "...", "time_rule": "...", "warnings": ["..."], "error": null}
 {"event": "done", "mode": "preview", "total": 18, "errors": 0, "elapsed_s": 0.4}
 ```
 
@@ -228,7 +384,7 @@ Events, solve:
 
 ```json
 {"event": "start", "mode": "solve", "total": 18, "session": 1}
-{"event": "config_saved", "path": ".../astro-id.json"}
+{"event": "config_saved", "path": ".../astro-id.toml"}
 {"event": "photo", "index": 3, "path": "...", "file": "...", "status": "solved | failed | stack-copy",
  "objects": 15, "grade": "A", "stars": 2452, "rms_px": 0.4, "solve_source": "jpg", "stack_of": null,
  "true_time": "...", "time_source": "config", "tolerance_min": 5, "best_fit_time": null, "best_fit_delta_min": null,
@@ -323,9 +479,9 @@ astro-id facet serve --addon [--ledger FILE] [--no-annotations] [--path-map FACE
   so nothing depends on it.
 - Response headers: `Cache-Control: no-store`, `nosniff`, `Referrer-Policy: no-referrer`, a CSP equal to the
   proxy's (`sandbox allow-scripts; default-src 'none'; ...`). Never `Set-Cookie`; no cookie is read.
-- Files: the add-on writes nothing beside the photos. A folder's setup (`astro-id.json`) and the solve report
+- Files: the add-on writes nothing beside the photos. A folder's setup (`astro-id.toml`, with per-photo values under `[photos]`) and the solve report
   (`astro-id-report.csv`) go to `<ledger folder>/folders/<folder name>-<hash>/` (with `folder.txt` naming the
-  folder); an `astro-id.json` already beside the photos is read when that entry has none, never written. Only
+  folder); an `astro-id.toml` or `astro-id.json` already beside the photos is read when that entry has none, never written. Only
   Export writes files near the photos (labeled copies in `<folder>-annotated`, on request).
 - Lifetime: the add-on exits when uv (the process Facet spawned) or Facet ends (`astro_id/facet/lifeline.py`;
   on Windows terminating uv.exe does not end its children). POSIX: `killpg` from Facet, plus a `getppid` check.
@@ -370,9 +526,9 @@ each carries `v: 1` and the nonce. No storage, cookies, popups, downloads, form 
 
 Every frame result gains `warnings`: a list of strings (empty when there is nothing to say). Consumers must ignore unknown fields as before. Each distinct message is also logged once per run on stderr.
 
-- `no clock offset configured: ...`: `time_source` is `"exif"`, so the EXIF time is used as is and Sun, Moon and planets are capped at candidate.
+- `no clock offset configured: ...`: `time_source` is `"exif"`, so the EXIF time is used as is and Sun, Moon and planets are held (0.12.16; before: capped at candidate).
 - `no site (position): ...`: see the next section.
-- `no EXIF DateTimeOriginal: ...`: the current clock time is used (see below).
+- `no EXIF DateTimeOriginal: ...`: the current clock time is used (see below), unless the planets give the date (`date found from ...`, see `date_fit`).
 - `this frame's sky was below the horizon at the recorded time (<time>, field centre <alt> deg): ...`: see `time_hint`.
 - `<Planet> sits where it was about N h earlier|later than the photo's clock says: ...` / `<Planet> was placed on its disc in the photo: the camera clock or its time zone looks about N h off ...`: see `planet_fit` (`outside`, `applied`).
 - `narrow field: the plate solution was checked against only N catalog stars (grade C)`: a telephoto or telescope field Hipparcos is too sparse for (B-E4).
@@ -384,7 +540,7 @@ when a site is known and the frame's own solved stars were below the horizon at 
 stars the fit matched are below -2 deg at every sampled time (fewer than 3 matched stars: the field centre below
 -10 deg). The clock (or the site) is wrong for that frame. Effects: a `warnings` entry; no horizon check at all
 (stars, constellations, asterisms and deep-sky objects keep exactly the confidence they get with no site); the Sun,
-Moon and planets are capped at 64 even with a configured offset. The session `photo` event carries it too, and the
+Moon and planets are held (0.12.16; before: capped at 64) even with a configured offset. The session `photo` event carries it too, and the
 add-on's `time_fit` (job `done`) adds `sky_below` (count) and `sky_below_files`.
 
 **Horizon rule (all frames).** Objects placed by the plate solve are never dropped or lowered because of a time that
@@ -395,9 +551,9 @@ are dropped. `alt_min_deg` (CSV) is empty when the horizon is not checked.
 
 ### Sun, Moon and planets: what happens without a trustworthy time or a site (verified in `identify.py`, `config.py`)
 
-- **No clock offset** (no `--offset`, no `clock_offset` in `astro-id.json`, no `--time`; `time_source` `"exif"`): Sun, Moon and planets are still identified, at the raw EXIF time, without a horizon check, and their confidence is capped at 64, i.e. tier `candidate`. The cap is a ceiling: a body with no source at its predicted spot has its detectability halved and scores 50 at most, which is what a wrong clock usually gives. They stay in the JSON, the CSV and the labeled JPG; with the default `--min-confidence 65` they never become object tags. Any `clock_offset` key counts as configured, even a blank one ("the camera clock is right"), and then the cap is lifted. `--time` (`time_source` `"facet"`) also lifts it.
-- **No EXIF capture time and no `--time`**: the frame is solved and the same bodies are computed for the current clock time of the machine (they are not dropped), with the candidate cap. Both a `warnings` entry and `error` say so.
-- **No site** (no `--site`, no `site` in `astro-id.json`, no per-photo position from Facet): the bodies are computed from the geocentre, so the Moon can be up to about 1 degree off, and no altitude or horizon check is made (a body below the horizon is not ruled out; the horizon margin counts as 1). Because of that their confidence is capped: **planets and the Sun at 79, the Moon at 70**, i.e. tier `likely` at best, never `high`, so they cannot become a certain object tag. 79 is the top of the `likely` band (high starts at 80); the Moon gets the stricter 70, close to the 65 floor, because its parallax (up to about 1 degree, twice its disc) is the one error that can put it in the wrong place. The caps combine with the clock cap (the lower wins, so no offset still means 64). The `no site (position)` warning stays and now mentions the cap. Stars, constellations, asterisms and deep-sky objects are unaffected. With a site (`--site`, `astro-id.json`, or the per-photo position the Facet add-on passes) nothing changes: full confidence. Additive in v1.1: confidence values for bodies in site-less runs are lower than before; no field was added or renamed.
+- **No clock offset** (no `--offset`, no `clock_offset` in `astro-id.toml` or the photo's own file, no per-photo `time`, no `--time`; `time_source` `"exif"`): Sun, Moon and planets are still identified, at the raw EXIF time, without a horizon check, and are held: `held: "clock"`, `taggable: false`, their `confidence` still their visibility (0.12.16; before, a cap at 64). A body with no source at its predicted spot has its detectability halved and scores 50 at most, which is what a wrong clock usually gives. They stay in the JSON, the CSV and the labeled JPG (drawn gray) and never become object tags. Any `clock_offset` key counts as configured, even a blank one ("the camera clock is right"), and then the hold is lifted. `--time` (`time_source` `"facet"`) also lifts it. The photo lifts it too: a bright planet on its own source (B-G4), or a body placed by a clock fit or a date fit.
+- **No EXIF capture time and no `--time`**: the frame is solved and the same bodies are computed for the current clock time of the machine (they are not dropped), held (`held: "clock"`, `taggable: false`; before 0.12.16, the candidate cap) and with no horizon check, whatever `clock_offset` the folder states (0.12.12, ISSUES B-E6: before, a stated offset made the machine clock count as confirmed). A clear planet fit may overrule that clock, as it does an EXIF clock. Both a `warnings` entry and `error` say so.
+- **No site** (no `--site`, no `site` in `astro-id.toml`, no per-photo site, XMP or EXIF GPS, no per-photo position from Facet): the bodies are computed from the geocentre, so the Moon can be up to about 1 degree off, and no altitude or horizon check is made (a body below the horizon is not ruled out; the horizon margin counts as 1). Since 0.12.16 this is plate accuracy only: the Moon's parallax is added to its `position_err_px`, and no confidence is capped (before: planets and the Sun at 79, the Moon at 70). The `no site (position)` warning says the positions come from the geocentre. Stars, constellations, asterisms and deep-sky objects are unaffected. With a site (`--site`, `astro-id.json`, or the per-photo position the Facet add-on passes) the bodies are computed from it and checked against the horizon.
 - **No default site is ever assumed or written** (changed: the old Tierra del Sol suggestion is gone). `astro-id site <folder>` suggests, in order: the folder's own saved site, then the site this user last saved on this machine (`last_site.json` in the per-user data folder, `ASTRO_ID_DATA` or `%LOCALAPPDATA%\astro-id\data`, written only after a confirmed save), else nothing: the coordinates prompt then requires coordinates or a Maps URL and Enter alone saves nothing. The map opens on a neutral world view when no site is known.
 - The timezone is separate: with no site and no `timezone` it falls back to the system zone.
 
@@ -451,3 +607,29 @@ The manifest carries the `network` key unless `--older-facet` is given. Whether 
 
 `astro-id serve [--source local|facet] [FOLDER ...]` serves the same panel page and `/api/...` routes (address `http://127.0.0.1:<port>/`, access by an HttpOnly SameSite=Strict cookie set on a typed visit) as `astro-id facet serve`, over a photo source (`astro_id/sources/base.py`) instead of a Facet. `state.source` is `{kind, name, features, roots, start}`; `state.facet` stays for old pages.
 Routes only a source that owns folders answers (404 otherwise): `api/pick` (list sub folders and a photo count for the shown folder; never grants; the page stopped using it on 2026-11-20), `api/pick/native` (open the system folder window, then grant and load the choice), `api/pick/use` (grant and load a folder), `api/local/albums` (create, add, remove, rename, load), `api/local/sites` (saved locations: GET the list, POST `{action: "remove", name}`; a confirmed `api/location` adds the named site, and for an album also stores it in the album's setup), `api/recent`, `api/recent/load`. Local photo rows carry `photo_gps` (EXIF GPS, `[lat, lon]` or `[lat, lon, elev]`) only when the photo has one; it is never the solve's site. Reads and writes stay inside folders granted by a command-line FOLDER or an explicit action in the page. Sky labels and tags are stored as `<photo file name>.astro-id.json` ([ANNOTATIONS](ANNOTATIONS.md#local-sidecar-standalone-mode-2026-11-18)). Exit codes: 0 normal stop, 2 bad folder or option.
+
+## Solve speed (2026-12-15, 0.12.0, non-breaking; the contract number stays 1)
+
+- New flag `astro-id solve --solve-mode full|fast|coarse_fine` (`coarse-fine` is accepted too); also `astro-id.json`
+  `solve_mode` and the session/panel setup key `solve_mode`. Default `full` (the results before 0.12.0). The frame
+  result shape is unchanged; `fast` and `coarse_fine` can change `stars`, `rms_px`, the objects and their scores
+  (measured in [REFERENCE](docs/REFERENCE.md#solve-speed-solve_mode)).
+
+## Folder info and per-photo notes (2026-12-20, 0.13.0, non-breaking; the contract number stays 1)
+
+- The folder setup file is `astro-id.toml`; `astro-id.json` is still read and becomes `.bak` on the first save
+  (section [`astro-id.toml`](#folder-and-photo-info-files-never-in-the-repo)).
+- New per-photo file `<photo>.astro-id.toml`; XMP sidecars read; one precedence rule.
+- Frame result gains `time_rule`, `site_rule` (values in the table above) and `notes` (the photo's own notes, from its file or its
+  `[photos]` entry; absent when none). The time step's `data` gains `exif_raw`, `time_rule`,
+  `photo_offset`; the site step's `data` gains `site_rule`.
+- Hidden `astro-id solve` flags `--hint-time ISO` and `--hint-site lat,lon[,elev]` (used by `astro-id session`).
+- Panel API: rows carry `info` (`{time: {rule, time | clock_offset}, site: {rule, lat, lon, elev_m}, notes: {rule,
+  text}, timezone, camera_time, problem, xmp: {file, time, gps, notes}}`) and `site_rule`; `gps_source` gains `note`
+  (set for this photo) and `xmp`. `api/folder-config` gains `notes`, `photos`, `problem`; `api/save-config` takes
+  `notes`. New `POST api/photo-info` `{path, notes?, time?, clock_offset?, timezone?, site?: {lat, lon, elev_m?},
+  clear?: [keys]}` -> `{file, info}`: standalone writes the photo's own file (with `camera_time`; removed when it
+  holds nothing else), add-on mode the `[photos."name"]` entry of the folder's data-home file; 409 when that file
+  does not parse.
+- In standalone the page sends no site or time hints: the engine reads EXIF GPS, XMP and both files itself, so the
+  CLI and the page give the same result. Facet mode keeps Facet's corrected date and GPS as hints.

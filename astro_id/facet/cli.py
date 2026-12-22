@@ -49,13 +49,13 @@ def add_parser(sub) -> None:
     g.add_argument("--limit", type=int, help="at most this many photos")
     g.add_argument("--spool", help="also take paths from this notifier spool file (one per line; emptied after "
                                    "a successful run)")
-    e = s.add_argument_group("solve options (default: each folder's astro-id.json)")
+    e = s.add_argument_group("solve options (default: each folder's astro-id.toml)")
     e.add_argument("--min-confidence", type=int, default=65)
     e.add_argument("--offset")
     e.add_argument("--tolerance-min", type=float)
     e.add_argument("--tz")
     e.add_argument("--source", choices=["jpg", "raw", "auto"])
-    e.add_argument("--site", help="lat,lon[,elev] for photos without a position in Facet or astro-id.json")
+    e.add_argument("--site", help="lat,lon[,elev] for photos without a position in Facet or astro-id.toml")
     e.add_argument("--overlay-dir", help="where labeled JPGs (sky labels) go; the sync itself writes to Facet")
     e.add_argument("--no-overlay", action="store_true", help="no labeled JPGs")
     e.add_argument("--no-fallback", action="store_true")
@@ -85,6 +85,9 @@ def add_parser(sub) -> None:
     i.add_argument("--older-facet", action="store_true",
                    help="leave out the manifest's `network` key (a Facet before the model D add-on contract refuses "
                         "keys it does not know)")
+    i.add_argument("--capture-write", action="store_true",
+                   help="also ask for capture.write (Facet PLUGIN_BOUNDARY v0.6.12): \"Set for this photo\" then writes the "
+                        "photo's time and position to Facet; an older Facet refuses a permission it does not know")
     i.add_argument("-v", "--verbose", action="store_true")
     r = fs.add_parser("uninstall", help="delete <facet data>/addons/astro-id/addon.json", formatter_class=argparse.RawDescriptionHelpFormatter,
                       epilog=exit_epilog("facet uninstall"))

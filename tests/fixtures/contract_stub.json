@@ -134,7 +134,22 @@
    "warnings": [],
    "time_hint": null,
    "planet_fit": null,
+   "date_fit": null,
    "steps": [],
+   "verdict": "named",
+   "summary": "Solved: the stars matched the catalogue and 12 things are named at confidence 65+.",
+   "cause_code": "none",
+   "cause": "Nothing went wrong.",
+   "next_step": "Nothing to do.",
+   "solve_trust": "trustworthy",
+   "solve_check": "Solve check: trustworthy (151 stars matched, fit error 0.9 px).",
+   "assumed_time": "2026-11-07T20:34:00-08:00",
+   "made_by": "0.12.8",
+   "camera": null,
+   "clock": null,
+   "zone_guess": false,
+   "time_rule": "exif_offset",
+   "site_rule": "folder",
    "quality": {
     "version": 1,
     "detected": 2400,
@@ -149,6 +164,18 @@
     "noise": 4.2,
     "grade": "A",
     "measured_on": "jpg"
+   },
+   "capture": {
+    "time_utc": "2026-11-08T04:34:00Z",
+    "utc_offset_min": -480,
+    "zone": "America/Los_Angeles",
+    "time_rule": "flag",
+    "zone_rule": "site",
+    "camera_time": "2026-11-07T20:34:00",
+    "correction_s": 0,
+    "tolerance_min": 15,
+    "confirmed": true,
+    "site_rule": "flag"
    }
   },
   {
@@ -222,7 +249,22 @@
    "warnings": [],
    "time_hint": null,
    "planet_fit": null,
+   "date_fit": null,
    "steps": [],
+   "verdict": null,
+   "summary": null,
+   "cause_code": null,
+   "cause": null,
+   "next_step": null,
+   "solve_trust": null,
+   "solve_check": null,
+   "assumed_time": null,
+   "made_by": null,
+   "camera": null,
+   "clock": null,
+   "zone_guess": false,
+   "time_rule": "exif_offset",
+   "site_rule": "folder",
    "quality": {
     "version": 1,
     "detected": 2401,
@@ -237,6 +279,18 @@
     "noise": 4.2,
     "grade": "A",
     "measured_on": "jpg"
+   },
+   "capture": {
+    "time_utc": "2026-11-08T04:34:00Z",
+    "utc_offset_min": -480,
+    "zone": "America/Los_Angeles",
+    "time_rule": "flag",
+    "zone_rule": "site",
+    "camera_time": "2026-11-07T20:34:00",
+    "correction_s": 0,
+    "tolerance_min": 15,
+    "confirmed": true,
+    "site_rule": "flag"
    }
   },
   {
@@ -264,8 +318,35 @@
    "warnings": [],
    "time_hint": null,
    "planet_fit": null,
+   "date_fit": null,
    "steps": [],
-   "quality": null
+   "verdict": null,
+   "summary": null,
+   "cause_code": null,
+   "cause": null,
+   "next_step": null,
+   "solve_trust": null,
+   "solve_check": null,
+   "assumed_time": null,
+   "made_by": null,
+   "camera": null,
+   "clock": null,
+   "zone_guess": false,
+   "time_rule": "exif_offset",
+   "site_rule": "folder",
+   "quality": null,
+   "capture": {
+    "time_utc": "2026-11-08T04:34:00Z",
+    "utc_offset_min": -480,
+    "zone": "America/Los_Angeles",
+    "time_rule": "flag",
+    "zone_rule": "site",
+    "camera_time": "2026-11-07T20:34:00",
+    "correction_s": 0,
+    "tolerance_min": 15,
+    "confirmed": true,
+    "site_rule": "flag"
+   }
   }
  ]
 }

@@ -23,7 +23,7 @@ OUT_CHOICES = ("labeled", "sidecar", "both")
 SUFFIX_IMG = "_astro.jpg"
 SUFFIX_JSON = ".astro.json"
 TIME_NOTE = ("note: time and place only matter for planets and the Moon; stars, constellations and "
-             "deep-sky objects are labeled without them (use --offset / --site / astro-id.json if you know them)")
+             "deep-sky objects are labeled without them (use --offset / --site / astro-id.toml if you know them)")
 
 
 def add_parser(sub) -> None:

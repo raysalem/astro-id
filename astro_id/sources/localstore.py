@@ -180,7 +180,10 @@ class LocalStore:
             # version 4 (0.5.0): ISO, focal length and f-number for the photo list (re-read every photo once)
             self.conn.execute("ALTER TABLE exif_cache ADD COLUMN shot TEXT")
             self.conn.execute("DELETE FROM exif_cache")
-        self.conn.execute("PRAGMA user_version = 4")
+        if (self.conn.execute("PRAGMA user_version").fetchone() or [0])[0] < 5:
+            # version 5 (0.12.19): the camera name rides in ``shot`` (the clock offset is per camera); re-read once
+            self.conn.execute("DELETE FROM exif_cache")
+        self.conn.execute("PRAGMA user_version = 5")
         self.conn.commit()
 
     def close(self) -> None:
@@ -390,6 +393,17 @@ class LocalStore:
         except ValueError:
             return {}
         return {k: d[k] for k in ("iso", "focal_mm", "f") if isinstance(d.get(k), (int, float)) and d[k] > 0}
+
+    def cached_camera(self, path: str) -> str | None:
+        """The camera name (``imageio.camera_name``) cached with the photo's EXIF, or None."""
+        with self.lock:
+            r = self.conn.execute("SELECT shot FROM exif_cache WHERE path = ?", (path,)).fetchone()
+        try:
+            d = json.loads(r[0]) if r and r[0] else {}
+        except ValueError:
+            return None
+        cam = d.get("camera") if isinstance(d, dict) else None
+        return cam if isinstance(cam, str) and cam else None
 
     def cached_exposure(self, path: str) -> float | None:
         """The exposure time (seconds) cached with the photo's EXIF, or None."""

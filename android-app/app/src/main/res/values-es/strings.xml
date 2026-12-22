@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">astro-id</string>
+    <string name="cd_language">Idioma</string>
+    <string name="cd_settings">Ajustes</string>
+    <string name="cd_night_mode">Modo visión nocturna rojo</string>
+    <string name="cd_sky_photo">Foto del cielo nocturno</string>
+
+    <string name="lang_en">English</string>
+    <string name="lang_fr">Français</string>
+    <string name="lang_es">Español</string>
+    <string name="lang_it">Italiano</string>
+    <string name="lang_de">Deutsch</string>
+    <string name="lang_pt">Português</string>
+    <string name="lang_zh">简体中文</string>
+    <string name="lang_ja">日本語</string>
+    <string name="lang_ko">한국어</string>
+
+    <string name="empty_photo_hint">Elige una foto del cielo nocturno (JPG o RAW), toma una o importa un archivo .astro.json.</string>
+    <string name="action_pick_photo">Galería</string>
+    <string name="action_take_photo">Cámara</string>
+    <string name="action_import_json">Importar JSON</string>
+    <string name="action_identify_sky">Identificar el cielo</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_test_connection">Probar conexión</string>
+    <string name="action_use_gps">Usar GPS</string>
+    <string name="action_save_to_gallery">Guardar en galería</string>
+    <string name="action_share">Compartir</string>
+
+    <string name="toggle_annotated">Anotada</string>
+    <string name="toggle_original">Original</string>
+
+    <string name="status_solving">Resolviendo cielo…</string>
+    <string name="status_saved_gallery">Imagen anotada guardada en Pictures/astro-id</string>
+    <string name="status_bridge_ok">Servidor conectado y ASTAP listo</string>
+    <string name="status_bridge_failed">No se pudo conectar al servidor astro-id</string>
+
+    <string name="mode_sky_solve">Cielo nocturno</string>
+    <string name="mode_moon">Luna</string>
+
+    <string name="label_site_coords">Sitio (lat,lon)</string>
+    <string name="label_clock_offset">Desfase del reloj</string>
+    <string name="label_utc_time">Hora UTC</string>
+    <string name="label_search_objects">Filtrar objetos…</string>
+
+    <string name="server_settings_title">Servidor astro-id y pantalla</string>
+    <string name="server_url_label">URL del servidor puente</string>
+    <string name="night_vision_label">Tema rojo de visión nocturna</string>
+
+    <string name="confidence_threshold">Nombres con confianza ≥ %1$d%%</string>
+    <string name="objects_found_count">%1$d objetos mostrados</string>
+    <string name="solve_time_label">Resuelto en %1$s s</string>
+
+    <string name="group_constellations">Constelaciones</string>
+    <string name="group_deep_sky">Messier / NGC / IC</string>
+    <string name="group_solar_system">Sol, Luna y Planetas</string>
+    <string name="group_asterisms">Asterismos</string>
+    <string name="group_stars">Estrellas</string>
+
+    <string name="grade_header">Evaluación: %1$s</string>
+    <string name="grade_metrics">Estrellas: %1$d · Enfoque: %2$s · Trazo: %3$s px</string>
+    <string name="verdict_keep">Conservar</string>
+    <string name="verdict_review">Revisar</string>
+    <string name="verdict_reject">Descartar</string>
+</resources>

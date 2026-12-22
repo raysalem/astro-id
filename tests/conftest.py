@@ -48,3 +48,13 @@ def _one_worker(monkeypatch):
     """Tests patch the engine in this process, which worker processes would not see: solve one photo at a time.
     tests/test_parallel.py sets its own pool size."""
     monkeypatch.setenv("ASTRO_ID_WORKERS", "1")
+
+
+def read_cfg(path) -> dict:
+    """0.13.0: a folder's setup as the flat dict, whatever file holds it. Tests written for ``astro-id.json`` name that
+    path; a save now writes ``astro-id.toml`` beside it (the JSON becomes ``.bak``), so the TOML is read when present."""
+    from astro_id import config as cfgmod
+
+    path = Path(path)
+    toml = path.with_name(cfgmod.CONFIG_NAME)
+    return cfgmod.read_config(toml if toml.is_file() else path)

@@ -155,12 +155,12 @@ def test_moon_next_to_the_planet_makes_the_fit_ambiguous(monkeypatch):
 def test_planet_fit_warning_words():
     assert planet_fit_warning("Jupiter", -580.7) == (
         "Jupiter sits where it was about 10 h earlier than the photo's clock says: the camera clock or its time "
-        "zone is probably off; set the clock offset in step 2")
+        "zone is probably off; set the clock offset in 1. Folder info (Time)")
     assert "about 40 min later" in planet_fit_warning("Mars", 40)
     placed = planet_fit_warning("Jupiter", -580.7, applied=True)
     assert placed.startswith("Jupiter was placed on its disc in the photo: the camera clock or its time zone looks "
                              "about 10 h off")
-    assert placed.endswith("set the clock offset in step 2 to make it exact")
+    assert placed.endswith("set the clock offset in 1. Folder info (Time) to make it exact")
 
 
 # ---------------------------------------------------------------- EXIF zone

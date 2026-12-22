@@ -43,6 +43,11 @@
    * else is ignored (null), and the panel keeps following prefers-color-scheme. */
   function themeOf(x) { return x === "dark" || x === "light" ? x : null; }
 
+  /* Facet's UI language (PLUGIN_BOUNDARY.md §8 `locale`, BCP 47 such as "fr" or "zh-CN"), or null. The panel follows
+   * it unless the user picked a language in the panel's own menu (i18n.js). */
+  const LOCALE_RE = /^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8}){0,3}$/;
+  function localeOf(x) { return typeof x === "string" && LOCALE_RE.test(x) ? x : null; }
+
   /* Keep only the fields spec §8 defines; anything else the host sends is dropped. */
   function sanitizeContext(d) {
     const s = d.scope && typeof d.scope === "object" ? d.scope : {};
@@ -68,6 +73,7 @@
       selection: strList(d.selection, MAX_SELECTION),
       scope: scope,
       theme: themeOf(d.theme),
+      locale: localeOf(d.locale),
     };
   }
 
@@ -327,6 +333,10 @@
   // Standalone (astro-id serve): the server is a program on this computer, not a Facet add-on (finding D01).
   const STALE_LOCAL = "astro-id is not answering: it was stopped or closed. Start astro-id serve again, then refresh this page.";
   const UPDATE_LOST = "Astro did not come back after updating: on Facet's Add-ons page click Stop, then Open.";
+  // the small print after a "manual" message
+  const UPDATE_NOTES = {newer_addon: "the add-on has newer code than this panel",
+                        newer_panel: "this panel is newer than the running add-on",
+                        not_picked: "the add-on did not pick up the new code"};
 
   /* What the panel does about the running add-on's code, from api/state (`st`), this page's version and what it
    * already tried ({restarts: n, reloaded: bool}). {action, message?, busy?}:
@@ -351,15 +361,15 @@
     if (u && u.supported && u.pending && !changed && !serverNewer) return {action: "pending"};
     if (!differs && !changed) return {action: "none"};
     if (!changed && compareVersions(st.page_version, pageVersion) > 0) {
-      return tried.reloaded ? {action: "manual", message: UPDATE_REOPEN, note: "the add-on has newer code than this panel"}
+      return tried.reloaded ? {action: "manual", message: UPDATE_REOPEN, note: UPDATE_NOTES.newer_addon}
                             : {action: "reload"};
     }
     if (!u || !u.supported) {
-      return differs ? {action: "manual", message: UPDATE_MANUAL, note: "this panel is newer than the running add-on"}
+      return differs ? {action: "manual", message: UPDATE_MANUAL, note: UPDATE_NOTES.newer_panel}
                      : {action: "none"};
     }
     if (!changed || (tried.restarts || 0) >= 2) {   // a restart that did not bring the same code: stop trying
-      return differs ? {action: "manual", message: UPDATE_MANUAL, note: "the add-on did not pick up the new code"}
+      return differs ? {action: "manual", message: UPDATE_MANUAL, note: UPDATE_NOTES.not_picked}
                      : {action: "none"};
     }
     if (u.busy) return {action: "wait", busy: u.busy, message: UPDATE_WAIT[u.busy] || UPDATE_WAIT.solve};
@@ -512,9 +522,42 @@
     if (!m || typeof trueMs !== "number" || !isFinite(trueMs)) return null;
     const cam = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime();
     if (!isFinite(cam)) return null;
-    const mins = Math.round((trueMs - cam) / 60000);
-    const total = Math.abs(mins), d = Math.floor(total / 1440), h = Math.floor((total % 1440) / 60), mm = total % 60;
-    return (mins < 0 ? "-" : "+") + (d ? d + "d" : "") + (h || d ? h + "h" : "") + String(mm).padStart(2, "0") + "m";
+    return formatOffsetMin(Math.round((trueMs - cam) / 60000));
+  }
+
+  /** Whole minutes as timeutil.format_offset writes them: 0 = "+00m", 90 = "+1h30m", -3 = "-03m". */
+  function formatOffsetMin(mins) {
+    const total = Math.abs(Math.round(mins)), d = Math.floor(total / 1440), h = Math.floor((total % 1440) / 60), mm = total % 60;
+    return (mins < 0 && total ? "-" : "+") + (d ? d + "d" : "") + (h || d ? h + "h" : "") + String(mm).padStart(2, "0") + "m";
+  }
+
+  /** Step 2 time table (owner 2026-12-16): a camera or typed wall time ("YYYY:MM:DD HH:MM[:SS]" as EXIF writes it,
+   *  "YYYY-MM-DD[T ]HH:MM[:SS]", a zone suffix ignored) in whole minutes on a timezone-free scale (seconds dropped),
+   *  so camera + offset is plain addition as in the engine (the offset is added before the timezone). null when
+   *  unreadable. */
+  function cameraMinutes(text) {
+    const m = /^\s*(\d{4})[:-](\d{1,2})[:-](\d{1,2})[T ](\d{1,2}):(\d{2})/.exec(String(text == null ? "" : text));
+    if (!m) return null;
+    const ms = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    return isFinite(ms) ? Math.round(ms / 60000) : null;
+  }
+  /** Minutes from cameraMinutes back to the datetime-local text "YYYY-MM-DDTHH:MM". */
+  function wallText(mins) {
+    if (typeof mins !== "number" || !isFinite(mins)) return "";
+    const d = new Date(Math.round(mins) * 60000), p = function (x) { return String(x).padStart(2, "0"); };
+    return d.getUTCFullYear() + "-" + p(d.getUTCMonth() + 1) + "-" + p(d.getUTCDate()) + "T" + p(d.getUTCHours()) + ":" + p(d.getUTCMinutes());
+  }
+  /** The offset that makes the camera time read as the typed real time ("" when the real time is empty: the camera
+   *  was right); null when either cannot be read. */
+  function offsetFromReal(cameraText, realText) {
+    if (!String(realText == null ? "" : realText).trim()) return "";
+    const c = cameraMinutes(cameraText), r = cameraMinutes(realText);
+    return c === null || r === null ? null : formatOffsetMin(r - c);
+  }
+  /** The real time (datetime-local text) the camera time plus the offset gives; null when either cannot be read. */
+  function realFromOffset(cameraText, offsetText) {
+    const c = cameraMinutes(cameraText), o = offsetMinutes(offsetText);
+    return c === null || o === null ? null : wallText(c + Math.round(o));
   }
 
   /** True when a saved clock offset means "the camera clock was right": empty, or a zero such as "+00m", "-0h00m",
@@ -573,11 +616,31 @@
             elev: el.length ? med(el) : null, count: pts.length};
   }
 
-  return {V: V, MAP_SITES: MAP_SITES, readNonce: readNonce, offsetFromClocks: offsetFromClocks, zeroOffset: zeroOffset, offsetMinutes: offsetMinutes, photoFromHash: photoFromHash, folderFromHash: folderFromHash, photoHash: photoHash, medianGps: medianGps, constEq: constEq, sanitizeContext: sanitizeContext, themeOf: themeOf, albumWhat: albumWhat, healLoad: healLoad, UNNAMED_ALBUM: UNNAMED_ALBUM,
+  /** 0.12.19 (owner 2026-12-18: "different dates and times, and same offset"): what a folder mixes. A clock offset
+   *  fits one camera clock on one outing. ``cameras``: the camera names of the photos that have a camera time, most
+   *  photos first ([{name, n}], ties by name); ``nights``: how many nights those times fall on (a time before noon
+   *  counts with the evening before, so one night past midnight is one night). Rows: the photo list ({camera,
+   *  date_taken, date_manually_set}). */
+  function folderMix(rows) {
+    const cams = {}, nights = {};
+    (Array.isArray(rows) ? rows : []).forEach(function (p) {
+      if (!p || p.date_manually_set) return;
+      const m = cameraMinutes(p.date_taken);
+      if (m === null) return;
+      nights[new Date((m - 720) * 60000).toISOString().slice(0, 10)] = 1;
+      const c = typeof p.camera === "string" ? p.camera.trim() : "";
+      if (c) cams[c] = (cams[c] || 0) + 1;
+    });
+    const cameras = Object.keys(cams).map(function (k) { return {name: k, n: cams[k]}; })
+      .sort(function (a, b) { return b.n - a.n || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0); });
+    return {cameras: cameras, nights: Object.keys(nights).length};
+  }
+
+  return {V: V, MAP_SITES: MAP_SITES, folderMix: folderMix, readNonce: readNonce, offsetFromClocks: offsetFromClocks, formatOffsetMin: formatOffsetMin, cameraMinutes: cameraMinutes, wallText: wallText, offsetFromReal: offsetFromReal, realFromOffset: realFromOffset, zeroOffset: zeroOffset, offsetMinutes: offsetMinutes, photoFromHash: photoFromHash, folderFromHash: folderFromHash, photoHash: photoHash, medianGps: medianGps, constEq: constEq, sanitizeContext: sanitizeContext, themeOf: themeOf, localeOf: localeOf, albumWhat: albumWhat, healLoad: healLoad, UNNAMED_ALBUM: UNNAMED_ALBUM,
           scopeRequest: scopeRequest, scopeKey: scopeKey, createBridge: createBridge, makeApi: makeApi,
-          sanitizeView: sanitizeView, compareVersions: compareVersions, makePoller: makePoller, STALE: STALE, STALE_LOCAL: STALE_LOCAL, folderOfPath: folderOfPath, facetTarget: facetTarget, albumOf: albumOf,
+          sanitizeView: sanitizeView, compareVersions: compareVersions, makePoller: makePoller, STALE: STALE, STALE_LOCAL: STALE_LOCAL, HICCUP: HICCUP, folderOfPath: folderOfPath, facetTarget: facetTarget, albumOf: albumOf,
           nextLastAlbum: nextLastAlbum, loadState: loadState, restoredLoad: restoredLoad, updatePlan: updatePlan, restartRefused: restartRefused,
-          waitForBoot: waitForBoot, reloadUrl: reloadUrl, UPDATE_NOTE: UPDATE_NOTE, UPDATE_MANUAL: UPDATE_MANUAL,
+          waitForBoot: waitForBoot, reloadUrl: reloadUrl, UPDATE_NOTE: UPDATE_NOTE, UPDATE_NOTES: UPDATE_NOTES, UPDATE_MANUAL: UPDATE_MANUAL,
           UPDATE_REOPEN: UPDATE_REOPEN, UPDATE_WAIT: UPDATE_WAIT, UPDATE_FAILED: UPDATE_FAILED,
           UPDATE_BROKEN: UPDATE_BROKEN, UPDATE_LOST: UPDATE_LOST, versionLabel: versionLabel, buildLabel: buildLabel};
 });

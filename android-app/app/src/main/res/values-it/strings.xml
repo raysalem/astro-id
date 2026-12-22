@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">astro-id</string>
+    <string name="cd_language">Lingua</string>
+    <string name="cd_settings">Impostazioni</string>
+    <string name="cd_night_mode">Modalità visione notturna rossa</string>
+    <string name="cd_sky_photo">Foto del cielo notturno</string>
+
+    <string name="lang_en">English</string>
+    <string name="lang_fr">Français</string>
+    <string name="lang_es">Español</string>
+    <string name="lang_it">Italiano</string>
+    <string name="lang_de">Deutsch</string>
+    <string name="lang_pt">Português</string>
+    <string name="lang_zh">简体中文</string>
+    <string name="lang_ja">日本語</string>
+    <string name="lang_ko">한국어</string>
+
+    <string name="empty_photo_hint">Scegli una foto del cielo notturno (JPG o RAW), scattane una o importa un file .astro.json.</string>
+    <string name="action_pick_photo">Galleria</string>
+    <string name="action_take_photo">Fotocamera</string>
+    <string name="action_import_json">Importa JSON</string>
+    <string name="action_identify_sky">Identifica il cielo</string>
+    <string name="action_save">Salva</string>
+    <string name="action_cancel">Annulla</string>
+    <string name="action_test_connection">Testa connessione</string>
+    <string name="action_use_gps">Usa GPS</string>
+    <string name="action_save_to_gallery">Salva in galleria</string>
+    <string name="action_share">Condividi</string>
+
+    <string name="toggle_annotated">Annotata</string>
+    <string name="toggle_original">Originale</string>
+
+    <string name="status_solving">Risoluzione astrometrica…</string>
+    <string name="status_saved_gallery">Immagine annotata salvata in Pictures/astro-id</string>
+    <string name="status_bridge_ok">Bridge connesso e ASTAP pronto</string>
+    <string name="status_bridge_failed">Impossibile raggiungere il bridge astro-id</string>
+
+    <string name="mode_sky_solve">Cielo notturno</string>
+    <string name="mode_moon">Luna</string>
+
+    <string name="label_site_coords">Sito (lat,lon)</string>
+    <string name="label_clock_offset">Scarto orologio</string>
+    <string name="label_utc_time">Ora UTC</string>
+    <string name="label_search_objects">Filtra oggetti…</string>
+
+    <string name="server_settings_title">Bridge astro-id e schermo</string>
+    <string name="server_url_label">URL del server bridge</string>
+    <string name="night_vision_label">Tema rosso visione notturna</string>
+
+    <string name="confidence_threshold">Nomi con confidenza ≥ %1$d%%</string>
+    <string name="objects_found_count">%1$d oggetti mostrati</string>
+    <string name="solve_time_label">Risolto in %1$s s</string>
+
+    <string name="group_constellations">Costellazioni</string>
+    <string name="group_deep_sky">Messier / NGC / IC</string>
+    <string name="group_solar_system">Sole, Luna e Pianeti</string>
+    <string name="group_asterisms">Asterismi</string>
+    <string name="group_stars">Stelle</string>
+
+    <string name="grade_header">Valutazione scatto: %1$s</string>
+    <string name="grade_metrics">Stelle: %1$d · Messa a fuoco: %2$s · Mosso: %3$s px</string>
+    <string name="verdict_keep">Conserva</string>
+    <string name="verdict_review">Da rivedere</string>
+    <string name="verdict_reject">Scarta</string>
+</resources>

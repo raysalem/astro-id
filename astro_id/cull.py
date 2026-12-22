@@ -5,7 +5,7 @@
 every frame against it. Nothing here touches a photo library: a caller shows the verdicts and applies them only
 after the user confirms.
 
-Rule (``astro-id.json`` ``"cull"``, the session ``--cull-rule``, or the Facet plugin's ``astro_id.cull``)::
+Rule (``astro-id.toml`` ``"cull"``, the session ``--cull-rule``, or the Facet plugin's ``astro_id.cull``)::
 
     {"enabled": true, "order": ["focus", "trailing", "stars"], "thresholds": {...}}
 

@@ -28,6 +28,24 @@ MIN_CORE_PX = 1.5  # binned pixels: a smaller core is one noisy pixel
 SIGMA_FLOOR = 1.0  # grey levels: an annulus of one flat value (a black sky, 8-bit steps) is not infinitely quiet
 
 
+FOOT_WINDOW = 1.5  # footprint: measured within this many object radii (the annulus starts there)
+FOOT_EDGE = 1.4  # ... a footprint reaching this far is not the object's own (a bigger patch, a Milky Way cloud)
+
+
+@dataclass
+class Footprint:
+    """The glow's connected patch at an object (full-size px): centroid, semi-axes from its second moments (a
+    uniform ellipse of semi-axes a, b has variances a^2/4, b^2/4), long-axis angle in the image (deg from +x
+    towards +y, 0-180), peak excess in sigma, and whether it runs off the measured window or the frame."""
+    x: float
+    y: float
+    a: float
+    b: float
+    angle_deg: float
+    peak_z: float
+    clipped: bool
+
+
 @dataclass
 class Glow:
     lum: np.ndarray  # star-free brightness, binned
@@ -96,6 +114,36 @@ class Glow:
                 z = (float(np.mean(core)) - mb) / sig
                 best = z if best is None else max(best, z)
         return best
+
+
+    def footprint(self, x: float, y: float, r: float, z: float) -> Footprint | None:
+        """The connected patch of star-free light at least ``z`` sigma above the annulus around (x, y) (object
+        radius ``r`` px), the one nearest (x, y) within FOOT_WINDOW radii (B-G9). None when there is none or it is
+        too small to measure (under 5 binned pixels)."""
+        from scipy import ndimage
+
+        ring = self._ring(self.lum, x, y, r)
+        if ring is None:
+            return None
+        sub, xx, yy, d, mb, sig = ring
+        rb = r / self.factor
+        mask = ((sub - mb) >= z * sig) & (d <= FOOT_WINDOW * rb)
+        if not mask.any():
+            return None
+        lab, _n = ndimage.label(mask)
+        part = lab == lab.flat[int(np.argmin(np.where(mask, d, np.inf)))]
+        if part.sum() < 5:
+            return None
+        h, w = self.lum.shape
+        px, py = xx[part].astype(float), yy[part].astype(float)
+        clipped = bool(d[part].max() >= FOOT_EDGE * rb or px.min() <= 0 or py.min() <= 0
+                       or px.max() >= w - 1 or py.max() >= h - 1)
+        cx, cy = float(px.mean()), float(py.mean())
+        ev, vec = np.linalg.eigh(np.cov(np.vstack([px - cx, py - cy])) + np.eye(2) / 12.0)  # + a pixel's own spread
+        f = self.factor
+        return Footprint((cx + 0.5) * f - 0.5, (cy + 0.5) * f - 0.5, 2.0 * math.sqrt(ev[1]) * f,
+                         2.0 * math.sqrt(max(ev[0], 0.0)) * f, math.degrees(math.atan2(vec[1, 1], vec[0, 1])) % 180.0,
+                         float((sub[part].max() - mb) / sig), clipped)
 
 
 def measure(path: Path, width: int, psf_px: float, crop=None) -> Glow | None:

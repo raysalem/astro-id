@@ -4,6 +4,7 @@ import pytest
 
 from astro_id.config import Site, parse_site, resolve
 from astro_id.site import merge_config, parse_epqs, parse_latlon, parse_maps_url, run_site
+from conftest import read_cfg
 
 DMS = "32°36'23.0\"N 116°19'26.0\"W"
 
@@ -61,13 +62,13 @@ def test_run_site_non_interactive(tmp_path):
                                            "+2559d11h08m", "y"]),
                   say=lambda m: None, open_browser=lambda s: None, elevation=lambda lat, lon: 1100.0)
     assert rc == 0
-    cfg = json.loads((tmp_path / "astro-id.json").read_text())
+    cfg = read_cfg(tmp_path / "astro-id.json")
     assert cfg["site"]["name"] == "Dark Site" and cfg["site"]["elev_m"] == 1100.0
     assert cfg["clock_offset"] == "+2559d11h08m"
     # second run keeps the offset (no offset question) and falls back to a typed elevation
     rc = run_site(tmp_path, ask=_scripted(["10, 20", "1500", "", "y"]), say=lambda m: None,
                   open_browser=lambda s: None, elevation=lambda lat, lon: None)
-    cfg = json.loads((tmp_path / "astro-id.json").read_text())
+    cfg = read_cfg(tmp_path / "astro-id.json")
     assert rc == 0 and cfg["site"] == {"name": "Dark Site", "lat": 10.0, "lon": 20.0, "elev_m": 1500.0}
     assert cfg["clock_offset"] == "+2559d11h08m"
 
@@ -75,7 +76,7 @@ def test_run_site_non_interactive(tmp_path):
 def test_run_site_declined_writes_nothing(tmp_path):
     rc = run_site(tmp_path, ask=_scripted(["1, 2", "N", "", "n"]), say=lambda m: None,
                   open_browser=lambda s: None, elevation=lambda a, b: 5.0)
-    assert rc == 1 and not (tmp_path / "astro-id.json").exists()
+    assert rc == 1 and not (tmp_path / "astro-id.json").exists() and not (tmp_path / "astro-id.toml").exists()
 
 
 def test_config_resolution_flags_override(tmp_path):
@@ -171,7 +172,7 @@ def test_enter_alone_saves_nothing(tmp_path, _isolated_last_site):
     rc, said = _run(tmp_path, ["", "", "5, 6", "", "", ""], opened)
     assert opened == [None]                       # the map opens on a neutral world view, not on any site
     assert rc == 1                                # Save? [y/N] answered blank = no
-    assert not (tmp_path / "astro-id.json").exists() and not _isolated_last_site.exists()
+    assert not (tmp_path / "astro-id.toml").exists() and not _isolated_last_site.exists()
     assert any("required" in m for m in said)
 
 
@@ -189,7 +190,7 @@ def test_last_used_site_is_suggested(tmp_path):
     opened = []
     rc, said = _run(b, ["", "", "+0m", "y"], opened)         # blank keeps the suggestion (= folder a's site)
     assert rc == 0 and (opened[0].lat, opened[0].lon, opened[0].name) == (10.0, 20.0, "Camp")
-    cfg = json.loads((b / "astro-id.json").read_text())
+    cfg = read_cfg(b / "astro-id.json")
     assert (cfg["site"]["lat"], cfg["site"]["lon"], cfg["site"]["name"]) == (10.0, 20.0, "Camp")
 
 

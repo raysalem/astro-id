@@ -136,6 +136,12 @@ def legend_text(t_true, tol_min, solver, grade, stars) -> str:
     return " · ".join(parts)
 
 
+def legend_no_grade(text) -> str:
+    """The legend line without the solve grade (" grade A"): what people see (Export's info box, the viewer's
+    tooltip). Owner 2026-12-17: the solve grade lives only in Debug notes; the stored payload keeps the full line."""
+    return re.sub(r" grade [A-Z]\b", "", str(text or "")).strip()
+
+
 def build_annotations(objs, sol, width: int, height: int, legend: str, xform=None) -> dict:
     """The v1 payload for one frame. ``sol`` projects sky -> pixels; ``xform(x, y)`` (optional) then maps
     those pixels into this frame (a stacking sequence frame reuses the representative's solution)."""
@@ -159,6 +165,8 @@ def build_annotations(objs, sol, width: int, height: int, legend: str, xform=Non
         if group is None:
             continue
         it = {"id": ids[n], "label": o.name, "group": group, "score": int(o.confidence)}
+        if getattr(o, "held", None):
+            it["held"] = o.held  # plate accuracy (2026-12-18): visible, but not tagged; drawn as a candidate
         if group in ("constellation", "asterism"):
             segs, verts = figure_segments(o.figure_sky, project, width, height)
             if not segs:

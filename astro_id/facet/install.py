@@ -25,6 +25,10 @@ ADDON_ID = "astro-id"
 MANIFEST = "addon.json"
 FACET_API = 1
 PERMISSIONS = ["photos.read", "tags.write", "annotations.write", "gps.write"]
+# 0.13.2: Facet PLUGIN_BOUNDARY v0.6.12 (branch feat/time-correction, unreleased): one photo's time and position
+# (set_capture_time, set_photo_gps). Opt-in (``--capture-write``) until Facet ships it: a Facet that does not know a
+# permission refuses the whole manifest.
+CAPTURE_PERMISSION = "capture.write"
 SLOTS = ["sidebar", "import_hook"]
 # Every host the add-on's backend calls (grep "https://" in astro_id/): USGS elevation for a site's height, the
 # nova.astrometry.net fallback solver (only with ASTROMETRY_API_KEY), and the catalog downloads on first use.
@@ -71,14 +75,14 @@ def package_version() -> str:
         return "0.0.0"
 
 
-def manifest(uv: Path, project: Path, older_facet: bool = False) -> dict:
+def manifest(uv: Path, project: Path, older_facet: bool = False, capture_write: bool = False) -> dict:
     doc = {
         "id": ADDON_ID, "name": "Astro", "version": package_version(), "icon": "star", "facet_api": FACET_API,
         "start": {"argv": [str(uv), "run", "--project", str(project), "astro-id", "facet", "serve", "--addon"],
                   "port": "auto", "health": "/health"},
         "ui": {"path": "/ui/"},
         "slots": list(SLOTS),
-        "permissions": list(PERMISSIONS),
+        "permissions": list(PERMISSIONS) + ([CAPTURE_PERMISSION] if capture_write and not older_facet else []),
     }
     if not older_facet:
         doc["network"] = list(NETWORK)
@@ -93,12 +97,12 @@ def _data_dir(facet_data: str) -> Path:
 
 
 def install(facet_data: str, uv: str | None = None, project: str | None = None,
-            older_facet: bool = False) -> tuple[Path, dict]:
+            older_facet: bool = False, capture_write: bool = False) -> tuple[Path, dict]:
     data = _data_dir(facet_data)
     proj = Path(project).expanduser().resolve() if project else project_dir()
     if not (proj / "pyproject.toml").is_file():
         raise ValueError(f"not an astro-id checkout (no pyproject.toml): {proj}")
-    doc = manifest(resolve_uv(uv), proj, older_facet)
+    doc = manifest(resolve_uv(uv), proj, older_facet, capture_write)
     folder = data / "addons" / ADDON_ID
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / MANIFEST
@@ -125,7 +129,7 @@ def uninstall(facet_data: str) -> tuple[Path, bool]:
 def run(args) -> int:
     if args.facet_cmd == "install":
         target, doc = install(args.facet_data, getattr(args, "uv", None), getattr(args, "project", None),
-                              bool(getattr(args, "older_facet", False)))
+                              bool(getattr(args, "older_facet", False)), bool(getattr(args, "capture_write", False)))
         print(f"wrote {target}")
         print(json.dumps(doc, indent=2))
         print("Facet lists the add-on after a restart or a config reload, once addons.enabled is true in its "

@@ -71,7 +71,7 @@ def expected(solve_json, out="examples/expected.json"):
     res = {"generated_by": "uv run astro-id solve examples/ --json --no-fallback --overlay-dir examples/annotated",
            "astro_id_contract": d.get("contract"), "min_confidence": LISTED_MIN,
            "note": ("tags: taggable objects (default tag policy) at confidence >= 85, plus planets/Moon/Sun at >= 80 "
-                    "(a grade-C solve caps a planet near 82); assert these. borderline: other tags at 80-84, "
+                    "(confidence is visibility only since 0.12.16; an object the photo does not detect is at most 79); assert these. borderline: other tags at 80-84, "
                     "informational only, may move across the 80 line with a different ASTAP or catalog build. "
                     "scores: the confidence each listed tag had in this run (informational)."),
            "files": {}}
