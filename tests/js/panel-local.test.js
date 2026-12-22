@@ -1017,7 +1017,7 @@ test("step 1 badge (0.12.19): photos with their own GPS use it; the badge says s
   assert.equal(p.page.locBadge().warn, false);   // 0.13.0: optional, never amber
   p.page.set([row(true, {gps_source: "photo", photo_gps: [47.6, 6.9]}), row(true, {gps_source: "folder-config"})],
     {a: {site: {name: "Tierra", lat: 1, lon: 2}, file: "x"}});
-  assert.equal(p.page.locBadge().text, "Tierra · all 2 photos · 1 with their own GPS");
+  assert.equal(p.page.locBadge().text, "Tierra · 1 of 2 photos use it (1 has its own GPS)", "B-P36");
   assert.match(html, /const GPS_WORDS = \{"photo": "gps\.photo",/);
   assert.equal(en["gps.photo"], "photo GPS");
 });
@@ -1135,4 +1135,24 @@ test("B-P26 / B-P27: the notes box takes the row; step 1's title never breaks an
   assert.match(html, /details\.step > summary > span:not\(\.st\) \{ white-space:nowrap; \}/);
   assert.equal(en["step1.optional_short"], "(optional)");
   for (const k of ["loc.no_gps", "loc.needed"]) assert.doesNotMatch(JSON.stringify(en[k]), /optional/i, k);
+});
+
+test("B-P36 (0.15.2): with a site, the badge says how many use it and how many keep their own GPS, never 'all'", () => {
+  const p = loadPanel();
+  const own = () => row(true, {gps_source: "photo", photo_gps: [47.6, 6.9]}), site = () => row(true, {gps_source: "folder-config"});
+  const f = {a: {site: {name: "Tierra", lat: 1, lon: 2}, file: "x"}};
+  p.page.set([own(), ...Array.from({length: 8}, site)], f);
+  assert.equal(p.page.locBadge().text, "Tierra · 8 of 9 photos use it (1 has its own GPS)");
+  p.page.set([own(), own(), site()], f);
+  assert.equal(p.page.locBadge().text, "Tierra · 1 of 3 photos use it (2 have their own GPS)");
+  p.page.set([site(), site()], f);
+  assert.equal(p.page.locBadge().text, "Tierra · all 2 photos", "no own GPS: all of them");
+  p.page.set([site(), site()], {a: {site: {lat: 1, lon: 2}, file: "x"}});
+  assert.equal(p.page.locBadge().text, "saved site · all 2 photos");
+});
+
+test("B-P35 (0.15.2): on a phone a long step status wraps to a second line instead of being cut", () => {
+  assert.match(html, /@media \(max-width: 560px\) \{ details\.step > summary \{ flex-wrap:wrap; \} details\.step > summary \.st \{ white-space:normal; max-width:100%; flex:1 1 14em; \} \}/);
+  // the wide rule (one line, cut with an ellipsis) stays for wider windows
+  assert.match(html, /details\.step > summary \.st \{ font-weight:400;[^}]*white-space:nowrap; max-width:60%; \}/);
 });

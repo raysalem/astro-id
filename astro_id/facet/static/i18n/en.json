@@ -350,7 +350,14 @@
  "loc.own_all": "the photos have their own GPS: use it",
  "loc.own_some": "{k} of {n} photos have their own GPS: use it",
  "loc.own_used": "{k} of {n} photos use their own GPS; set a site below for the rest",
- "loc.own_n": "{k} with their own GPS",
+ "loc.site_most": {
+  "one": "{site} · {k} of {n} photo use it",
+  "other": "{site} · {k} of {n} photos use it"
+ },
+ "loc.own_n": {
+  "one": "({n} has its own GPS)",
+  "other": "({n} have their own GPS)"
+ },
  "loc.no_gps": {
   "one": "no GPS in this photo",
   "other": "no GPS in these {n} photos"

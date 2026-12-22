@@ -93,6 +93,8 @@
   fieldset { border:1px solid var(--line); border-radius:5px; margin:6px 0; padding:4px 8px; min-width:0; }
   legend { color:var(--muted); font-size:12px; padding:0 4px; }
   @media (max-width: 560px) { .wide { display:none; } }
+  /* B-P35: on a phone a long step status goes to a second line instead of being cut */
+  @media (max-width: 560px) { details.step > summary { flex-wrap:wrap; } details.step > summary .st { white-space:normal; max-width:100%; flex:1 1 14em; } }
   @media (min-width: 561px) { .narrow { display:none; } }
   /* Never sideways: long names and the Objects button wrap inside the frame. */
   html, body { max-width:100%; }
@@ -864,7 +866,7 @@ $("langSel").onchange = () => {
 };
 // Must equal serve.py PAGE_VERSION. Facet reads this page from disk on every load but keeps the add-on process
 // running, so after an update the page can be newer than its server: the add-on then restarts itself (B.updatePlan).
-const PAGE_VERSION = "2026-12-22.1";
+const PAGE_VERSION = "2026-12-22.2";
 let serverStale = false;
 let updating = null;   // a Promise while Astro restarts itself on new code: every api() call waits for it
 async function api(path, body) {
@@ -1611,8 +1613,10 @@ function locBadge() {   // the step 1 badge; standalone: agrees with the setup l
   if (LOCAL && noGps && noGps < photos.length) return {warn, text: photos.every((p) => p.gps[0] == null || p.gps_source === "photo")
     ? t("loc.own_used", {k: photos.length - noGps, n: photos.length}) : t("loc.some_have", {k: photos.length - noGps, n: photos.length})};
   const own = LOCAL ? photos.filter((p) => Array.isArray(p.photo_gps)).length : 0;   // G01: the photos' own GPS, offered
-  if (LOCAL) return {warn, text: fsite ? t("loc.site_all", {site: fsite.name || t("loc.saved_site"), n: photos.length})
-    + (own ? " · " + t("loc.own_n", {k: own}) : "") : !noGps ? t("loc.all", {n: photos.length})
+  // B-P36: with a site, a photo with its own GPS keeps it: "Tierra · 8 of 9 photos use it (1 has its own GPS)"
+  const site = fsite && (fsite.name || t("loc.saved_site"));
+  if (LOCAL) return {warn, text: fsite ? (own ? t("loc.site_most", {site, k: photos.length - own, n: photos.length})
+    + " " + t("loc.own_n", {n: own}) : t("loc.site_all", {site, n: photos.length})) : !noGps ? t("loc.all", {n: photos.length})
     : own ? (own === photos.length ? t("loc.own_all") : t("loc.own_some", {k: own, n: photos.length})) : t("loc.no_gps", {n: photos.length})};
   return {warn, text: fsite ? (fsite.name || `${Number(fsite.lat).toFixed(3)}, ${Number(fsite.lon).toFixed(3)}`)
     : !noGps ? t("loc.all_gps") : t("loc.needed", {n: noGps})};

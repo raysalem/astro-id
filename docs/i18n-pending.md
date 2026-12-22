@@ -157,7 +157,7 @@ Removed from all nine bundles: `sky.groups` (the Groups box is now the Label pri
 ## 0.12.19 photo GPS and per-camera clock (plan 2026-12-18-site-time)
 
 - `loc.own_used`: new, step 1 badge: some photos use their own GPS
-- `loc.own_n`: new, step 1 badge suffix: how many use their own GPS
+- `loc.own_n`: new, step 1 badge suffix: how many use their own GPS (0.15.2, B-P36: a plural on {n}, "(1 has its own GPS)")
 - `gps.photo`: new, step 1 list: the position is the photo's own GPS
 - `vloc.photo_gps`: new, Location tab row "Photo GPS"
 - `vloc.gps_unused`: new, Location tab: the photo's GPS was not used by this solve
@@ -302,3 +302,4 @@ Removed from all nine bundles: `local.setup_note` (replaced by `finfo.saved_in` 
 - `solve.wait_save`: new, why Plate solve waits while the folder's site is saved (B-P31)
 - `pinfo.ahead_row`: new, viewer Time / Location row name after Set or Clear (B-P31)
 - `pinfo.ahead`: new, the rows are from the last solve until Solve again (B-P31)
+- `loc.site_most`: new, step 1 badge: the site and how many photos use it, when some have their own GPS (B-P36)
