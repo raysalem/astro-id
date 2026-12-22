@@ -1415,6 +1415,9 @@ test("a photo with only the time its file was last changed never gives the camer
   assert.ok(!rows.some((r) => /camera time/.test(r[1])), JSON.stringify(rows));
   assert.deepEqual(T.timeLines({date_taken: "2024:06:23 23:30:00", edit_time: true}, null, null, "")[0], ["Camera says", "no time in the photo"]);
   assert.ok(!/hhmm\(p\.date_taken\)/.test(html.replace(/const shotHm.*/, "")), "the list and the viewer header leave an edit time out");
+  const fit = {true_time: "2024-06-23T23:30:00+00:00", time_source: "exif", steps: [], planet_fit: {body: "Jupiter", delta_min: 2880, uncertainty_min: 20, clear: true}};
+  const sky = (c) => T.timeLines({date_taken: "2024:06:23 23:30:00"}, c, null, "").find((r) => r[0] === "Sky check")[1];
+  assert.ok(/Jupiter/.test(sky(fit)) && !/Jupiter/.test(sky({...fit, edit_time: true})), "the sky check does not measure an edit time");
   const failed = T.timeLines({date_taken: "2024:06:23 23:30:00", edit_time: true}, {true_time: "2024-06-23T23:30:00+00:00", time_source: "exif", steps: [{stage: "solve", data: {}}]}, null, "");
   assert.equal(failed[0][1], "no time in the photo");
   assert.ok(failed.some((r) => r[1] === "when the file was last changed (the photo has no capture time)") && !failed.some((r) => /from the photo/.test(r[1])), JSON.stringify(failed));

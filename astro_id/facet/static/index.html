@@ -3126,7 +3126,7 @@ function timeLines0(p, c, D, folderSky) {
   return out;
 }
 function skyCheck(c, ts, src, folderSky) {
-  const pf = c.planet_fit, tolW = (m) => typeof m === "number" ? " " + tolText(m) : "";
+  const pf = c.edit_time ? null : c.planet_fit, tolW = (m) => typeof m === "number" ? " " + tolText(m) : "";
   const say = (body, delta, unc) => Math.abs(delta) <= Math.max(1, unc || 0)
     ? t("vtime.sky_agrees", {body, tol: tolW(unc)}) : t("vtime.sky_suggests", {body, delta: fineText(delta), tol: tolW(unc)});
   if (pf && typeof pf === "object" && typeof pf.delta_min === "number" && pf.clear !== false) return say(pf.body || t("debug.planet"), pf.delta_min, pf.uncertainty_min);

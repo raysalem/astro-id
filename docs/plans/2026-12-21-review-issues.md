@@ -41,6 +41,8 @@ A program that patches `solve.run_astap` calls it with the old arguments: new on
 
 - Attempt 5 (2026-12-21, 671a7ac): changes needed. The Moon fit and the fine details still judged the clock by an edit time. Now such a frame gets no `time_flag` and no `best_fit_delta_min` at the source, and its saved notes carry `edit_time`, which the page reads.
 
+- Attempt 6 (2026-12-21, 124c4e8): one line. The Time tab's sky check still compared a planet fit with the edit time: fixed; it was the last reader of `planet_fit` in the page. Page test on 124c4e8: 10 of 10 checks pass.
+
 ## Open for the next dev
 - Seen in the page test, older than this change: "photos from 2 nights" counts nights from the uncorrected camera clock; "open in another tab" stays up after the tab works again; a black photo shows three different star counts (list, Solver notes, Culling); a solve that ran out of memory is explained as "did not match the catalogue".
 - Only one Hipparcos address works (Harvard); the original at CDS answers 404 since 2026-12.
