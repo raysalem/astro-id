@@ -258,9 +258,11 @@ def test_sixteen_bit_file_and_tiff_exif(tmp_path):
     a = np.arange(0, 60000, 100, dtype=np.uint16).reshape(20, 30)
     Image.fromarray(a).save(tmp_path / "a.png")
     assert np.allclose(api._gray(api._picture(tmp_path / "a.png"), 1), a / 257)
-    ex = Image.Exif()
-    ex[0x8769] = {37386: 20.0}
-    Image.new("L", (30, 20)).save(tmp_path / "a.tif", exif=ex)
+    from PIL import TiffImagePlugin
+
+    ifd = TiffImagePlugin.ImageFileDirectory_v2()
+    ifd[34665] = {37386: 20.0}
+    Image.new("L", (30, 20)).save(tmp_path / "a.tif", tiffinfo=ifd)
     with Image.open(tmp_path / "a.tif") as im:
         assert api._focal(im)[0] == api._focal(tmp_path / "a.tif")[0] == 20.0
 
