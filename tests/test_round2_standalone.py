@@ -585,6 +585,22 @@ def test_owner_check_2026_12_06_a_parent_folder_keeps_its_subfolders_after_f5(ni
     assert first and {s["name"] for s in again.get("subfolders") or []} == first, (app.loaded, list(again))
 
 
+def test_issue_15_an_edit_time_reaches_the_page_as_one(night):
+    """The page decides by ``edit_time`` which photo may set the folder's clock, so the server must send it."""
+    from PIL import Image
+
+    url, _app, root = night
+    for name, taken in (("edited.jpg", False), ("taken.jpg", True)):
+        ex = Image.Exif()
+        ex[306] = "2026:08:12 23:00:00"
+        if taken:
+            ex[0x8769] = {36867: "2026:08:12 23:00:00"}
+        Image.new("RGB", (32, 24)).save(root / "astro" / name, exif=ex)
+    load(url, root / "astro")
+    rows = {p["filename"]: p.get("edit_time") for p in _req(url + "api/loaded")["photos"]}
+    assert rows["edited.jpg"] is True and rows["taken.jpg"] is None
+
+
 def test_owner_2026_12_06_shot_settings_reach_the_photo_list(tmp_path):
     """0.5.0 owner "more metrics for sky identification": exposure, ISO, focal length and f-number are read with the
     EXIF, cached, and sent with each photo row (the list's Exposure / ISO / Lens columns sort on them)."""

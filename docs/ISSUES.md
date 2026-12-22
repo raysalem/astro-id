@@ -688,7 +688,7 @@ Twelve bugs from GitHub. The three requests (#4, #5, #6) are in [FEATURES](FEATU
 4. Hypotheses: One cause: the size is read unrotated, and the RAW decoder rotates the pixels.
 5. Test: A synthetic portrait DNG made from an example photo.
 6. Review: A shape mismatch from any caller has the same effect, so `solve_gray` now refuses it.
-7. Verify: RAW files are decoded with `user_flip=0`. Not tried on a portrait RAW from a real camera. `tests/test_photo_input.py`.
+7. Verify: RAW files are decoded with `user_flip=0`. Not tried on a portrait RAW from a real camera. Labels saved for a portrait RAW before 0.15.0 stay wrong until the photo is solved again. `tests/test_photo_input.py`.
 
 ### B-E19 Portrait JPGs: the labeled copy is sideways, Moon labels can be 90 degrees off (GitHub #11)
 1. Triage: Names sat on the right stars, but the copy was sideways; the Moon's pole angle was the same for a landscape and a portrait photo.

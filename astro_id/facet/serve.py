@@ -715,6 +715,8 @@ class App:
                 **({"camera": p["camera"]} if p.get("camera") else {}),
                 **({"exposure_s": p["exposure_s"]} if p.get("exposure_s") else {}),
                 **{k: p[k] for k in ("iso", "focal_mm", "f") if p.get(k)},
+                # date_taken is the file's edit time, not the camera's: the page must not set a clock by it (#15)
+                **({"edit_time": True} if p.get("edit_time") else {}),
                 # None when the source has no page for a photo (local folders): the panel hides the link
                 "facet_link": self._page_url(p["path"]),
                 "ledger": {"status": led["status"], "tags": len(led["tags"]), "annotation": led["annotation_via"]}

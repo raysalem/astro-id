@@ -33,6 +33,7 @@ A program that patches `solve.run_astap` calls it with the old arguments: new on
 
 ## Review of the whole change
 - Attempt 1 (2026-12-21, two independent reviewers): changes needed. Edit time still used as the camera's time on the page (#15), cached thumbnails of portrait RAW files (#9), noisy black frames (#6), time limit during an upload (#4). All fixed, with tests. The chance limit keeps its small margin (10^-5 against 10^-5.8): a right plate just below it goes on to the narrow-field check.
+- Attempt 2 (2026-12-21): changes needed. `App.photo_row` dropped `edit_time`, so the page never saw it (#15): fixed, tested over HTTP. The dark-photo rule was not in DETAILS: added. Black frames with noise cut off below zero can still reach ASTAP: kept as a known limit (DETAILS, Gotchas).
 
 ## Open for the next dev
 - Only one Hipparcos address works (Harvard); the original at CDS answers 404 since 2026-12.

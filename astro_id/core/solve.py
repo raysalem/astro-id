@@ -1164,8 +1164,8 @@ def solve_coarse_fine(gray: np.ndarray, exif, reduce: int, epoch: float, attempt
 # ---------------------------------------------------------------- main entry
 DARK_PEAK = 4.0      # grey levels (of 255) above the background: no fainter source counts as seen
 DARK_LEVEL = 20.0    # a photo whose brightest 0.1 % stay below this is dark: there a source must also rise ...
-DARK_NOISE = 7.0     # ... this many times the pixel noise above the background. Pure noise (sigma up to 5, JPEG or
-#                      not) then leaves 3 sources at most; the 14 example and gold photos, darkened to a tenth, keep theirs
+DARK_NOISE = 7.0     # ... this many times the pixel noise above the background. Pure noise (sigma up to 5, black level
+#                      at 0 or above) then leaves 3 sources at most; docs/DETAILS.md has the measurements and the limit
 MIN_SOURCES = 8      # fewer sources than this: not worth a solve
 
 
