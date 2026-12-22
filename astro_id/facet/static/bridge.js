@@ -627,7 +627,7 @@
       if (!p || p.date_manually_set) return;
       const m = cameraMinutes(p.date_taken);
       if (m === null) return;
-      nights[new Date((m - 720) * 60000).toISOString().slice(0, 10)] = 1;
+      if (!p.edit_time) nights[new Date((m - 720) * 60000).toISOString().slice(0, 10)] = 1;
       const c = typeof p.camera === "string" ? p.camera.trim() : "";
       if (c) cams[c] = (cams[c] || 0) + 1;
     });

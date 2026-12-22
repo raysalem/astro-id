@@ -593,8 +593,8 @@ time_limit_s=None, cancel=None, near=None)` returns a `Solution` (`solved`, `err
 | `path` | a photo file, or the bytes of a JPG, PNG or TIFF (not RAW) |
 | `exif` | size and lens (`imageio.read_exif`); read from the photo when left out |
 | `use_fallback` | may upload a small copy to nova.astrometry.net when ASTAP finds nothing (needs the key, and not offline). Off by default since 0.15.0 |
-| `time_limit_s` | ends the solve after this many seconds, loading the photo included |
-| `cancel` | a `threading.Event`; setting it ends the solve, a running ASTAP too |
+| `time_limit_s` | ends the solve after this many seconds, loading the photo included. With `use_fallback`, a network call gets at most the time left, but a server that sends slowly can hold it a little longer |
+| `cancel` | a `threading.Event`; setting it ends the solve, a running ASTAP too; a network call of the upload is waited for first |
 | `near` | (RA, Dec) in degrees where the camera points. The search starts there; a wrong position costs time but no solution |
 
 A stopped solve is an unsolved `Solution` whose `error` starts with `stopped:`. `core.plate_solve`

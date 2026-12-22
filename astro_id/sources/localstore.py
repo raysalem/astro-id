@@ -171,7 +171,10 @@ class LocalStore:
         if (self.conn.execute("PRAGMA user_version").fetchone() or [0])[0] < 5:
             # version 5 (0.12.19): the camera name rides in ``shot`` (the clock offset is per camera); re-read once
             self.conn.execute("DELETE FROM exif_cache")
-        self.conn.execute("PRAGMA user_version = 5")
+        elif self.conn.execute("PRAGMA user_version").fetchone()[0] < 6:
+            # version 6 (0.15.0): ``shot`` says when the date is only the file's last change; re-read once
+            self.conn.execute("DELETE FROM exif_cache")
+        self.conn.execute("PRAGMA user_version = 6")
         self.conn.commit()
 
     def close(self) -> None:
@@ -392,6 +395,16 @@ class LocalStore:
             return None
         cam = d.get("camera") if isinstance(d, dict) else None
         return cam if isinstance(cam, str) and cam else None
+
+    def cached_edit_time(self, path: str) -> bool:
+        """The cached date is only the time the file was last changed (EXIF DateTime), not a capture time."""
+        with self.lock:
+            r = self.conn.execute("SELECT shot FROM exif_cache WHERE path = ?", (path,)).fetchone()
+        try:
+            d = json.loads(r[0]) if r and r[0] else {}
+        except ValueError:
+            return False
+        return isinstance(d, dict) and d.get("edit_time") is True
 
     def cached_exposure(self, path: str) -> float | None:
         """The exposure time (seconds) cached with the photo's EXIF, or None."""

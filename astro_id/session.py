@@ -136,7 +136,8 @@ def preview_one(path: str, opts: SessionOptions) -> dict:
         if fc.time_source == "config":
             out["offset_source"] = "session" if opts.offset is not None else "photo" if fc.photo_offset else "config"
             out["offset"] = format_offset(fc.offset)
-        out["camera_time"] = exif.datetime_original.isoformat() if exif.datetime_original else None
+        if exif.datetime_original and fc.clock_note != "edit_time":
+            out["camera_time"] = exif.datetime_original.isoformat()
         if fc.time_override is not None:
             t = fc.time_override
             out["time_source"] = "facet"

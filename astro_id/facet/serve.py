@@ -1591,7 +1591,8 @@ class App:
 
         def camera_time():
             try:
-                dt = read_exif(local).datetime_original
+                ex = read_exif(local)
+                dt = None if ex.edit_time else ex.datetime_original
             except Exception:
                 dt = None
             return dt.isoformat() if dt else None

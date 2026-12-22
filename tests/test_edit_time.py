@@ -52,7 +52,7 @@ def test_no_clock_correction_makes_it_confirmed(night, offset):
     assert fr["time_source"] == "exif" and fr["time_rule"] == "exif" and fr["clock"]["note"] == "edit_time"
     assert any("last changed" in w for w in fr["warnings"])
     cap = capture.finish(fr)
-    assert cap["confirmed"] is False and cap["correction_s"] == 0
+    assert cap["confirmed"] is False and cap["correction_s"] is None
     assert "last changed" in json.dumps(time_steps(fc, exif, t))
     fr, _, _, t = frame(shot(night / "taken.jpg", taken=True), offset)      # a capture time is corrected as before
     assert t.hour == (0 if offset is None else 1) and capture.finish(fr)["confirmed"] is True
@@ -86,3 +86,31 @@ def test_auto_clock_fits_leave_it_out(night):
     results = {"a": solved("a.jpg", False), "b": solved("b.jpg", True)}
     assert list(_fit_frames(results, None)[0]) == ["b"]
     assert session._one_camera(list(results.values())) == [results["b"]]
+
+
+def test_it_is_never_shown_or_kept_as_the_cameras_time(night):
+    p = shot(night / "edited.jpg")
+    assert capture.finish(frame(p)[0])["camera_time"] is None
+    assert session.preview_one(str(p), session.SessionOptions())["camera_time"] is None
+
+
+def test_the_photo_list_says_so(night, monkeypatch, tmp_path_factory):
+    from astro_id.sources.local import LocalSource
+
+    monkeypatch.setenv("ASTRO_ID_DATA", str(tmp_path_factory.mktemp("data")))
+    a, b = shot(night / "edited.jpg"), shot(night / "taken.jpg", taken=True)
+    src = LocalSource()
+    src.allow_root(str(night))
+    rows = [src.photo(str(p)) for p in (a, b, a)]       # the third answer comes from the cache
+    assert [r["edit_time"] for r in rows] == [True, False, True]
+
+
+@pytest.mark.parametrize("taken", [True, False])
+def test_the_planet_date_search_may_overrule_it(night, monkeypatch, taken):
+    from astro_id import planetdate
+
+    seen = []
+    monkeypatch.setattr(planetdate, "run", lambda *a: seen.append(a[-1]))
+    fr, fc, exif, t = frame(shot(night / "p.jpg", taken=taken))
+    assert pipeline._date_fit(night / "p.jpg", None, None, None, fc, exif, t, fr) is None
+    assert seen == [taken]

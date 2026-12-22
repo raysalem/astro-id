@@ -227,6 +227,40 @@ def test_a_black_photo_never_reaches_astap(fake_astap, kind):
     assert not seen.runs
 
 
+@pytest.mark.parametrize("mode", ["full", "fast", "coarse_fine"])
+@pytest.mark.parametrize("sigma", [2, 5])
+def test_a_noisy_black_frame_of_camera_size_never_reaches_astap(fake_astap, sigma, mode):
+    seen = fake_astap("raise SystemExit(1)")
+    img = np.random.default_rng(1).normal(2, sigma, (2168, 3252)).round().clip(0, 255).astype(np.uint8)
+    sol = core.plate_solve(img, focal_mm=20, mode=mode)
+    assert not sol.solved and "black" in sol.error and not seen.runs, (sol.error, len(seen.runs))
+
+
+def test_a_dark_photo_full_of_stars_is_not_taken_for_noise(fake_astap):
+    """Wide stars that fill much of a dark frame must not count as its noise."""
+    seen = fake_astap("raise SystemExit(1)")
+    core.plate_solve(star_field((8, 18), 1500, 2.0, 0.7), focal_mm=20)
+    assert seen.runs
+
+
+def test_a_time_limit_bounds_the_upload_too(monkeypatch):
+    import requests
+
+    from astro_id import nova
+
+    asked = []
+
+    def slow(url, timeout=None, **kw):
+        asked.append(timeout)
+        time.sleep(timeout)
+        raise requests.Timeout("too slow")
+
+    monkeypatch.setattr(requests, "post", slow)
+    with pytest.raises(solve.SolveStopped):
+        nova.solve_with_astrometry_net(np.zeros((20, 30)), 30, 20, "key", [], limits=solve.Limits(time.monotonic() + 0.3))
+    assert len(asked) == 1 and asked[0] <= 0.36
+
+
 @pytest.mark.parametrize("sky, noise, amp", [(3.0, 1.0, (10, 25)), (30.0, 1.0, (9, 14)), (0.0, 0.3, (9, 30))])
 def test_a_faint_star_field_still_reaches_astap(fake_astap, sky, noise, amp):
     seen = fake_astap("raise SystemExit(1)")

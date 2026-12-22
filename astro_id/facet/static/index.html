@@ -2090,7 +2090,7 @@ function refPhoto() {    // the first photo by camera time; a Facet date typed b
   // 0.12.19: with For camera shown, the reference is a photo of that camera (the offset is for its clock)
   const forCam = !$("clockCamRow").hidden ? String($("clockCam").value || "") : "";
   for (const p of photos) {
-    if (p.date_manually_set || (forCam && String(p.camera || "").toLowerCase() !== forCam.toLowerCase())) continue;
+    if (p.date_manually_set || p.edit_time || (forCam && String(p.camera || "").toLowerCase() !== forCam.toLowerCase())) continue;
     const cam = B.cameraMinutes(p.date_taken);
     if (cam !== null && (!best || cam < best.cam)) best = {path: p.path, cam, text: p.date_taken};
   }
@@ -3095,8 +3095,9 @@ function timeLines0(p, c, D, folderSky) {
   // 0.13.1: a time corrected in Facet keeps the camera's own time beside it (date_taken_camera, time_correction); an older
   // Facet sends neither and the rows are as before
   const fixed = p.date_manually_set && (p.date_taken_camera || p.time_correction) ? p : null;
-  const cam = main.exif_raw || (fixed && fixed.date_taken_camera) || (!Object.keys(c).length && p.date_taken && !p.date_manually_set ? p.date_taken : null);
-  const out = [[t("step2.row_camera"), cam ? whenText(isoWhen(cam)) : Object.keys(c).length || !p.date_taken ? t("vtime.no_camera") : whenText(p.date_taken)]];
+  const edit = main.clock_note === "edit_time" || (!Object.keys(c).length && !!p.edit_time);   // 0.15.0: no capture time, only when the file was last changed
+  const cam = edit ? null : main.exif_raw || (fixed && fixed.date_taken_camera) || (!Object.keys(c).length && p.date_taken && !p.date_manually_set ? p.date_taken : null);
+  const out = [[t("step2.row_camera"), cam ? whenText(isoWhen(cam)) : edit || Object.keys(c).length || !p.date_taken ? t("vtime.no_camera") : whenText(p.date_taken)]];
   const body = main.camera || p.camera, mix = typeof mixText === "function" && bodiesShown() ? mixText() : "";
   if (body) out.push([t("vtime.camera"), body]);
   if (fixed && p.date_taken) {
@@ -3113,7 +3114,7 @@ function timeLines0(p, c, D, folderSky) {
   if (main.clock_note === "other_camera") off = t("vtime.not_applied_other", {clock: main.clock_camera});
   else if (main.clock_note === "camera_unknown") off = t("vtime.not_applied_unknown", {clock: main.clock_camera});
   else if (main.clock_note === "camera_match") off += " " + t("vtime.for_camera", {camera: main.clock_camera});
-  out.push([t("vtime.yours"), t("vtime.used", {offset: off, when: whenText(used)}) + (TIME_SRC[src] ? " · " + t(TIME_SRC[src]) : "")]);
+  out.push([t("vtime.yours"), t("vtime.used", {offset: off, when: whenText(used)}) + (TIME_SRC[src] && !(edit && src === "exif") ? " · " + t(TIME_SRC[src]) : "")]);
   if (main.zone) out.push([t("vtime.zone"), `${main.zone}${main.zone_source ? " " + main.zone_source : ""}`]);
   // 0.13.2: a wall time in the hour the clocks skip (gap) or repeat (fold) in this zone
   if (main.zone_note === "gap" || main.zone_note === "fold") out.push([t("vtime.dst"), main.zone_note === "gap" ? t("vtime.dst_gap") : t("vtime.dst_fold")]);
@@ -3178,6 +3179,7 @@ const SITE_RULE = {photo_file: "rule.s_photo_file", folder_photo: "rule.s_folder
                    exif_gps: "rule.s_exif_gps", folder: "rule.s_folder", flag: "rule.s_flag"};
 function timeRuleText(main, src) {
   main = main || {};
+  if (src === "exif" && main.clock_note === "edit_time") return t("rule.t_edit");
   const rule = src === "sky" ? "sky" : src === "clock" ? "clock" : main.time_rule
     || {config: "exif_offset", exif: "exif", facet: "flag"}[src] || "";
   if (rule === "exif_offset") {

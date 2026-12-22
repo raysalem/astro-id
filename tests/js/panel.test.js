@@ -1395,3 +1395,17 @@ test("step 2 (0.12.19): For camera in a mixed folder, the mixed-folder warning, 
   r.$("clockCamRow").hidden = true; r.$("clockCam").value = "NIKON D5500"; r.page.drawClock();
   assert.equal(r.el.clkCamera.textContent, "2012-04-11 21:53", "no choice shown: the first photo by camera time");
 });
+
+test("a photo with only the time its file was last changed never gives the camera's time (0.15.0, #15)", () => {
+  const {T} = tabsPage({timeFit: null});
+  const cal = {true_time: "2024-06-23T23:30:00+00:00", time_source: "exif", steps: [{stage: "time", data: {time_source: "exif",
+    time_rule: "exif", exif_raw: "2024-06-23T23:30:00", offset_applied: "+00m", clock_note: "edit_time"}}]};
+  const rows = T.timeLines({date_taken: "2024:06:23 23:30:00", edit_time: true}, cal, null, "");
+  assert.deepEqual(rows[0], ["Camera says", "no time in the photo"]);
+  assert.ok(rows.some((r) => r[1] === "when the file was last changed (the photo has no capture time)"));
+  assert.ok(!rows.some((r) => /camera time/.test(r[1])), JSON.stringify(rows));
+  assert.deepEqual(T.timeLines({date_taken: "2024:06:23 23:30:00", edit_time: true}, null, null, "")[0], ["Camera says", "no time in the photo"]);
+  assert.match(html, /p\.date_manually_set \|\| p\.edit_time \|\|/, "the reference photo skips it");
+  const mix = B.folderMix([{date_taken: "2024:06:23 23:30:00", edit_time: true, camera: "X"}, {date_taken: "2024:06:20 23:30:00", camera: "X"}]);
+  assert.deepEqual([mix.nights, mix.cameras[0].n], [1, 2]);
+});

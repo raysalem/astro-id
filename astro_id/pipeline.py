@@ -279,12 +279,14 @@ def _steps(path: Path, sol, exif, fc, t_true, ident, min_confidence: int, error:
 
 
 def _date_fit(path: Path, src, crop, sol, fc, exif, t_true, fr: dict):
-    """The planet date search (``planetdate.run``, plan 2026-12-15-planet-date) for a solved frame with no EXIF time;
+    """The planet date search (``planetdate.run``, plan 2026-12-15-planet-date) for a solved frame with no capture time;
     an accepted date becomes the frame's time (``time_source`` "sky") with a plain note. Never raises."""
     from .planetdate import run
 
+    edited = getattr(fc, "clock_note", None) == "edit_time"     # no capture time: the sky may overrule it
     try:
-        fit = run(sol, src, crop, fc.site, t_true, fc.tolerance_min, exif.datetime_original is not None)
+        fit = run(sol, src, crop, fc.site, t_true, fc.tolerance_min,
+                  exif.datetime_original is not None and not edited)
     except Exception as exc:  # noqa: BLE001 - a failed search leaves the frame as it was
         log.warning("%s: planet date search failed (%s)", path.name, exc)
         log.debug(traceback.format_exc())
@@ -295,8 +297,9 @@ def _date_fit(path: Path, src, crop, sol, fc, exif, t_true, fr: dict):
     if fit.accepted:
         fr["true_time"] = iso(fit.time)
         fr["time_source"] = "sky"
-        fr["warnings"] = [w for w in fr.get("warnings", []) if w != WARN_NO_EXIF_TIME]
-        _warn(fr, fit.note() + (" (the time set for this photo disagrees with the sky; used for this photo only)"
+        fr["warnings"] = [w for w in fr.get("warnings", []) if w not in (WARN_NO_EXIF_TIME, WARN_EDIT_TIME)]
+        what = "the time its file was last changed" if edited else "the time set for this photo"
+        _warn(fr, fit.note() + (f" ({what} disagrees with the sky; used for this photo only)"
                                 if fit.trigger == "set_time_contradicted" else "")
               + "; the Sun, Moon and planets use that time")
     return fit

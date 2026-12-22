@@ -81,7 +81,7 @@ def plate_solve(image, *, focal_mm: float | None = None, focal35_mm: float | Non
     ``time`` sets the epoch for proper motion (default: now). ``mode``: "full", "fast" or "coarse_fine".
     ``fallback(gray, width, height, attempts, scale_deg)`` is called when ASTAP finds nothing and returns
     [(solver name, WCS in full-size pixels)]. ``time_limit_s``, ``cancel`` (a ``threading.Event``): end the solve early,
-    ``error`` then starts with "stopped:". ``near``: (RA, Dec) in degrees where the camera points, to start there.
+    ``error`` then starts with "stopped:"; reading the picture is not counted. ``near``: (RA, Dec) in degrees where the camera points, to start there.
 
     Never raises for a picture that does not solve: ``solved`` is False and ``error`` says why. Raises
     :class:`~astro_id.core.data.CatalogMissing` when a catalogue file is not there."""

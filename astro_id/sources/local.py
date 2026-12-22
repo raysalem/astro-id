@@ -36,6 +36,7 @@ from .localstore import LIBRARY, LocalStore, load_sidecar, sidecar_path, sidecar
 log = logging.getLogger("astro_id.sources.local")
 
 MAX_PHOTOS = 2000
+THUMB_VERSION = 2   # part of the cached name; 2: portrait RAW files are not turned any more (0.15.0)
 THUMB_MIN, THUMB_MAX, THUMB_DEFAULT = 16, 1600, 320   # 1600: the viewer's large photo
 IMAGE_EXT = DIRECT_EXT | RAW_EXT
 _DRIVE = re.compile(r"^[A-Za-z]:")
@@ -120,7 +121,8 @@ def _capture_exif(path: Path) -> tuple[str | None, list | None, float | None, di
         with open_image(path) as im:
             ex = im.getexif()
             sub = ex.get_ifd(ExifTags.IFD.Exif) if ex else {}
-            raw = sub.get(36867) or sub.get(36868) or (ex.get(306) if ex else None)
+            taken = sub.get(36867) or sub.get(36868)
+            raw = taken or (ex.get(306) if ex else None)
             gps = _gps(ex)
             exp = sub.get(33434)
             shot = {k: _num(sub.get(t)) for k, t in (("iso", 34855), ("focal_mm", 37386), ("f", 33437))}
@@ -133,6 +135,8 @@ def _capture_exif(path: Path) -> tuple[str | None, list | None, float | None, di
         shot["camera"] = cam     # 0.12.19: kept with the shot settings (the clock offset is per camera)
     if not raw:
         return None, gps, exposure, shot
+    if not taken:
+        shot["edit_time"] = True     # 0.15.0 (#15): only when the file was last changed, not the camera's time
     try:
         return (datetime.strptime(str(raw).strip("\x00 "), "%Y:%m:%d %H:%M:%S").strftime("%Y:%m:%d %H:%M:%S"), gps,
                 exposure, shot)
@@ -438,6 +442,8 @@ class LocalSource:
                "photo_gps": gps,
                # the camera that took it (EXIF Make + Model), for the per-camera clock offset (0.12.19)
                "camera": self.store.cached_camera(k),
+               # ``date_taken`` is only when the file was last changed (0.15.0): never the camera's clock
+               "edit_time": self.store.cached_edit_time(k),
                # the exposure time (s): a daytime shutter speed marks a photo as not a night-sky photo (0.4.0)
                "exposure_s": self.store.cached_exposure(k),
                # ISO, focal length (mm) and f-number: columns of the photo list, sortable (0.5.0)
@@ -501,7 +507,7 @@ class LocalSource:
         px = max(THUMB_MIN, min(THUMB_MAX, int(size or THUMB_DEFAULT)))
         st = p.stat()
         cache_dir = self.store.path.parent / "thumbs"
-        name = hashlib.sha256(f"{_key(p)}|{st.st_mtime_ns}|{st.st_size}|{px}".encode()).hexdigest()[:40] + ".jpg"
+        name = hashlib.sha256(f"{_key(p)}|{st.st_mtime_ns}|{st.st_size}|{px}|{THUMB_VERSION}".encode()).hexdigest()[:40] + ".jpg"
         cached = cache_dir / name
         try:
             return cached.read_bytes(), "image/jpeg"

@@ -27,6 +27,9 @@ def solve_with_astrometry_net(gray, full_w, full_h, api_key: str, attempts_log: 
     """Upload a downscaled JPG privately; return candidate full-res WCSs (both row conventions)."""
     import requests
 
+    if offline():
+        attempts_log.append("astrometry.net: skipped (offline)")
+        return []
     rh, rw = gray.shape
     width = min(2000, rw)
     k = rw / width
@@ -34,7 +37,7 @@ def solve_with_astrometry_net(gray, full_w, full_h, api_key: str, attempts_log: 
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=92)
     try:
-        r = requests.post(f"{NOVA}/login", data={"request-json": json.dumps({"apikey": api_key})}, timeout=60)
+        r = requests.post(f"{NOVA}/login", data={"request-json": json.dumps({"apikey": api_key})}, timeout=limits.wait_s(60))
         session = r.json().get("session")
         if not session:
             attempts_log.append("astrometry.net: login failed")
@@ -44,9 +47,8 @@ def solve_with_astrometry_net(gray, full_w, full_h, api_key: str, attempts_log: 
         if scale_full:
             sc = scale_full * 3600 * full_w / width
             args.update({"scale_units": "arcsecperpix", "scale_type": "ev", "scale_est": sc, "scale_err": 20})
-        limits.check()
         r = requests.post(f"{NOVA}/upload", files={"file": ("frame.jpg", buf.getvalue(), "image/jpeg")},
-                          data={"request-json": json.dumps(args)}, timeout=120)
+                          data={"request-json": json.dumps(args)}, timeout=limits.wait_s(120))
         subid = r.json().get("subid")
         t0 = time.time()
         job = None
@@ -54,11 +56,11 @@ def solve_with_astrometry_net(gray, full_w, full_h, api_key: str, attempts_log: 
             for _ in range(25):
                 limits.check()
                 time.sleep(0.2)
-            s = requests.get(f"{NOVA}/submissions/{subid}", timeout=60).json()
+            s = requests.get(f"{NOVA}/submissions/{subid}", timeout=limits.wait_s(60)).json()
             jobs = [j for j in (s.get("jobs") or []) if j]
             if jobs:
                 job = jobs[0]
-                st = requests.get(f"{NOVA}/jobs/{job}", timeout=60).json().get("status")
+                st = requests.get(f"{NOVA}/jobs/{job}", timeout=limits.wait_s(60)).json().get("status")
                 if st == "success":
                     break
                 if st == "failure":
@@ -67,11 +69,12 @@ def solve_with_astrometry_net(gray, full_w, full_h, api_key: str, attempts_log: 
         else:
             attempts_log.append("astrometry.net: timeout")
             return []
-        wr = requests.get(f"https://nova.astrometry.net/wcs_file/{job}", timeout=60)
+        wr = requests.get(f"https://nova.astrometry.net/wcs_file/{job}", timeout=limits.wait_s(60))
         hdr = fits.Header.fromstring(wr.content.decode("ascii", errors="replace"))
     except SolveStopped:
         raise
     except Exception as exc:  # network, JSON, ...
+        limits.check()        # a call cut short by the time limit is a stop, not a network fault
         attempts_log.append(f"astrometry.net: {type(exc).__name__}")
         return []
     sub = WCS(hdr, naxis=2)

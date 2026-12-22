@@ -136,7 +136,10 @@ def _plain_db(db: Path | None, work: Path) -> Path | None:
 def _drop_link(work: Path) -> None:
     """Remove the junction, never what it points to."""
     if os.path.isjunction(work / "db"):
-        os.unlink(work / "db")
+        try:
+            os.unlink(work / "db")
+        except OSError as exc:      # the folder's own clean-up treats it as a link too
+            log.warning("could not remove %s: %s", work / "db", exc)
 
 
 # ---------------------------------------------------------------- limits a caller sets
@@ -157,6 +160,12 @@ class Limits:
             raise SolveStopped("cancelled")
         if self.end is not None and time.monotonic() >= self.end:
             raise SolveStopped("time limit reached")
+
+
+    def wait_s(self, most: float) -> float:
+        """How long one blocking call may take: ``most``, or the time left."""
+        self.check()
+        return most if self.end is None else min(most, self.end - time.monotonic() + 0.05)   # past the end, so it shows
 
 
 NO_LIMITS = Limits()
@@ -1153,8 +1162,21 @@ def solve_coarse_fine(gray: np.ndarray, exif, reduce: int, epoch: float, attempt
 
 
 # ---------------------------------------------------------------- main entry
-DARK_PEAK = 6.0      # grey levels (of 255) above the background: no fainter source counts as seen on a dark photo
+DARK_PEAK = 4.0      # grey levels (of 255) above the background: no fainter source counts as seen
+DARK_LEVEL = 20.0    # a photo whose brightest 0.1 % stay below this is dark: there a source must also rise ...
+DARK_NOISE = 7.0     # ... this many times the pixel noise above the background. Pure noise (sigma up to 5, JPEG or
+#                      not) then leaves 3 sources at most; the 14 example and gold photos, darkened to a tenth, keep theirs
 MIN_SOURCES = 8      # fewer sources than this: not worth a solve
+
+
+def pixel_noise(gray: np.ndarray, cell: int = 64) -> float:
+    """Sigma of the pixel noise: from its upper side (a black frame is clipped at 0), against each cell's own median (sky
+    glow does not count), the median of all cells (stars do not either)."""
+    h, w = (n // cell * cell for n in gray.shape)
+    if not h or not w:
+        return 0.0
+    b = gray[:h, :w].reshape(h // cell, cell, w // cell, cell)
+    return float(np.median(np.percentile(b - np.median(b, axis=(1, 3), keepdims=True), 97.7, axis=(1, 3))) / 2)
 
 
 def solve_gray(gray: np.ndarray, exif, reduce: int, epoch: float = 2026.0, mode: str = "full",
@@ -1209,9 +1231,11 @@ def _solve(gray, exif, reduce: int, epoch: float, mode: str, fallback, attempts:
     sol = Solution(False, width=full_w, height=full_h, det=det_r.scaled(R), psf_px=fwhm_estimate(det_r) * R,
                    attempts=attempts, reduce=reduce)
     n_found = max(len(d) for d in dets.values())
-    n_seen = max(int((d.peak - d.background >= DARK_PEAK).sum()) for d in dets.values())
+    top = float(np.percentile(gray, 99.9))
+    rise = max(DARK_PEAK, DARK_NOISE * pixel_noise(gray)) if top < DARK_LEVEL else DARK_PEAK
+    n_seen = max(int((d.peak - d.background >= rise).sum()) for d in dets.values())
     if n_seen < MIN_SOURCES:     # sensor noise and JPEG blocks of a black frame are "sources" too
-        if np.percentile(gray, 99.9) < 2 * DARK_PEAK:
+        if top < DARK_LEVEL:
             sol.error = f"too few stars: the photo is black or nearly black ({n_seen} sources stand out)"
         else:
             sol.error = small_image_hint(full_w, full_h) or f"too few stars ({n_seen} sources stand out)"

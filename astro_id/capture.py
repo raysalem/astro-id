@@ -19,6 +19,8 @@ CONFIRMED_SOURCES = ("config", "facet")   # identify's trusted clock (a set time
 def base(fc, exif) -> dict:
     """What the frame's time and site setup says before solving (``pipeline._frame_time``)."""
     raw = getattr(exif, "datetime_original", None)
+    if getattr(fc, "clock_note", None) == "edit_time":
+        raw = None      # only when the file was last changed: not the camera's time
     out = {"camera_time": raw.replace(microsecond=0).isoformat() if raw is not None else None,
            "zone_rule": getattr(fc, "zone_rule", None), "site_rule": getattr(fc, "site_rule", None),
            "tolerance_min": fc.tolerance_min, "_zone": getattr(fc, "timezone", None)}

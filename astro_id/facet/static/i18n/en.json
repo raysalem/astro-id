@@ -959,6 +959,7 @@
  "rule.t_hint": "Facet's corrected time",
  "rule.t_flag": "set for this run",
  "rule.t_exif": "camera time as is",
+ "rule.t_edit": "when the file was last changed (the photo has no capture time)",
  "rule.t_sky": "dated from the planets",
  "rule.t_clock": "this computer's clock (no time in the photo)",
  "rule.t_photo_offset": "camera time + this photo's offset",
