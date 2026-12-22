@@ -139,7 +139,7 @@ the group item a star belongs to. The payload stays under 500 KB (lowest-confide
 The legend reads like `2026-11-07 21:57 PST +-15 min . ASTAP grade A . 2452 stars`.
 
 **Label placement.** Every renderer (the labelled copy, Export, `astro-id moon`) and the payload place labels with
-one routine (`astro_id/labels.py`): planets first, then constellation and asterism names, then the rest by
+one routine (`astro_id/core/labels.py`): planets first, then constellation and asterism names, then the rest by
 confidence. A label tries right of its marker, left, above, below, the diagonals, then a little further out; it
 must stay inside the image and touch no other label, marker or the legend box, so near an edge the text goes inward
 (on the right edge: text, then circle). A constellation name starts at its figure's centre and slides along the
@@ -485,7 +485,7 @@ that subsumes it (`member_of`) and a `taggable` flag computed from the tag polic
 - The JSON, CSV and overlay still list every object. On the overlay asterisms get pink stick figures and
   subsumed member stars a small unlabeled mark.
 
-Asterisms are defined in `astro_id/tagpolicy.py` as lists of Hipparcos ids, written for this project.
+Asterisms are defined in `astro_id/core/tagpolicy.py` as lists of Hipparcos ids, written for this project.
 
 ## Stacking sequences
 

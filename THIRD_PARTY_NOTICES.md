@@ -147,5 +147,5 @@ astro-id links these libraries at run time and does not modify or redistribute t
 
 ## Written for astro-id (MIT, part of this repository)
 
-- The names and abbreviations of the 88 IAU constellations (facts) in `astro_id/data.py`.
-- The asterism definitions (lists of Hipparcos numbers) in `astro_id/tagpolicy.py`.
+- The names and abbreviations of the 88 IAU constellations (facts) in `astro_id/core/data.py`.
+- The asterism definitions (lists of Hipparcos numbers) in `astro_id/core/tagpolicy.py`.

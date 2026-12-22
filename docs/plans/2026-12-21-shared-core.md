@@ -68,9 +68,9 @@ moving a file only to sit in a folder adds a forwarder per file and changes noth
 ## Subtasks (owner: Claude)
 | # | What | Status | Review |
 |---|---|---|---|
-| A1 | move the pure modules, forwarders | open | |
-| A2 | split solve, data, glow, overlay, export | open | |
-| A3 | public API, boundary tests, `core` dependency group, docs, 0.14.0 | open | |
+| A1 | move the pure modules, forwarders | done | |
+| A2 | split solve, data, glow, overlay, export | done | |
+| A3 | public API, boundary tests, `core` dependency group, docs, 0.14.0 | done | |
 | B1-B5 | the partition, 0.14.1 | open | |
 
 ## Open for the next dev

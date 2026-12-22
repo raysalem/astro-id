@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -30,7 +30,7 @@ wheels = [
 
 [[package]]
 name = "astro-id"
-version = "0.13.3"
+version = "0.14.0"
 source = { editable = "." }
 dependencies = [
     { name = "astropy" },
@@ -46,6 +46,13 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+core = [
+    { name = "astropy" },
+    { name = "numpy" },
+    { name = "pillow" },
+    { name = "scipy" },
+    { name = "skyfield" },
+]
 dev = [
     { name = "pytest" },
 ]
@@ -65,6 +72,13 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+core = [
+    { name = "astropy", specifier = ">=7" },
+    { name = "numpy", specifier = ">=2" },
+    { name = "pillow", specifier = ">=11" },
+    { name = "scipy", specifier = ">=1.14" },
+    { name = "skyfield", specifier = ">=1.49" },
+]
 dev = [{ name = "pytest", specifier = ">=9.2.0" }]
 
 [[package]]

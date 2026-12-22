@@ -1,6 +1,6 @@
 [project]
 name = "astro-id"
-version = "0.13.3"
+version = "0.14.0"
 description = "Plate-solve night-sky photos and name the objects in them, with a confidence score per object."
 readme = "README.md"
 license = "MIT"
@@ -37,4 +37,12 @@ markers = ["real_gate: uses the real ASTAP gate", "facet_contract: talks to a re
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+]
+# what astro_id/core needs, for a program that uses only the core: `uv sync --only-group core`
+core = [
+    "astropy>=7",
+    "numpy>=2",
+    "pillow>=11",
+    "scipy>=1.14",
+    "skyfield>=1.49",
 ]
