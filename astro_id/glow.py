@@ -8,11 +8,10 @@ from PIL import Image
 
 from ._moved import forward
 from .core import glow as _core
-from .core.glow import Glow
 from .imageio import RAW_EXT, load_gray
 
 
-def measure(path: Path, width: int, psf_px: float, crop=None) -> Glow | None:
+def measure(path: Path, width: int, psf_px: float, crop=None) -> _core.Glow | None:
     """The star-free planes of the photo at ``path`` (full size ``width`` px, star width ``psf_px``). RAW sources
     (``crop`` given or a RAW suffix) use the grey work image without colour. None when it cannot be read."""
     try:

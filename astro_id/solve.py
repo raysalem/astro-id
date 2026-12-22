@@ -8,13 +8,12 @@ from pathlib import Path
 from . import catalogs, nova  # noqa: F401  (catalogs: a first use downloads them)
 from ._moved import forward
 from .core import solve as _core
-from .core.solve import Solution
 from .imageio import load_gray
 from .nova import NOVA, solve_with_astrometry_net  # noqa: F401  (old names)
 
 
 def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026.0, source: Path | None = None,
-                raw_crop: tuple[int, int, int, int] | None = None, mode: str = "full") -> Solution:
+                raw_crop: tuple[int, int, int, int] | None = None, mode: str = "full") -> _core.Solution:
     """Solve ``path`` (whose EXIF/size ``exif`` describes). ``source`` (a RAW twin) supplies the pixels
     instead, cropped by ``raw_crop`` = (left, top, width, height) to the frame of ``path``, so every
     coordinate stays in ``path``'s pixel space. ``mode``: ``SOLVE_MODES`` (full resolution, fast, coarse-to-fine)."""

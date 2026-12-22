@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -120,7 +121,7 @@ def test_the_app_still_downloads_on_first_use(tmp_path, monkeypatch):
 
 
 READS_CATALOGUES = {"data", "identify", "solve"}
-NO_CATALOGUE = {"requirements", "site"}   # find_astap / available_databases; cache_dir only
+NO_CATALOGUE = {"requirements", "site", "stack", "quality"}   # find_astap, cache_dir, reduce_for: no star data
 
 
 def test_every_app_module_that_reads_catalogues_sets_the_fetcher():
@@ -158,6 +159,13 @@ def test_old_path_reads_and_patches_the_core_module(old):
             assert getattr(real, n) is stand_in, f"patching astro_id.{old}.{n} did not reach the core"
             mp.undo()
             assert getattr(real, n) is keep and getattr(mod, n) is keep
+            with mock.patch.object(mod, n, stand_in):
+                assert getattr(real, n) is stand_in
+            assert getattr(real, n) is keep
+            mp.delattr(mod, n)
+            assert not hasattr(real, n)
+            mp.undo()
+            assert getattr(real, n) is keep
 
 
 def test_a_patch_through_the_old_path_changes_what_the_code_calls(monkeypatch):
@@ -189,6 +197,13 @@ def test_app_code_does_not_use_the_old_paths():
 
 
 # ---------------------------------------------------------------- public API
+def test_every_core_module_is_reachable_from_the_package():
+    """``from __future__ import annotations`` in core/__init__.py once hid the module core.annotations."""
+    out = _python(f"from astro_id import core\nimport importlib\nfor m in {MODULES!r}:\n"
+                  "    ns = {}; exec(f'from astro_id.core import {m} as x', ns); assert ns['x'] is importlib.import_module('astro_id.core.' + m), m")
+    assert out == ""
+
+
 def test_public_names_and_version():
     assert set(core.__all__) <= set(dir(core)) and all(getattr(core, n) is not None for n in core.__all__)
     assert [int(x) for x in core.__version__.split(".")]
@@ -199,10 +214,10 @@ def test_public_names_and_version():
 def test_pictures_the_api_takes():
     from astro_id.core import api
 
-    for a in (np.zeros((40, 60), np.uint8), np.zeros((40, 60), np.float64), np.zeros((40, 60, 3), np.uint8),
-              Image.new("RGB", (60, 40))):
+    for a in (np.zeros((400, 600), np.uint8), np.zeros((400, 600), np.float64), np.zeros((400, 600, 3), np.uint8),
+              Image.new("RGB", (600, 400))):
         sol = core.plate_solve(a)
-        assert not sol.solved and sol.error and (sol.width, sol.height) == (60, 40)
+        assert not sol.solved and sol.error and (sol.width, sol.height) == (600, 400)
     with pytest.raises(ValueError, match="uint8"):
         core.plate_solve(np.zeros((40, 60, 3), np.uint16))
     with pytest.raises(ValueError, match="mode"):

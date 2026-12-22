@@ -12,34 +12,43 @@ import sys
 from types import ModuleType
 
 
+_own = ModuleType.__dict__["__dict__"].__get__      # a module's real namespace, past the property below
+
+
 class _Forwarder(ModuleType):
+    @property
+    def __dict__(self):
+        """Its own names and the core's: pytest and mock look here to decide how to undo a patch (a name they do not
+        find is deleted afterwards instead of set back)."""
+        out: dict = {}
+        for m in reversed(_own(self)["_targets"]):
+            out.update(vars(m))
+        return out | _own(self)
+
     def __getattr__(self, name):          # only for names this module does not define itself
-        for m in self.__dict__.get("_targets", ()):
-            if hasattr(m, name):
-                return getattr(m, name)
+        for m in _own(self)["_targets"]:
+            if name in vars(m):
+                return vars(m)[name]
         raise AttributeError(f"module {self.__name__!r} has no attribute {name!r}")
 
+    def _holders(self, name):
+        """The core modules a change of ``name`` goes to: all that hold it, so each caller there sees the new one."""
+        return [] if name in _own(self) else [m for m in _own(self)["_targets"] if name in vars(m)]
+
     def __setattr__(self, name, value):
-        holders = [] if name in self.__dict__ else [m for m in self._targets if name in vars(m)]
-        for m in holders:                 # every core module that holds the name, so each caller sees the new one
-            setattr(m, name, value)
-        if not holders:
-            super().__setattr__(name, value)
+        for m in self._holders(name) or [super()]:
+            m.__setattr__(name, value)
 
     def __delattr__(self, name):
-        if name in self.__dict__:
-            super().__delattr__(name)
-            return
-        for m in self._targets:
-            if name in vars(m):
-                delattr(m, name)
+        for m in self._holders(name) or [super()]:
+            m.__delattr__(name)
 
     def __dir__(self):
-        return sorted(set(super().__dir__()).union(*(dir(m) for m in self._targets)))
+        return sorted(self.__dict__)
 
 
 def forward(name: str, *targets: ModuleType) -> None:
     """Make the module ``name`` (the caller) stand for ``targets``; what it defines itself stays its own."""
     me = sys.modules[name]
-    me.__dict__["_targets"] = targets
+    me._targets = targets
     me.__class__ = _Forwarder

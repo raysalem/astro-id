@@ -9,6 +9,7 @@ import traceback
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import catalogs  # noqa: F401  (sets the catalogue downloads)
 from . import config as cfgmod
 from .core.identify import Identification, identify
 from .imageio import choose_source, read_exif

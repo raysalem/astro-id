@@ -17,9 +17,7 @@ Needs the ASTAP program with a star database, and the catalogue files (:func:`mi
 version: while it is 0.x a minor bump may break a caller and a patch bump never does. Every other module and name in
 this package is internal and can change at any time.
 """
-from __future__ import annotations
-
-from importlib import import_module
+from importlib import import_module   # no `from __future__ import annotations` here: it would hide core.annotations
 
 __version__ = "0.1.0"
 
