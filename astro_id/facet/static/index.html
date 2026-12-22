@@ -2685,10 +2685,10 @@ function drawCalibration(c, dbg) {
     [t("debug.solved_by"), [c.solver, c.solve_source].filter(Boolean).join(", ")],
     [t("debug.solve_check"), c.grade ? `${c.grade}${c.stars != null ? " · " + t("debug.stars_matched", {n: c.stars}) : ""}${c.rms_px != null ? " · " + t("debug.fit_error", {px: c.rms_px}) : ""}` : ""],
     [t("debug.field"), c.fov_deg != null ? t("debug.wide", {deg: deg(c.fov_deg)}) + (c.center_ra_deg != null ? " · " + t("debug.centre", {ra: deg(c.center_ra_deg), dec: deg(c.center_dec_deg)}) : "") : ""],
-    [t("debug.photo_time"), c.true_time ? `${c.true_time}${c.time_source ? " " + t("debug.from", {source: c.time_source}) : ""}${c.time_tolerance_min != null ? " " + t("time.tol", {tol: c.time_tolerance_min}) : ""}` : ""],
+    [t("debug.photo_time"), c.edit_time ? t("vtime.no_camera") : c.true_time ? `${c.true_time}${c.time_source ? " " + t("debug.from", {source: c.time_source}) : ""}${c.time_tolerance_min != null ? " " + t("time.tol", {tol: c.time_tolerance_min}) : ""}` : ""],
     [t("debug.fitted_time"), c.best_fit_time ? `${c.best_fit_time}${typeof c.best_fit_delta_min === "number" ? " " + t("debug.from_photo_time", {delta: hrs(c.best_fit_delta_min)}) : ""}` : ""],
     [t("debug.time_check"), [c.time_flag, c.time_hint].filter(Boolean).join(" · ")],
-    [t("debug.planet_fit"), (() => { const f = c.planet_fit; if (!f || typeof f !== "object" || typeof f.delta_min !== "number") return "";
+    [t("debug.planet_fit"), (() => { const f = c.planet_fit; if (c.edit_time || !f || typeof f !== "object" || typeof f.delta_min !== "number") return "";   // an edit time says nothing about the clock
       return t("debug.planet_clock", {body: f.body || t("debug.planet"), delta: hrs(f.delta_min)}) + (typeof f.uncertainty_min === "number" ? ` ±${hrs(f.uncertainty_min).slice(1)}` : "")
         + (f.applied ? " · " + t("debug.applied") : f.clear === false ? " · " + t("debug.not_clear") : ""); })()],
   ].filter(([, v]) => v);
@@ -2969,7 +2969,7 @@ function infoLines(p, c, D, sites) {
   const used = tm.time_used || c.true_time || c.assumed_time;
   let src = tm.time_source || c.time_source;
   if (src === "config" && !c.true_time) src = "clock";   // steps.time_source_of: an old sidecar with no photo time
-  const edit = src === "exif" && (!!p.edit_time || (Array.isArray(c.steps) ? c.steps : []).some((x) => x && x.data && x.data.clock_note === "edit_time"));
+  const edit = src === "exif" && !!(c.edit_time || p.edit_time);
   if (used) out.push(["time", t("info.time", {when: whenText(used)}) + (edit ? " · " + t("info.src_edit") : TIME_SRC[src] ? " · " + t(TIME_SRC[src]) : "")]);
   const st = (Array.isArray(c.steps) ? c.steps : []).find((x) => x && x.stage === "site");
   const sd = st && st.data;
@@ -3097,7 +3097,7 @@ function timeLines0(p, c, D, folderSky) {
   // 0.13.1: a time corrected in Facet keeps the camera's own time beside it (date_taken_camera, time_correction); an older
   // Facet sends neither and the rows are as before
   const fixed = p.date_manually_set && (p.date_taken_camera || p.time_correction) ? p : null;
-  const edit = main.clock_note === "edit_time" || !!p.edit_time;   // 0.15.0: no capture time, only when the file was last changed (a failed solve has no time step, the row says it)
+  const edit = !!(c.edit_time || p.edit_time);   // 0.15.0: no capture time, only when the file was last changed (a failed solve has no time step, the row says it)
   const cam = edit ? null : main.exif_raw || (fixed && fixed.date_taken_camera) || (!ts.length && p.date_taken && !p.date_manually_set ? p.date_taken : null);
   const out = [[t("step2.row_camera"), cam ? whenText(isoWhen(cam)) : edit || Object.keys(c).length || !p.date_taken ? t("vtime.no_camera") : whenText(p.date_taken)]];
   const body = main.camera || p.camera, mix = typeof mixText === "function" && bodiesShown() ? mixText() : "";
@@ -3181,7 +3181,7 @@ const SITE_RULE = {photo_file: "rule.s_photo_file", folder_photo: "rule.s_folder
                    exif_gps: "rule.s_exif_gps", folder: "rule.s_folder", flag: "rule.s_flag"};
 function timeRuleText(main, src, edit) {
   main = main || {};
-  if (src === "exif" && (edit || main.clock_note === "edit_time")) return t("rule.t_edit");
+  if (src === "exif" && edit) return t("rule.t_edit");
   const rule = src === "sky" ? "sky" : src === "clock" ? "clock" : main.time_rule
     || {config: "exif_offset", exif: "exif", facet: "flag"}[src] || "";
   if (rule === "exif_offset") {

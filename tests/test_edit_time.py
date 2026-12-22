@@ -3,7 +3,7 @@ a confirmed time, and a folder's clock correction does not apply to it."""
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -119,6 +119,22 @@ def test_a_planet_that_fits_another_time_says_nothing_about_the_clock(applied):
     assert said["cause_code"] == "edit_time" and "last changed" in said["cause"]
     text = json.dumps(said) + pipeline.planet_fit_warning("Jupiter", 2880.0, applied, edited=True)
     assert "clock" not in text and "offset" not in text
+
+
+@pytest.mark.parametrize("edited", [True, False])
+def test_the_moon_does_not_judge_it_either(edited):
+    t = datetime.fromisoformat("2026-08-12T23:00:00-07:00")
+    ident = SimpleNamespace(best_fit_time=t + timedelta(minutes=95), time_flag="best_fit_outside_tolerance", sky=None, objects=[])
+    [s] = steps.correct_steps(ident, t, "exif", edited)
+    assert ("photo time" in s["text"]) is not edited and ("last changed" in s["text"]) is edited
+    assert (s["data"].get("time_flag") is None) is edited
+
+
+def test_the_saved_notes_carry_the_mark():
+    from astro_id.facet.sync import calibration
+
+    assert calibration(solved(steps=[]))["edit_time"] is True and "edit_time" not in calibration(solved("sky"))
+    assert capture.is_edit_time(calibration(solved(steps=[])))
 
 
 def test_a_date_from_the_sky_or_the_user_is_a_real_time():

@@ -223,6 +223,10 @@ def calibration(result: dict, keep_site: bool = True) -> dict:
     timed (solver, grade, catalog stars, fit error, field, time source and any fitted clock offset) plus the
     frame's warnings, saved with its labels so the viewer can show them later."""
     cal = {k: result[k] for k in CALIBRATION_KEYS if result.get(k) not in (None, "", [])}
+    from ..capture import is_edit_time
+
+    if is_edit_time(result):                 # 0.15.0: the time is only when the file was last changed
+        cal["edit_time"] = True
     if isinstance(cal.get("steps"), list):   # 0.8.0 owner "a rationale for each photo ... debuggable": the engine's trail
         cal["steps"] = [s for s in cal["steps"] if isinstance(s, dict) and s.get("text")][:12]
         cap = result.get("capture")

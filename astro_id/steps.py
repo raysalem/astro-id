@@ -149,7 +149,7 @@ def time_steps(fc, exif, t_true: datetime | None, t_used: datetime | None = None
         if note == "other_camera":
             clock = f"no clock offset (the folder's offset is for {fc.clock_camera}, this photo is from {cam})"
         elif note == "edit_time":
-            clock = "only the time the file was last changed, so not confirmed and no clock offset applied"
+            clock = "but only the time the file was last changed: not confirmed, no clock offset applied"
         elif note == "camera_unknown":
             clock = f"no clock offset (the folder's offset is for {fc.clock_camera}, this photo names no camera)"
         else:
@@ -241,8 +241,9 @@ def correct_steps(ident, t_true: datetime | None, time_source: str, edited: bool
     if ident.best_fit_time is not None and t_true is not None:
         d = (ident.best_fit_time - t_true).total_seconds() / 60
         flag = "outside the tolerance: flagged" if ident.time_flag else "within the tolerance"
-        out.append(step("correct", f"The Moon fits best at {d:+.1f} min from the photo time ({flag})",
-                        body="Moon", delta_min=_r(d), time_flag=ident.time_flag))
+        said = "when the file was last changed" if edited else f"the photo time ({flag})"
+        out.append(step("correct", f"The Moon fits best at {d:+.1f} min from {said}",
+                        body="Moon", delta_min=_r(d), time_flag=None if edited else ident.time_flag))
     if ident.sky and ident.sky.get("below_horizon") and not edited:     # an edit time says nothing about the clock
         out.append(step("correct", "This sky was below the horizon at the photo time: the clock or the site is wrong; "
                                    "Sun, Moon and planets are held (not tagged)",
@@ -345,7 +346,7 @@ def build(sol, exif, fc, t_true, ident=None, min_confidence: int = 65, error: st
     out.append(site_step(fc))
     ts = ("sky" if date_fit is not None and date_fit.accepted
           else "clock" if t_true is None and fc.time_override is None else fc.time_source)   # B-E6: no photo time
-    out += correct_steps(ident, t_true, ts, getattr(fc, "clock_note", None) == "edit_time")
+    out += correct_steps(ident, t_true, ts, ts == "exif" and getattr(fc, "clock_note", None) == "edit_time")
     out.append(limit_step(sol, ident, min_confidence, t_used or t_true, fc.site))
     if len(out) > MAX_STEPS:  # keep the first and the last (the result)
         out = out[:MAX_STEPS - 1] + [out[-1]]
@@ -379,7 +380,7 @@ RENAME = {"stars": "stars_matched", "rms_px": "fit_error_px", "lim_mag": "fainte
 # warnings a step already says (dropped from the blob; they stay in the frame result for other code)
 REPEATED = ("no EXIF DateTimeOriginal", "no site (position)", "no clock offset configured", "narrow field:",
             "this frame's sky was below", "date found from")
-REPEATED_IN = (" was placed on its disc in the photo:", " than the photo's clock says:")   # planet fit warnings
+REPEATED_IN = (" was placed on its disc in the photo:", " than the photo's clock says:", "the photo has no capture time; ")   # planet fit warnings
 BLOB_MAX = 4600   # bytes, compact JSON; about 4 KB, the step data is trimmed above it (TRIM, in order)
 TRIM = ("landings", "xy", "brightest", "image", "pred", "src", "dist_px", "tol_px", "focal35_mm", "focal_mm",
         "downsample", "radius_deg", "rate_px_h", "utc_offset_min", "exif_raw", "label", "elapsed_s")

@@ -825,7 +825,7 @@ test("info box: lines from a saved calibration, its debug tiers and the photo; r
     ["plate", "RA 3h 47m · Dec +24° 07′ · 20.5° × 13.7°"], ["check", "Plate accuracy good: 120 stars, fit 0.61 px"], ["camera", "24 mm · f/2.8 · ISO 3200 · 15 s"]]);
   // no time of its own: the time used comes from the debug tiers; no site; weak match; nothing about the camera
   const D = {fine_details: {time: {time_used: "2026-12-18T05:00:00+00:00", time_source: "clock"}}, what_happened: {solve_trust: "weak_but_checked"}};
-  const le = P.infoLines({}, {true_time: "2026-08-12T23:00:00-07:00", time_source: "exif", steps: [{stage: "time", data: {clock_note: "edit_time"}}]}, null, []);
+  const le = P.infoLines({}, {true_time: "2026-08-12T23:00:00-07:00", time_source: "exif", edit_time: true, steps: []}, null, []);
   assert.match(le[0][1], /when the file was last changed$/);
   const l2 = P.infoLines({}, {time_source: "config", center_ra_deg: 0, center_dec_deg: -5.39, fov_deg: 1.2,
     steps: [{stage: "site", data: {site_set: false}}]}, D, []);
@@ -1108,6 +1108,13 @@ test("debug notes: three tiers in the viewer and in the copied blob", () => {
   assert.match(h, /odd &lt;note&gt;/);
   assert.ok(!h.includes("repeated"), "warnings a step already says stay out when the server built the tiers");
   assert.equal(els.vCal.hidden, false);
+  // 0.15.0 (#15): an edit time is not the photo's time and says nothing about the clock
+  const pf = {body: "Jupiter", delta_min: 2880, applied: true}, tm = {grade: "A", true_time: "2024-06-23T23:30:00+00:00", time_source: "exif", planet_fit: pf};
+  P.drawCalibration({...tm, edit_time: true}, dbg);
+  assert.ok(!/2024-06-23|clock/.test(els.vCalBody.innerHTML), els.vCalBody.innerHTML);
+  P.drawCalibration(tm, dbg);
+  assert.ok(/2024-06-23/.test(els.vCalBody.innerHTML) && /Jupiter: clock/.test(els.vCalBody.innerHTML));
+  P.drawCalibration({grade: "C", stars: 3, steps: [], warnings: ["no site (position): repeated"]}, dbg);
   const blob = JSON.parse(P.debugInfo({}, dbg));
   assert.deepEqual(Object.keys(blob), ["about", "version", "photo", "what_happened", "steps", "fine_details"]);
   assert.equal(blob.version, "astro-id-0.12.8-abc1234");

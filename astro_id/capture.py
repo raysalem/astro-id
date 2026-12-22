@@ -19,9 +19,9 @@ CONFIRMED_SOURCES = ("config", "facet")   # identify's trusted clock (a set time
 def is_edit_time(fr: dict) -> bool:
     """The one rule (0.15.0, #15): this frame's time is only when its file was last changed. No output may show it as the
     photo's time or judge the camera clock by it. A date from the sky or set by the user is a real time. ``fr``: a frame
-    result, or its saved calibration (which has the steps, not ``clock``)."""
+    result, or its saved calibration (``edit_time``, or its steps)."""
     return fr.get("time_source") == "exif" and (
-        (fr.get("clock") or {}).get("note") == "edit_time"
+        bool(fr.get("edit_time")) or (fr.get("clock") or {}).get("note") == "edit_time"
         or any((s.get("data") or {}).get("clock_note") == "edit_time" for s in fr.get("steps") or [] if isinstance(s, dict)))
 
 

@@ -200,10 +200,10 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
             ctx.update(sol=sol, ident=ident)
         fr["objects"] = [o.as_dict() for o in ident.objects]
         fr["best_fit_time"] = iso(ident.best_fit_time.astimezone(t_true.tzinfo)) if ident.best_fit_time else None
-        if ident.best_fit_time and fr["true_time"] and fr["time_source"] != "sky":  # a sky date is not the clock
+        edited = is_edit_time(fr)          # nothing below may judge the clock by an edit time
+        if ident.best_fit_time and fr["true_time"] and fr["time_source"] != "sky" and not edited:  # a sky date is not the clock
             fr["best_fit_delta_min"] = round((ident.best_fit_time - t_true).total_seconds() / 60, 1)
-        fr["time_flag"] = ident.time_flag
-        edited = is_edit_time(fr)
+        fr["time_flag"] = None if edited else ident.time_flag
         pf = ident.planet_fit
         if pf is not None and fr["true_time"]:
             fr["planet_fit"] = {"body": pf.body, "best_fit_time": iso(pf.best_fit_time.astimezone(t_true.tzinfo)),
