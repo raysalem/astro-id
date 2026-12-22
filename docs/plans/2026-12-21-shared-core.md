@@ -55,8 +55,8 @@ moving a file only to sit in a folder adds a forwarder per file and changes noth
 
 1. `fileio.py`: `write_atomic` (from `sources.localstore`), so `config` no longer reaches the sources and Facet.
 2. `batch.py`: `solve_files`, `write_results_files` and the `solve` arguments (from `cli`), so `session` does not call the CLI.
-3. `errors.py`-size moves: `FacetError` to `sources/base.py`; `ledger.py` out of `facet/`, so `sources` does not need `facet`.
-4. `requirements`: the Facet probe is passed in by the callers.
+3. Two small moves: `FacetError` to `sources/base.py`; `ledger.py` out of `facet/`, so `sources` does not need `facet`.
+4. `requirements`: left as it is, one listed exception (a lazy import for `check --facet`); passing the probe in would change `run_checks`.
 5. The allowed-imports table in `docs/DETAILS.md`, checked by `tests/test_partition.py` for every module.
 
 ## Proof
@@ -71,7 +71,7 @@ moving a file only to sit in a folder adds a forwarder per file and changes noth
 | A1 | move the pure modules, forwarders | done | |
 | A2 | split solve, data, glow, overlay, export | done | |
 | A3 | public API, boundary tests, `core` dependency group, docs, 0.14.0 | done | |
-| B1-B5 | the partition, 0.14.1 | open | |
+| B1-B5 | the partition, 0.14.1 | done | |
 
 ## Open for the next dev
 See "Left to make it a separate repo" in `astro_id/core/README.md`.
