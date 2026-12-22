@@ -700,7 +700,7 @@ def test_owner_2026_12_17_export_info_box_has_no_solve_grade():
         "2026-11-07 21:57 PST ±15 min · ASTAP · 2452 stars"
     assert legend_no_grade("stack-copy grade C") == "stack-copy"
     assert legend_no_grade(None) == "" and legend_no_grade("unsolved") == "unsolved"
-    src = (Path(__file__).resolve().parents[1] / "astro_id" / "export.py").read_text(encoding="utf-8")
+    src = (Path(__file__).resolve().parents[1] / "astro_id" / "core" / "render.py").read_text(encoding="utf-8")
     assert "legend_no_grade(payload.get(\"legend\"))" in src
 
 
