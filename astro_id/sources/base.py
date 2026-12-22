@@ -42,14 +42,12 @@ key                         meaning                                             
 ``facet_features``          Facet's own feature list (``status``), list not bool       -
 ==========================  =========================================================  ============================
 
-``FacetError`` stays the one error type a source raises (status = HTTP-like code), re-exported here.
+``FacetError`` stays the one error type a source raises (status = HTTP-like code).
 """
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
 from typing import Protocol
-
-from ..facet.client import FacetError
 
 __all__ = ["CORE", "OPTIONAL", "DEFAULT_ON", "FacetError", "PhotoSource", "feature_on", "missing"]
 
@@ -69,6 +67,14 @@ OPTIONAL = {
 
 #: keys that count as on when a source does not report them (older clients that always had the group)
 DEFAULT_ON = frozenset({"tags", "gps"})
+
+
+class FacetError(RuntimeError):
+    def __init__(self, message: str, status: int | None = None, *, code: str | None = None, issues=None):
+        super().__init__(message)
+        self.status = status
+        self.code = code          # the MCP envelope's error code, when the call went over MCP
+        self.issues = issues
 
 
 class PhotoSource(Protocol):
