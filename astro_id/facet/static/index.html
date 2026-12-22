@@ -40,6 +40,7 @@
   details.step > summary .st { font-weight:400; color:var(--muted); margin-left:auto; text-align:right;
                                overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:60%; }
   details.step > summary .st.warn { color:var(--review); }
+  details.step > summary > span:not(.st) { white-space:nowrap; }   /* B-P27: a step title never breaks; its status gives way */
   details.step.low > summary { font-weight:400; color:var(--muted); }
   .body { padding:6px 10px 10px; border-top:1px solid var(--line); }
   .fbody { padding:0; border-top:0; }        /* 0.13.0: the Time part inside 1. Folder info */
@@ -54,6 +55,7 @@
   header select.lang { font-size:12px; padding:2px 4px; margin-right:6px; max-width:9em; }   /* the language menu (docs/DETAILS.md "Panel words") */
   input[type=range] { width:140px; max-width:100%; }
   input.grow, select.grow { flex:1 1 140px; width:100%; }
+  label.notesline { display:flex; flex:1 1 100%; gap:6px; align-items:center; min-width:0; }   /* B-P26: the notes box takes the row */
   button { background:var(--accent); color:var(--on-accent); border:0; border-radius:4px; padding:5px 10px; font:inherit;
            cursor:pointer; max-width:100%; }
   button.secondary { background:transparent; color:var(--accent); border:1px solid var(--accent); }
@@ -605,10 +607,10 @@
      needs nothing filled in. It writes the folder's astro-id.toml; one photo's own time and site are set in the
      viewer (its own <photo>.astro-id.toml). -->
 <details class="step" id="s1">
-  <summary>1. <span data-i18n="step1.title">Folder info</span> <span class="muted small" data-i18n="step1.optional">(optional: only for the Moon and planets)</span> <span class="st" id="st1"></span></summary>
+  <summary>1. <span data-i18n="step1.title">Folder info</span> <span class="muted small wide" data-i18n="step1.optional">(optional: only for the Moon and planets)</span><span class="muted small narrow" data-i18n="step1.optional_short">(optional)</span> <span class="st" id="st1"></span></summary>
   <div class="body">
     <p class="muted small" style="margin:2px 0" data-i18n="finfo.intro">You never need to enter time or place: stars, constellations and deep-sky objects are named without them. Add them only if a photo shows the Sun, Moon or planets. For one photo, use Set for this photo in the viewer.</p>
-    <div class="row"><label class="grow"><span data-i18n="finfo.notes">Notes</span> <input type="text" class="grow" id="folderNotes" maxlength="2000"
+    <div class="row"><label class="notesline"><span data-i18n="finfo.notes">Notes</span> <input type="text" class="grow" id="folderNotes" maxlength="2000"
       placeholder="where, when, what (saved with the folder)" data-i18n-placeholder="finfo.notes_ph"></label></div>
     <div class="small muted" id="infoFile"></div>
     <div id="infoProblem" class="err small" role="alert" hidden></div>
@@ -688,7 +690,7 @@
   <summary>2. <span data-i18n="step3.title">Plate solve</span> <span class="st" id="st3"></span></summary>
   <div class="body">
     <div class="row"><button id="solve" data-i18n-init="solve.button">Plate solve</button> <button id="stopBtn" class="secondary" hidden data-i18n="solve.stop">Stop</button>
-      <span id="solveinfo" class="muted small"></span></div>
+      <span id="solveWait" class="muted small" role="status"></span><span id="solveinfo" class="muted small"></span></div>
     <div class="row"><label><span data-i18n="solve.mode">Speed:</span> <select id="solveMode">
       <option value="full" data-i18n="solve.mode_full">Full resolution</option>
       <option value="fast" data-i18n="solve.mode_fast">Fast (decimated, may lose accuracy)</option>
@@ -875,7 +877,9 @@ async function api(path, body) {
     if (e.stale && LOCAL) markDown();
     // the add-on restarted (two failed fetches in a row, or a stale nonce): the panel is dead
     else if (e.stale) markStale(e.message, "");
-    if (e.tab && LOCAL) $("loadinfo").innerHTML = `<span class="warn">${esc(tx(e.message))}</span>`;   // R2-02
+    // R2-02: another tab holds astro-id. B-P29: said once, in full, under Loaded; the caller's own line gets only
+    // a short "not done here" (a load's line next to it stays empty: localLoad, pickNative)
+    if (e.tab && LOCAL) { $("loadinfo").innerHTML = `<span class="warn">${esc(tx(e.message))}</span>`; e.message = t("tab.not_here"); }
     // one failed fetch may only be a hiccup: look at the version again before calling it anything else
     else if (e.transient) checkVersion();
     throw e;
@@ -1010,6 +1014,19 @@ const STEPS = 7;
 
 /* Priority: show the one step that matters now, fold the others (Ray's panel rule). */
 // 0.13.0: s2 (Time) is a part of 1. Folder info, not a step of its own: opening "2" opens 1
+// B-P31: the steps open now (no argument), or open exactly those again (an array of ids)
+function openSteps(ids) {
+  const all = [...document.querySelectorAll("details.step")];
+  if (!ids) return all.filter((d) => d.open).map((d) => d.id);
+  all.forEach((d) => { d.open = ids.includes(d.id); });
+}
+// B-P31: Solve waits while the folder's site is written, and says why (tooltip and the line beside it)
+function holdSolve(on, wasDisabled) {
+  const b = $("solve");
+  if (on) { b.disabled = true; b.title = t("solve.wait_save"); $("solveWait").textContent = t("solve.wait_save"); return; }
+  if (!wasDisabled) b.disabled = false;
+  b.title = ""; $("solveWait").textContent = "";
+}
 function openOnly(n) { if (n === 2) n = 1; for (let i = 1; i <= STEPS; i++) if (i !== 2) $("s" + i).open = i === n; }
 function selected() { return photos.filter((p) => p._on).map((p) => p.path); }
 const MODE_HINTS = {full: "solve.mode_full_hint", fast: "solve.mode_fast_hint", coarse_fine: "solve.mode_coarse_fine_hint"};
@@ -1043,17 +1060,33 @@ document.addEventListener("click", (e) => {
 
 /* ------------------------------------------------------------- thumbnails --- */
 const thumbs = new Map(); let thumbQ = [], thumbBusy = 0;
+// B-P30: one batch per held photo set. A load starting (stopThumbs) cancels the batch's requests and empties the
+// queue: the server answers 404 for a photo no longer held, so a fast folder switch gave a burst of them.
+let thumbAbort = typeof AbortController === "function" ? new AbortController() : null, thumbGen = 0;
+function stopThumbs() {
+  thumbGen++;
+  if (thumbAbort) thumbAbort.abort();
+  thumbAbort = typeof AbortController === "function" ? new AbortController() : null;
+  thumbQ = []; thumbBusy = 0;
+}
+// a load that ends without new rows (cancelled, refused, failed): the rows still shown get their thumbnails again
+function resumeThumbs() {
+  document.querySelectorAll("img.th[data-thumb]").forEach((img) => { if (!img.getAttribute("src")) queueThumb(img, img.dataset.thumb); });
+}
 function queueThumb(img, path) {
+  if (img.dataset) img.dataset.thumb = path;
   if (thumbs.has(path)) { img.src = thumbs.get(path); return; }
   thumbQ.push([img, path]); pumpThumbs();
 }
 function pumpThumbs() {
   while (thumbBusy < 4 && thumbQ.length) {
-    const [img, path] = thumbQ.shift(); thumbBusy++;
-    API.blob("api/thumb?size=96&path=" + encodeURIComponent(path))
-      .then((b) => { const u = URL.createObjectURL(b); thumbs.set(path, u); img.src = u; })
-      .catch(() => { img.alt = "-"; })
-      .finally(() => { thumbBusy--; pumpThumbs(); });
+    const [img, path] = thumbQ.shift();
+    if (img.isConnected === false) continue;   // its row was redrawn or the photos changed: nobody shows it
+    const gen = thumbGen, sig = thumbAbort ? thumbAbort.signal : undefined; thumbBusy++;
+    API.blob("api/thumb?size=96&path=" + encodeURIComponent(path), sig)
+      .then((b) => { const u = URL.createObjectURL(b); thumbs.set(path, u); if (gen === thumbGen) img.src = u; })
+      .catch(() => { if (gen === thumbGen) img.alt = "-"; })
+      .finally(() => { if (gen === thumbGen) { thumbBusy--; pumpThumbs(); } });
   }
 }
 
@@ -1259,12 +1292,12 @@ function scopeLabel(req) {
 async function loadScope(req) {
   scopeReq = req; lastManual = null; loadedAlbum = null;
   loadedKey = B.scopeKey(req);          // set now, so a context sent while loading is not "a change"
-  $("loadinfo").textContent = t("common.loading"); loadingNow = true; drawStatus();
+  $("loadinfo").textContent = t("common.loading"); loadingNow = true; stopThumbs(); drawStatus();
   try {
     const d = await api("api/scope", Object.assign({}, req, {loaded: {key: B.scopeKey(req), label: scopeLabel(req), album: null}}));
     loadedKey = B.scopeKey(req); loadedLabel = scopeLabel(req);
     loaded(d);
-  } catch (e) { loadedKey = ""; $("loadinfo").innerHTML = `<span class="err">${esc(tx(e.message))}</span>`; }
+  } catch (e) { loadedKey = ""; if (!e.tab) $("loadinfo").innerHTML = `<span class="err">${esc(tx(e.message))}</span>`; if (typeof resumeThumbs === "function") resumeThumbs(); }
   loadingNow = false; drawStatus();
   if (lastCtx) drawFacetTarget(lastCtx);
 }
@@ -1279,14 +1312,14 @@ async function manualLoad(body, label, album, key) {
   lastManual = [body, label, album, key]; scopeReq = null;
   const mine = LOCAL ? ++loadSeq : 0;   // standalone: numbered, so the server and the page agree on the newest load
   if (LOCAL) body = Object.assign({seq: mine}, body);
-  $("loadinfo").textContent = t("common.loading"); loadingNow = true; drawStatus();
+  $("loadinfo").textContent = t("common.loading"); loadingNow = true; stopThumbs(); drawStatus();
   try {
     const d = await api("api/photos", Object.assign({}, body, {loaded: {key: key, label: label, album: album}}));
     if (LOCAL && mine !== loadSeq) return;
     if (LOCAL && d.stale) { loadingNow = false; loadEnd(false); drawStatus(); return; }
     loadedKey = key; loadedAlbum = album; loadedLabel = label;
     loaded(d);
-  } catch (e) { $("loadinfo").innerHTML = `<span class="err">${esc(tx(e.message))}</span>`; }
+  } catch (e) { if (!e.tab) $("loadinfo").innerHTML = `<span class="err">${esc(tx(e.message))}</span>`; if (typeof resumeThumbs === "function") resumeThumbs(); }
   loadingNow = false; drawStatus();
   if (lastCtx) drawFacetTarget(lastCtx);
 }
@@ -1411,6 +1444,7 @@ async function staleLoad() {   // the server dropped this load as older than one
   try { const d = await api("api/loaded"); if (d && d.loaded && Array.isArray(d.photos)) applyLocalLoad(d); } catch (e) { /* the old rows are back */ }
 }
 function loadBegin() {
+  if (typeof stopThumbs === "function") stopThumbs();   // B-P30: the old set's thumbnails are not asked for any more
   document.body.classList.add("loading");
   clearOldRows();
 }
@@ -1425,14 +1459,14 @@ async function localLoad(path, body, msgId, after) {
   $("localMsg").textContent = ""; $("typedMsg").textContent = "";
   msg.textContent = t("common.loading"); loadingNow = true; loadBegin(); drawStatus();
   try { const d = await api(path, Object.assign({seq: mine}, body)); if (mine !== loadSeq) return; if (d.stale) { msg.textContent = ""; return staleLoad(); } applyLocalLoad(d); msg.textContent = ""; loadEnd(true); if (after) after(d); }
-  catch (e) { if (mine !== loadSeq) return; msg.innerHTML = errHtml(e); loadEnd(false); }
+  catch (e) { if (mine !== loadSeq) return; msg.innerHTML = e.tab ? "" : errHtml(e); loadEnd(false); }
   loadingNow = false; drawStatus();
 }
 /* choosing a folder: the system folder window, a typed path, or a previous run (one folder at a time, always) */
 $("pickNative").onclick = async () => {   // the system folder window opens on this computer; the server loads the choice
   const msg = $("localMsg"), btn = $("pickNative"), mine = ++loadSeq;
   if (typeof flushSetup === "function") flushSetup();
-  nativeOpen = true; document.body.classList.add("native");   // the dialog holds the server's load lock: other loads wait, so they rest
+  nativeOpen = true; document.body.classList.add("native"); if (typeof stopThumbs === "function") stopThumbs();   // the dialog holds the server's load lock: other loads wait, so they rest
   msg.textContent = t("local.choose_native");
   const others = ["typedGo"].map((id) => $(id)).filter((b) => !b.disabled);   // one load at a time
   btn.disabled = true; others.forEach((b) => { b.disabled = true; });
@@ -1440,8 +1474,9 @@ $("pickNative").onclick = async () => {   // the system folder window opens on t
     const d = await api("api/pick/native", {seq: mine});
     if (d.stale && mine === loadSeq) await staleLoad();
     else if (!d.cancelled && mine === loadSeq) { applyLocalLoad(d); loadingNow = false; loadEnd(true); drawStatus(); }
+    else if (typeof resumeThumbs === "function") resumeThumbs();   // B-P30: cancelled: the folder shown stays, with its thumbnails
     msg.textContent = "";
-  } catch (e) { msg.innerHTML = errHtml(e); }
+  } catch (e) { msg.innerHTML = e.tab ? "" : errHtml(e); if (typeof resumeThumbs === "function") resumeThumbs(); }
   btn.disabled = false; others.forEach((b) => { b.disabled = false; });
   nativeOpen = false; document.body.classList.remove("native");
 };
@@ -1698,7 +1733,7 @@ function autosave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     saveTimer = null;
-    try { const r = await saveSetup(); if (r && Array.isArray(r.written) && r.written[0]) $("infoFile").textContent = t("finfo.saved_in", {file: r.written[0]});
+    try { const r = await saveSetup(); if (r && Array.isArray(r.written) && r.written[0]) savedTo(r.written);
       $("autosaved").textContent = LOCAL ? "" : t("setup.saved_dot"); if (LOCAL) drawSetupLine(true); }
     catch (e) { $("autosaved").innerHTML = `<span class="err">${esc(t("setup.not_saved", {error: tx(e.message)}))}</span>`; }
   }, 700);
@@ -1919,8 +1954,8 @@ $("locApply").onclick = async () => {
   $("locMsg").textContent = t("step1.writing");
   // gui-tester 2026-12-20: a Solve pressed while the site is being written solved with no site; and the save kept
   // the user in 1. Folder info (time and notes may still follow), not jumping to Plate solve
-  const keepOpen = $("s1").open, solveWas = $("solve").disabled;
-  $("solve").disabled = true;
+  const keepOpen = $("s1").open, solveWas = $("solve").disabled, openWas = openSteps();
+  holdSolve(true);
   try {
     const r = await api("api/location", Object.assign({}, locPending, {confirm: true, name: $("locName").value.trim()}));
     locPending = null; $("locConfirm").hidden = true;
@@ -1929,10 +1964,10 @@ $("locApply").onclick = async () => {
     const msg = t("step1.located", {n: r.changed, k: r.skipped}) + (r.saved && r.saved.length ? " · " + t("step1.site_saved") : "");
     if (scopeReq) await loadScope(scopeReq); else if (lastManual) await manualLoad(...lastManual); else drawLoc();
     $("locMsg").innerHTML = `<span class="ok">${esc(msg)}</span>`;
-    if (keepOpen) openOnly(1);
+    if (keepOpen) openSteps(openWas);   // B-P31: every step open before stays open (Plate solve no longer folds shut)
     if (bridge) bridge.refresh((r.scope.kind === "folder" ? photos.filter((p) => folderOf(p.path) === r.scope.folder) : photos).map((p) => p.path));
   } catch (e) { $("locMsg").innerHTML = `<span class="err">${esc(tx(e.message))}</span>`; }
-  finally { if (!solveWas) $("solve").disabled = false; }
+  finally { holdSolve(false, solveWas); }
 };
 $("all").onchange = () => { photos.forEach((p) => p._on = $("all").checked); drawLoc(); drawExport(); };
 
@@ -1950,12 +1985,28 @@ function drawBodiesHint() {   // reviewed with Fable: a closed optional box need
 }
 $("bodiesGo").onclick = () => openStep(1);
 function drawFolderInfo(fcfg) {
-  fcfg = fcfg || Object.values(folders || {}).find((c) => c && c.file) || {};
+  fcfg = fcfg || Object.values(folders || {}).find((c) => c && c.file) || Object.values(folders || {}).find((c) => c && c.target) || {};
   $("folderNotes").value = typeof fcfg.notes === "string" ? fcfg.notes : "";
-  const file = fcfg.file ? String(fcfg.file).replace(/\\/g, "/") : "";
-  $("infoFile").textContent = file ? t("finfo.saved_in", {file}) : t("finfo.not_saved");
+  drawInfoFile(fcfg);
   $("infoProblem").hidden = !fcfg.problem; $("infoProblem").textContent = fcfg.problem ? t("finfo.problem", {problem: fcfg.problem}) : "";
   drawBodiesHint();
+}
+// B-P25: the line names where the next save goes (the server's `target`), so a first save that moves an older
+// astro-id.json on (to .bak) never leaves it naming that file; the file read until then is said beside it
+function drawInfoFile(fcfg) {
+  const slash = (s) => s ? String(s).replace(/\\/g, "/") : "";
+  const file = slash(fcfg.target || fcfg.file), older = slash(fcfg.read_from);
+  $("infoFile").textContent = (file ? t("finfo.saved_in", {file}) : t("finfo.not_saved"))
+    + (older ? " " + t("finfo.read_until", {file: older.split("/").pop()}) : "");
+}
+// B-P25: a save wrote these files: each folder it wrote now reads that file (an older astro-id.json was moved on)
+function savedTo(written, onlyFolders) {
+  const w = new Set(written.map((f) => String(f).replace(/\\/g, "/")));
+  let shown = null;
+  Object.values(folders || {}).forEach((c) => {
+    if (c && c.target && w.has(String(c.target).replace(/\\/g, "/"))) { c.file = c.target; c.read_from = null; shown = shown || c; }
+  });
+  if (shown || !onlyFolders) drawInfoFile(shown || {file: written[0]});
 }
 $("folderNotes").addEventListener("change", () => autosave());
 
@@ -2307,7 +2358,7 @@ function rowDone(ev) {
   rowState.set(r.path, {state: "done", row: r, saved: !!ev.saved, err: ev.save_error || null});
   const p = photos.find((x) => x.path === r.path);
   if (p) p.sky = ev.saved && r.sky ? r.sky : (ev.saved ? p.sky : p.sky);
-  if (ev.saved) undoMark.set(r.path, true);
+  if (ev.saved) { undoMark.set(r.path, true); infoAhead.delete(r.path); }   // B-P31: its rows are this solve's now
   drawRows(); drawUndo(); drawExport();
   if (viewerOn() && vPath() === r.path) showViewerPhoto();   // the photo on screen just got its labels
 }
@@ -3087,6 +3138,7 @@ function locLines0(p, c, sites) {
 }
 // Time: Camera says; Your offset -> time used (and where it came from); Sky check (this photo's Moon or planet fit,
 // else what dated it, else nothing pins the time, with the folder's step 2 Auto words when there are any)
+const OWN_TIME_RULES = ["photo_file", "folder_photo", "xmp", "hint"];   // time rules that are this photo's own (B-P28)
 function timeLines0(p, c, D, folderSky) {
   c = c && typeof c === "object" ? c : {}; p = p || {};
   const ts = calSteps(c, "time"), main = (ts.find((x) => x.data.time_source) || {}).data || {};
@@ -3100,7 +3152,10 @@ function timeLines0(p, c, D, folderSky) {
   const edit = !!(c.edit_time || p.edit_time);   // 0.15.0: no capture time, only when the file was last changed (a failed solve has no time step, the row says it)
   const cam = edit ? null : main.exif_raw || (fixed && fixed.date_taken_camera) || (!ts.length && p.date_taken && !p.date_manually_set ? p.date_taken : null);
   const out = [[t("step2.row_camera"), cam ? whenText(isoWhen(cam)) : edit || Object.keys(c).length || !p.date_taken ? t("vtime.no_camera") : whenText(p.date_taken)]];
-  const body = main.camera || p.camera, mix = typeof mixText === "function" && bodiesShown() ? mixText() : "";
+  // B-P28: the folder's "one offset can't fit them all" line is about the folder offset: a photo with its own time
+  // (set for it, its XMP, Facet's corrected time, its own offset) does not use it, so the line is left out
+  const ownTime = !!(p.info && p.info.time) || !!fixed || !!main.photo_offset || OWN_TIME_RULES.includes(main.time_rule);
+  const body = main.camera || p.camera, mix = !ownTime && typeof mixText === "function" && bodiesShown() ? mixText() : "";
   if (body) out.push([t("vtime.camera"), body]);
   if (fixed && p.date_taken) {
     const when = whenText(isoWhen(p.date_taken));
@@ -3161,12 +3216,27 @@ function kvHtml(rows) {
     : `<tr><td class="muted">${esc(t("vtab.not_solved"))}</td></tr>`;
 }
 function folderSkyWords() {   // the folder's step 2 Auto row, when a solve pinned the time somewhere in the folder
-  return timeFit && timeFit.frames && timeFit.offset ? $("autoInfo").textContent.trim() : "";
+  // B-P31: a zone-guess fit is no suggestion, and its words point at the Folder info box ("the site above")
+  return timeFit && timeFit.frames && timeFit.offset && !timeFit.zone_guess ? $("autoInfo").textContent.trim() : "";
+}
+// B-P31: a time or site Set or Cleared for a photo since its last solve: the tab's rows come from that solve and
+// change only after Solve again; the tab says so until the photo's next saved solve (rowDone)
+const infoAhead = new Map();   // path -> Set of "time" / "site"
+function markAhead(path, body) {
+  const keys = [...Object.keys(body || {}), ...((body && body.clear) || [])];
+  const kinds = new Set(infoAhead.get(path) || []);
+  if (keys.some((k) => ["time", "clock_offset", "timezone"].includes(k))) kinds.add("time");
+  if (keys.includes("site")) kinds.add("site");
+  if (kinds.size) infoAhead.set(path, kinds);
+}
+function aheadLines(p, c, kind) {
+  const k = p && infoAhead.get(p.path);
+  return k && k.has(kind) && c && typeof c === "object" && Object.keys(c).length ? [[t("pinfo.ahead_row"), t("pinfo.ahead")]] : [];
 }
 function drawPhotoTabs(p, c, D) {
   const sites = Object.values(folders || {}).map((x) => x && x.site).filter(Boolean);
-  $("vLoc").innerHTML = kvHtml(locLines(p, c, sites).concat(setLines(p, "site")));
-  $("vTime").innerHTML = kvHtml(timeLines(p, c, D, folderSkyWords()).concat(setLines(p, "time")));
+  $("vLoc").innerHTML = kvHtml(locLines(p, c, sites).concat(setLines(p, "site"), aheadLines(p, c, "site")));
+  $("vTime").innerHTML = kvHtml(timeLines(p, c, D, folderSkyWords()).concat(setLines(p, "time"), aheadLines(p, c, "time")));
   $("vPlateT").innerHTML = kvHtml(plateLines(c, D));
   if (typeof drawPhotoSet === "function") drawPhotoSet(p);   // Set for this photo (below, outside the tabs part)
 }
@@ -3286,6 +3356,8 @@ async function savePhotoInfo(body) {   // api/photo-info, then the photo's row a
   $("pSaved").innerHTML = `<span class="spin" aria-hidden="true"></span> ${esc(t("pinfo.saving"))}`;
   try {
     const r = await api("api/photo-info", Object.assign({path}, body));
+    if (typeof markAhead === "function") markAhead(path, body);   // B-P31
+    if (r.file && typeof savedTo === "function") savedTo([r.file], true);   // B-P25: [photos] went to the folder's file
     const p = photos.find((x) => x.path === path);
     if (p) { if (r.info && Object.keys(r.info).length) p.info = r.info; else delete p.info; }
     if (vPath() === path) {

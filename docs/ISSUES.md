@@ -27,6 +27,13 @@ Bug records. Entries named B-E (engine), B-P (panel) and B-G (gaps the golden ha
 | B-P18 | Standalone: a restart of astro-id mid-solve left the page on "not answering" until F5 (gate 3 n3 red in every full run) | fixed | |
 | B-P19 | Standalone: after Plate solve some sidecars held the tags but `annotations: {}` (no sky labels), reported as saved | fixed | |
 | B-P20 | Standalone: viewer "Solve again" said "saved" but the sidecar kept older labels (`made_by` 0.12.16, same mtime) | fixed 0.13.3 | plan 2026-12-21-resolve-save |
+| B-P25 | Folder info line named astro-id.json after a save had moved it on | fixed 0.15.2 | plan 2026-12-22-panel-polish |
+| B-P26 | Folder notes box too narrow (placeholder clipped) | fixed 0.15.2 | plan 2026-12-22-panel-polish |
+| B-P27 | Step 1 heading wraps at 390 px; its status repeats "(optional ...)" | fixed 0.15.2 | plan 2026-12-22-panel-polish |
+| B-P28 | Mixed-folder warning in the Time tab of a photo with its own time | fixed 0.15.2 | plan 2026-12-22-panel-polish |
+| B-P29 | The tab-busy message shows twice | fixed 0.15.2 | plan 2026-12-22-panel-polish |
+| B-P30 | Thumbnail 404 burst on a fast folder switch | fixed 0.15.2 | plan 2026-12-22-panel-polish |
+| B-P31 | 0.13.0 recheck: Plate solve folds shut after a site save; disabled Solve without a reason; stale Time tab after Set/Clear; "step 1" inside step 1 | fixed 0.15.2 | plan 2026-12-22-panel-polish |
 | B-E1 | Small | fixed | |
 | B-E2 | A site plus a wrong camera clock | fixed | |
 | B-E3 | Quality grades twilight frames C ("1 stars, HFD None") although they plate-solve at grade A | fixed (one open frame) | |
@@ -734,3 +741,69 @@ Twelve bugs from GitHub. The three requests (#4, #5, #6) are in [FEATURES](FEATU
 5. Test: Real processes: the outer one is ended, the rest must follow.
 6. Review: This explains one way B-T1 leaves processes behind (its H2). B-T1 stays open: its timeout under load is not shown to be gone.
 7. Verify: The keeper gives its PID to every process it starts, and they end with it. `tests/test_lifeline.py`.
+
+## B-P25 to B-P31: panel polish from the 0.13.0 GUI run (2026-12-22, FIXED for 0.15.2 on branch `panel-polish`, plan docs/plans/2026-12-22-panel-polish.md)
+Each item re-checked on `astro-id-0.15.0-71591a8` (port 5021, a D: copy of the test folders) before the fix; all seven were still there. The "unknown elevation shows 0 m" item of the same TODO line went to the parallel site branch.
+
+### B-P25 The Folder info line names astro-id.json after a save moved it on
+1. Triage: On a folder with only an older `astro-id.json`, the line said "Saved as you change it, in .../astro-id.json"; after the first save (which writes `astro-id.toml` and renames the JSON to `.bak`) it kept the old name until a reload.
+2. Narrow: Delta: the notes autosave updated the line (`r.written[0]`), the other writes did not: Set for this photo into the folder file, the solve's clock warning, and any redraw from the cached `folders` entry.
+3. Document: here.
+4. Hypotheses: H1 the line names the file read, not the file written (yes: `fcfg.file`); H2 the page's `folders` entry is never told a save moved the file (yes).
+5. Test: `test_folder_info_names_the_file_the_next_save_writes_and_the_older_file_read_until_then`; panel-local "B-P25".
+6. Review: Add-on mode writes the data-home entry, so its target is never the file beside the photos either; `config_target` creates that entry, so the listing uses the new `config.target_file`, which creates nothing.
+7. Verify: `folder_config` sends `target` and `read_from`; the line names the target and adds "Until then the older astro-id.json is read."; a save marks the folders it wrote (`savedTo`). GUI: the line before and after the first save.
+
+### B-P26 The Folder notes box is too narrow
+1. Triage: 159 px at 1480 and at 390; the placeholder was cut ("where, when, what (saved").
+2. Narrow: Delta: `input.grow` inside a `label.grow` that is not a flex box: the input kept its own width.
+3. Document: here.
+4. Hypotheses: One cause (by reading the CSS).
+5. Test: panel-local "B-P26 / B-P27" (markup and rule); GUI width at both sizes.
+6. Review: No other row uses a label around a grow input.
+7. Verify: `label.notesline` is a flex row taking the full width.
+
+### B-P27 Step 1 heading wraps at 390 px and repeats "(optional ...)"
+1. Triage: At 390 px "Folder info" broke over two lines; the status said "no GPS in these 9 photos (optional: only for the Moon and planets)" beside the same words in the heading.
+2. Narrow: Delta: 1480 one line, 390 two; `loc.no_gps` and `loc.needed` carried "optional" since 0.13.0.
+3. Document: here.
+4. Hypotheses: H1 the title spans may wrap (yes); H2 the badge strings repeat the heading (yes).
+5. Test: panel-local badge texts and the markup test.
+6. Review: Every step summary gets the no-wrap rule; their status keeps its ellipsis.
+7. Verify: Under 561 px the heading says "(optional)" (`step1.optional_short`); the badge strings no longer say optional.
+
+### B-P28 The mixed-folder warning repeats in the Time tab of a photo with its own time
+1. Triage: The Time tab of a photo whose time was set for it still said "This folder holds photos from 6 cameras ... one clock offset can't fit them all".
+2. Narrow: Delta: by reading, `timeLines0` added the line whatever the time rule.
+3. Document: here.
+4. Hypotheses: One cause.
+5. Test: panel "B-P28" (each own-time rule, a photo offset, set but not solved again, not solved).
+6. Review: A photo following the folder offset keeps the line; step 1's own warning is unchanged.
+7. Verify: Left out for `p.info.time`, rules photo_file, folder_photo, xmp, hint, a photo offset, or a Facet-corrected time.
+
+### B-P29 The tab-busy message shows twice
+1. Triage: A load from a second tab showed the refusal in `#loadinfo` and again in the load's own line.
+2. Narrow: Delta: `api()` writes `#loadinfo` for a tab refusal and rethrows; each caller writes `e.message` to its own line.
+3. Document: here.
+4. Hypotheses: One cause (reproduced with two tabs on port 5021).
+5. Test: panel-local "B-P29" (the page's `api()` and `localLoad`).
+6. Review: The reload paths (`loadScope`, `manualLoad`) wrote the same element and would replace the full text with the short one: guarded.
+7. Verify: The full text once under Loaded; a load's own line stays empty; other lines say "Not done here: astro-id is in use in another tab (see the top of the page)."
+
+### B-P30 A burst of thumbnail 404s on a fast folder switch
+1. Triage: Switching folders while the list was still fetching thumbnails logged a run of 404s.
+2. Narrow: Delta: by reading: the queue kept the old set's requests, and the server answers 404 for a photo it no longer holds.
+3. Document: here.
+4. Hypotheses: H1 the queue is never emptied (yes); H2 requests in flight are not cancelled (yes).
+5. Test: panel "B-P30" (queue emptied, a cancelled answer draws nothing, a detached image is skipped); bridge "makeApi.blob (B-P30)".
+6. Review: A cancelled fetch must not count toward "astro-id is not answering" (`send` counted every rejection): it no longer does. Reviewer (attempt 1): a load that ends without new rows (File Explorer cancelled, a refusal, an error) left the old rows without thumbnails: they are asked again (`resumeThumbs`); a failed or stale standalone load already redraws its rows.
+7. Verify: Every load start (`loadBegin`, the File Explorer pick, `loadScope`, `manualLoad`) cancels the batch (`stopThumbs`).
+
+### B-P31 From the 0.13.0 recheck: four Folder info and viewer items
+1. Triage: (a) Plate solve folded shut when a site save ended; (b) Solve was disabled during the save with no reason given; (c) after Set or Clear the Time tab kept the last solve's rows with no word that they are old; (d) the zone-guess Auto text inside step 1 said "Set the location (step 1)".
+2. Narrow: (a) Delta: s3 open before the save, closed after: `locApply` called `openOnly(1)`; (b) `$("solve").disabled = true`, no title or line; (c) by reading `drawPhotoTabs`; (d) `auto.zone_guess`.
+3. Document: here.
+4. Hypotheses: One cause each, as above.
+5. Test: panel "B-P31" (two tests).
+6. Review: The viewer's Sky check reused the Auto row's text, which would now say "the site above" in the viewer: a zone-guess fit is no suggestion, so it is no longer shown there.
+7. Verify: (a) the steps open before stay open (`openSteps`); (b) `holdSolve`: tooltip and line "Saving folder info..."; (c) "Until Solve again: the rows above are from the last solve; they change after Solve again" until the photo's next saved solve; (d) "Set the site above or the camera clock zone".

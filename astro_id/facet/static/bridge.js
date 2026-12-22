@@ -454,6 +454,8 @@
       if (/^[a-z]+:|^\/\//i.test(path) || path.charAt(0) === "/") throw new Error("relative URLs only");
       try { const r = await fetchFn(path, opt); fails = 0; return r; }
       catch (e) {
+        // B-P30: a request the page cancelled (a stale thumbnail on a folder switch) is no sign of a stopped server
+        if (opt && opt.signal && opt.signal.aborted) { const a = new Error("aborted"); a.aborted = true; throw a; }
         fails += 1;
         const err = new Error(fails >= 2 ? STALE : HICCUP);
         if (fails >= 2) err.stale = true; else err.transient = true;
@@ -477,8 +479,8 @@
       }
       return doc;
     }
-    async function blob(path) {
-      const r = await send(path, {method: "GET", headers: headers(), credentials: cred});
+    async function blob(path, signal) {   // signal: an AbortSignal (B-P30), optional
+      const r = await send(path, Object.assign({method: "GET", headers: headers(), credentials: cred}, signal ? {signal: signal} : {}));
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.blob();
     }

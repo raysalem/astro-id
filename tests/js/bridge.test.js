@@ -564,3 +564,15 @@ test("folderMix (0.12.19): cameras by photo count and nights (a time before noon
   assert.deepEqual(one, {cameras: [{name: "B", n: 3}, {name: "A", n: 2}], nights: 1}, "past midnight is the same night");
   assert.deepEqual(B.folderMix(null), {cameras: [], nights: 0});
 });
+
+test("makeApi.blob (B-P30): a request the page cancelled is no failed fetch; two of them never mark the server stopped", async () => {
+  let sent = null;
+  const api = B.makeApi(async (u, o) => { sent = o; if (o.signal && o.signal.aborted) throw new Error("The operation was aborted."); return { ok: true, status: 200, blob: async () => "png" }; }, "");
+  assert.equal(await api.blob("api/thumb?path=x"), "png");
+  assert.equal(sent.signal, undefined, "no signal unless one is given");
+  const ab = new AbortController(); ab.abort();
+  for (let i = 0; i < 3; i++) await assert.rejects(api.blob("api/thumb?path=x", ab.signal), (e) => e.aborted === true && !e.stale && !e.transient);
+  assert.equal(sent.signal, ab.signal);
+  const down = B.makeApi(async () => { throw new Error("Failed to fetch"); }, "");
+  await assert.rejects(down.blob("api/thumb?path=x"), (e) => e.transient === true);   // a real failure still counts
+});

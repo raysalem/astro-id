@@ -352,11 +352,11 @@
  "loc.own_used": "{k} of {n} photos use their own GPS; set a site below for the rest",
  "loc.own_n": "{k} with their own GPS",
  "loc.no_gps": {
-  "one": "no GPS in this photo (optional: only for the Moon and planets)",
-  "other": "no GPS in these {n} photos (optional: only for the Moon and planets)"
+  "one": "no GPS in this photo",
+  "other": "no GPS in these {n} photos"
  },
  "loc.all_gps": "all have GPS",
- "loc.needed": "optional: {n} without GPS",
+ "loc.needed": "{n} without GPS",
  "loc.line_all": {
   "one": "location: all {n} photo",
   "other": "location: all {n} photos"
@@ -843,7 +843,7 @@
  "auto.set_offset": "Offset set to {offset} ({delta}).",
  "auto.set_tol": "Tolerance tightened to {tol}.",
  "auto.solve_again": "Solve again to use it (step 2, or Solve again on one photo in the viewer).",
- "auto.zone_guess": "{where} puts the clock {delta} off, but that photo's time zone is this computer's (no site, no zone in the photo), so the fit includes the zone difference: not a clock offset. Set the location (step 1) or the time zone, then solve again.",
+ "auto.zone_guess": "{where} puts the clock {delta} off, but that photo's time zone is this computer's (no site, no zone in the photo), so the fit includes the zone difference: not a clock offset. Set the site above or the camera clock zone, then solve again.",
  "auto.for_camera": "Camera: {camera}.",
  "auto.set_camera": "For camera {camera}.",
  "step2.for_camera": "For camera",
@@ -911,6 +911,7 @@
  "vex.none": "No sky labels for this photo yet: nothing to export.",
  "vnotes.none": "No solver notes for this photo yet: plate solve it first.",
  "step1.optional": "(optional: only for the Moon and planets)",
+ "step1.optional_short": "(optional)",
  "finfo.intro": "You never need to enter time or place: stars, constellations and deep-sky objects are named without them. Add them only if a photo shows the Sun, Moon or planets. For one photo, use Set for this photo in the viewer.",
  "finfo.notes": "Notes",
  "finfo.notes_ph": "where, when, what (saved with the folder)",
@@ -921,6 +922,9 @@
   "other": "{n} photos show the Sun, Moon or planets: their names need the right time and place."
  },
  "finfo.saved_in": "Saved as you change it, in {file}. Nothing is inherited from other folders.",
+ "solve.wait_save": "Saving folder info...",
+ "tab.not_here": "Not done here: astro-id is in use in another tab (see the top of the page).",
+ "finfo.read_until": "Until then the older {file} is read.",
  "finfo.not_saved": "Saved as you change it, in the folder's astro-id.toml. Nothing is inherited from other folders.",
  "finfo.problem": "{problem}. Nothing is saved until the file is fixed or deleted.",
  "time.optional": "optional",
@@ -946,6 +950,8 @@
  "pinfo.over_facet_time": "Clear: Facet's date is used again",
  "pinfo.over_facet_site": "Clear: Facet's location is used again",
  "pinfo.xmp_notes": "XMP: {text}",
+ "pinfo.ahead_row": "Until Solve again",
+ "pinfo.ahead": "the rows above are from the last solve; they change after Solve again",
  "pinfo.saving": "Saving...",
  "pinfo.saved": "Saved in {file}. Solve again to use it:",
  "pinfo.cleared": "Cleared: this photo uses the folder's settings again. Solve again to use it.",

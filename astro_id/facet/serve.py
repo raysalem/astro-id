@@ -668,7 +668,15 @@ class App:
             d = cfgmod.load_config(c)
         except OSError:
             c, d = None, {}
-        return {"file": str(c).replace("\\", "/") if c else None, "clock_offset": d.get("clock_offset"),
+        # B-P25: where the next save goes, and the file read now when it is another one (an older astro-id.json,
+        # or in add-on mode a file beside the photos), so the panel never names a file the first save moves on
+        tgt = cfgmod.target_file(Path(self.local(path)).parent)
+        try:
+            other = c is not None and os.path.normcase(str(c.resolve())) != os.path.normcase(str(tgt.resolve()))
+        except (OSError, ValueError):
+            other = c is not None and c.name != tgt.name
+        return {"file": str(c).replace("\\", "/") if c else None, "target": str(tgt).replace("\\", "/"),
+                "read_from": str(c).replace("\\", "/") if other else None, "clock_offset": d.get("clock_offset"),
                 # 0.13.0: the folder info file (astro-id.toml): its notes, the [photos] entries, and why it cannot be
                 # read (a hand edit with a typo; saving is refused until it is fixed)
                 "notes": d.get("notes") if isinstance(d.get("notes"), str) else None,
