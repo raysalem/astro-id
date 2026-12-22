@@ -9,6 +9,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ExifTags
 
+from .core.image import fit_width, gray_pixels, rgb_scaled
+
 Image.MAX_IMAGE_PIXELS = None
 log = logging.getLogger("astro_id")
 
@@ -245,13 +247,7 @@ def load_gray(path: Path, reduce: int = 1, crop: tuple[int, int, int, int] | Non
             a = a[:h, :w].reshape(h // step, step, w // step, step).mean(axis=(1, 3))
         return a
     with Image.open(path) as im:
-        w, h = im.size
-        if reduce > 1 and im.format == "JPEG":
-            im.draft("L", (w // reduce, h // reduce))
-        g = im.convert("L")
-        if g.size != (w // reduce, h // reduce):
-            g = g.resize((w // reduce, h // reduce), Image.BOX)
-        return np.asarray(g, dtype=np.float32)
+        return gray_pixels(im, reduce)
 
 
 def load_rgb_preview(path: Path, width: int = 3000) -> Image.Image:
@@ -260,14 +256,5 @@ def load_rgb_preview(path: Path, width: int = 3000) -> Image.Image:
 
         with rawpy.imread(str(path)) as raw:
             rgb = raw.postprocess(use_camera_wb=True, half_size=True)
-        im = Image.fromarray(rgb)
-    else:
-        im = Image.open(path)
-        w, h = im.size
-        if im.format == "JPEG":
-            im.draft("RGB", (width, int(h * width / w)))
-        im = im.convert("RGB")
-    w, h = im.size
-    if w > width:
-        im = im.resize((width, round(h * width / w)), Image.LANCZOS)
-    return im
+        return fit_width(Image.fromarray(rgb), width)
+    return rgb_scaled(Image.open(path), width)

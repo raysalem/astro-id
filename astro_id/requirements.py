@@ -86,7 +86,7 @@ class AstapStatus:
 
 
 def astap_status() -> AstapStatus:
-    from .solve import available_databases, find_astap
+    from .core.solve import available_databases, find_astap
 
     exe, db = find_astap()
     if exe is None:

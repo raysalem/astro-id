@@ -29,6 +29,8 @@ from functools import lru_cache
 
 import numpy as np
 
+from . import catalogs  # noqa: F401  (sets the catalogue downloads)
+
 log = logging.getLogger("astro_id")
 
 START = datetime(1990, 1, 1, tzinfo=timezone.utc)  # digital sky photos; de421 covers 1900-2050
@@ -102,7 +104,7 @@ class DateFit:
 
 # ---------------------------------------------------------------- ephemeris
 def _minutes_to_t(minutes):
-    from . import data
+    from .core import data
 
     ts, _ = data.ephemeris()
     return ts.utc(START.year, START.month, START.day, 0, np.asarray(minutes, float))
@@ -115,7 +117,7 @@ def _when(minute: float) -> datetime:
 @lru_cache(maxsize=1)
 def _coarse() -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """Daily geocentric astrometric (ra, dec) in degrees, START..END, per body key (0.4 s, once per process)."""
-    from . import data
+    from .core import data
 
     _, eph = data.ephemeris()
     n = (END - START).days + 1
@@ -129,7 +131,7 @@ def _coarse() -> dict[str, tuple[np.ndarray, np.ndarray]]:
 
 def positions(key: str, minutes, site=None) -> tuple[np.ndarray, np.ndarray]:
     """Astrometric (ra, dec) deg of ``key`` at ``minutes`` since START, from the site when given."""
-    from . import data
+    from .core import data
 
     _, eph = data.ephemeris()
     obs = eph["earth"]
@@ -155,7 +157,7 @@ def disc_sources(sol) -> list[int]:
     d = sol.det
     if d is None or len(d) < 5 or getattr(d, "npix", None) is None:
         return []
-    from .identify import solve_catalog_in_view
+    from .core.identify import solve_catalog_in_view
 
     order = np.argsort(-np.asarray(d.flux, float))
     flux = np.asarray(d.flux, float)
@@ -217,7 +219,7 @@ def refine_cores(gray: np.ndarray | None, factor: float, sol, idx: list[int]) ->
 
 # ---------------------------------------------------------------- search
 def _tolerance(sol, key: str) -> float:
-    from .identify import local_scale_deg
+    from .core.identify import local_scale_deg
 
     tol = max(3.0 * sol.local_error(sol.width / 2, sol.height / 2), 2.0 * sol.psf_px)
     if key == "moon":
@@ -226,12 +228,12 @@ def _tolerance(sol, key: str) -> float:
 
 
 def _landings(sol, key: str, name: str, src_xy: np.ndarray, site, rfield: float, ra0: float, dec0: float):
-    from .solve import safe_world2pix
+    from .core.solve import safe_world2pix
 
     ra, dec = _coarse()[key]
     step = np.r_[_sep_deg(ra[1:], dec[1:], ra[:-1], dec[:-1]), 0.0]
     step = np.maximum(step, np.r_[0.0, step[:-1]])
-    from .identify import local_scale_deg
+    from .core.identify import local_scale_deg
 
     margin = MOON_PARALLAX_DEG if key == "moon" else 0.05
     tol = _tolerance(sol, key)
@@ -379,7 +381,7 @@ def search_date(sol, src_xy, site=None, src_flux=None) -> DateFit:
 
 def _brightness_mismatch(sol, l: Landing, minute: int, src_flux) -> str | None:
     """A reason the single landing's source is not that planet by brightness, or None when it matches."""
-    from .identify import _zero_point, body_magnitude
+    from .core.identify import _zero_point, body_magnitude
 
     if l.key == "moon":
         return None
@@ -398,8 +400,8 @@ def _brightness_mismatch(sol, l: Landing, minute: int, src_flux) -> str | None:
 def _missing_bright(sol, t: datetime, site, used: set[str]) -> str | None:
     """The first body brighter than BRIGHT_MAG inside the frame at ``t`` with no detection within the tolerance
     (or on a bright blob), or None."""
-    from .identify import body_magnitude, bright_radii, bright_sources, in_frame
-    from .solve import safe_world2pix
+    from .core.identify import body_magnitude, bright_radii, bright_sources, in_frame
+    from .core.solve import safe_world2pix
 
     d = sol.det
     bx, by, _ = bright_sources(sol)
@@ -424,7 +426,7 @@ def _missing_bright(sol, t: datetime, site, used: set[str]) -> str | None:
 
 def lands_at(sol, t: datetime, site, src_xy, tol_min: float = 0.0) -> bool:
     """Does any planet (or, with a site, the Moon) land on one of ``src_xy`` at ``t`` (+-``tol_min``)?"""
-    from .solve import safe_world2pix
+    from .core.solve import safe_world2pix
 
     src_xy = np.asarray(src_xy, float).reshape(-1, 2)
     if not len(src_xy):
@@ -478,8 +480,8 @@ def place_bodies(ident, fit: DateFit, sol, site) -> None:
     planet clock fit does (2026-12-18: the hold replaced the 64 cap; the no-site cap is gone, its error is in
     ``position_err_px``). The planet clock fit (``ident.planet_fit``) is dropped: the date fit supersedes it (it
     measured against the blob centroid)."""
-    from . import confidence as C
-    from .identify import _disc_radius
+    from .core import confidence as C
+    from .core.identify import _disc_radius
 
     if sol.grade not in C.PLATE_GRADES:  # no plate, nothing named (identify zeroed every object): keep it so
         return

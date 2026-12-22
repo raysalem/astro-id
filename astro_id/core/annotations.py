@@ -12,7 +12,9 @@ import re
 
 import numpy as np
 
+from . import labels as L
 from . import tagpolicy as TP
+from .view import GROUP_FIRST, lines_anchor, settings, visible_items
 
 VERSION = 1
 MAX_BYTES = 500_000
@@ -220,9 +222,6 @@ def layout_payload(payload: dict) -> dict:
     baseline y] of its label (how Facet anchors a ``lines`` label); a label with no free spot gets
     ``label_hidden: true``, a shortened one ``label_text``. Items shown by default are placed first, so turning
     groups or the score slider down never makes two of them collide."""
-    from . import labels as L
-    from .export import GROUP_FIRST, lines_anchor, settings, visible_items
-
     items = payload.get("items") or []
     W = float((payload.get("image") or {}).get("width") or 0)
     H = float((payload.get("image") or {}).get("height") or 0)

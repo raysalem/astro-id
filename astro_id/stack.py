@@ -135,8 +135,8 @@ def register(rep_xy: np.ndarray, rep_bright: np.ndarray, det_xy: np.ndarray, det
 def verify(path: Path, exif, rep_sol, tol: float) -> StackMatch | None:
     """Register ``path`` to the representative's solution; None when the pointing does not match."""
     from .imageio import load_gray
-    from .solve import SMOOTH_SCALES, reduce_for
-    from .stars import detect
+    from .core.solve import SMOOTH_SCALES, reduce_for
+    from .core.stars import detect
 
     if (exif.width, exif.height) != (rep_sol.width, rep_sol.height) or rep_sol.det is None:
         return None

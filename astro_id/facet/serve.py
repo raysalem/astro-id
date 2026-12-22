@@ -431,7 +431,7 @@ def plain_error(exc: BaseException) -> str:
 def review_rows(paths: list[str], results: dict) -> list[dict]:
     """The panel's results review: per photo solved?, grade, and the objects found (name, confidence, group),
     best first. Compact: no geometry."""
-    from ..annotations import LEVEL_GROUP
+    from ..core.annotations import LEVEL_GROUP
     from .sync import normalize_tag
 
     rows = []
@@ -948,7 +948,7 @@ class App:
     @staticmethod
     def sky_vocab() -> dict:
         """The sky-label vocabulary (groups, metrics, score) the panel names in Export before any photo is open."""
-        from ..annotations import GROUPS, METRICS, SCORE
+        from ..core.annotations import GROUPS, METRICS, SCORE
 
         return {"groups": GROUPS, "metrics": METRICS, "score": SCORE}
 
@@ -2267,7 +2267,7 @@ class App:
         one photo of the held folder, laid out for a display ``width`` CSS pixels wide (``export.screen_layout``: the
         Export filter and collision pass at screen size), plus the photo's legend and grade. Reads the sidecar only;
         nothing is solved or written."""
-        from ..export import screen_layout
+        from ..core.render import screen_layout
 
         path = b.get("path")
         if not isinstance(path, str) or path not in self.photos:

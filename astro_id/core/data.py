@@ -1,4 +1,4 @@
-"""Reference data: downloaded on first use into a per-user cache, never vendored.
+"""Reference data: fetched on first use into a per-user cache, never vendored (``set_fetcher``).
 
 Sources and licenses are listed in README.md. Nothing here is shipped in the repo.
 """
@@ -26,6 +26,8 @@ OPENNGC_URLS = {
     "NGC.csv": "https://raw.githubusercontent.com/mattiaverga/OpenNGC/master/database_files/NGC.csv",
     "addendum.csv": "https://raw.githubusercontent.com/mattiaverga/OpenNGC/master/database_files/addendum.csv",
 }
+EPHEMERIS = "de421.bsp"
+EPHEMERIS_URL = "https://ssd.jpl.nasa.gov/ftp/eph/planets/bsp/de421.bsp"
 IAU_NAMES_URL = "https://www.pas.rochester.edu/~emamajek/WGSN/IAU-CSN.txt"
 CONSTELLATION_LINES_URL = (
     "https://raw.githubusercontent.com/Stellarium/stellarium/v23.4/skycultures/modern/constellationship.fab"
@@ -65,29 +67,41 @@ def cache_dir() -> Path:
     return p
 
 
-def _download(urls: list[str] | str, dest: Path, timeout: int = 600) -> Path:
-    import requests
+class CatalogMissing(RuntimeError):
+    """A catalogue file is not in ``cache_dir()`` and no fetcher is set to get it."""
 
+
+_fetcher = None   # set_fetcher
+
+
+def set_fetcher(fn) -> None:
+    """``fn(urls, dest)`` puts the first of ``urls`` that answers at ``dest`` and returns it. This module never uses
+    the network itself: without a fetcher (None) a missing file raises :class:`CatalogMissing`."""
+    global _fetcher
+    _fetcher = fn
+
+
+def _get(urls: list[str] | str, dest: Path) -> Path:
+    if _fetcher is None:
+        raise CatalogMissing(f"{dest.name} is not in {dest.parent} (run `astro-id setup`, or set ASTRO_ID_DATA to the "
+                             "folder that has it)")
+    return _fetcher([urls] if isinstance(urls, str) else urls, dest)
+
+
+def _file(urls: list[str] | str, dest: Path) -> Path:
+    """``dest``, fetched first when it is absent or empty."""
     if dest.exists() and dest.stat().st_size > 0:
         return dest
-    if isinstance(urls, str):
-        urls = [urls]
-    last = None
-    for url in urls:
-        try:
-            log.info("downloading %s", url)
-            r = requests.get(url, timeout=(20, timeout), stream=True)
-            r.raise_for_status()
-            tmp = dest.with_suffix(dest.suffix + ".part")
-            with open(tmp, "wb") as fh:
-                for chunk in r.iter_content(1 << 20):
-                    fh.write(chunk)
-            tmp.replace(dest)
-            return dest
-        except Exception as exc:  # try next mirror
-            last = exc
-            log.warning("download failed from %s: %s", url, exc)
-    raise RuntimeError(f"could not download {dest.name}: {last}")
+    return _get(urls, dest)
+
+
+def missing_catalogs() -> list[str]:
+    """The catalogue files not in ``cache_dir()`` yet; [] when everything a solve reads is there."""
+    d = cache_dir()
+    names = [EPHEMERIS, "IAU-CSN.txt", "constellationship.fab", *OPENNGC_URLS]
+    if not (d / "hipparcos.npz").exists():
+        names.append("hip_main.dat")
+    return [n for n in names if not (d / n).is_file()]
 
 
 # ---------------------------------------------------------------- Hipparcos
@@ -153,7 +167,7 @@ def hipparcos() -> StarCatalog:
     if npz.exists():
         z = np.load(npz)
         return StarCatalog(z["hip"], z["ra"], z["dec"], z["vmag"], z["pmra"], z["pmdec"])
-    raw = _download(HIP_URLS, d / "hip_main.dat")
+    raw = _file(HIP_URLS, d / "hip_main.dat")
     cat = _parse_hip_main(raw)
     np.savez_compressed(npz, hip=cat.hip, ra=cat.ra, dec=cat.dec, vmag=cat.vmag, pmra=cat.pmra, pmdec=cat.pmdec)
     return cat
@@ -164,8 +178,11 @@ def hipparcos() -> StarCatalog:
 def ephemeris():
     from skyfield.api import Loader
 
-    load = Loader(str(cache_dir()), verbose=False)
-    return load.timescale(builtin=True), load("de421.bsp")
+    d = cache_dir()
+    if not (d / EPHEMERIS).exists():   # skyfield's loader would download it
+        _get(EPHEMERIS_URL, d / EPHEMERIS)
+    load = Loader(str(d), verbose=False)
+    return load.timescale(builtin=True), load(EPHEMERIS)
 
 
 # ---------------------------------------------------------------- IAU names
@@ -195,7 +212,7 @@ def parse_iau_csn(text: str) -> dict[int, tuple[str, float]]:
 
 @lru_cache(maxsize=1)
 def star_names() -> dict[int, tuple[str, float]]:
-    p = _download(IAU_NAMES_URL, cache_dir() / "IAU-CSN.txt")
+    p = _file(IAU_NAMES_URL, cache_dir() / "IAU-CSN.txt")
     return parse_iau_csn(p.read_text(encoding="utf-8", errors="replace"))
 
 
@@ -214,7 +231,7 @@ def parse_constellationship(text: str) -> dict[str, list[tuple[int, int]]]:
 
 @lru_cache(maxsize=1)
 def constellation_lines() -> dict[str, list[tuple[int, int]]]:
-    p = _download(CONSTELLATION_LINES_URL, cache_dir() / "constellationship.fab")
+    p = _file(CONSTELLATION_LINES_URL, cache_dir() / "constellationship.fab")
     return parse_constellationship(p.read_text(encoding="utf-8", errors="replace"))
 
 
@@ -306,7 +323,7 @@ def deep_sky() -> list[DSO]:
     objs: list[DSO] = []
     seen_m: set[int] = set()
     for fname, url in OPENNGC_URLS.items():
-        p = _download(url, d / fname)
+        p = _file(url, d / fname)
         for o in parse_openngc(p.read_text(encoding="utf-8", errors="replace")):
             if o.messier is not None:
                 if o.messier in seen_m:
