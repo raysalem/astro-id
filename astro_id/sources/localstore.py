@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..facet.ledger import Ledger, data_dir
+from ..fileio import write_atomic
 
 LIBRARY = "local"
 DB_NAME = "local-library.sqlite"
@@ -101,19 +102,6 @@ def load_sidecar(photo: Path) -> tuple[dict | None, str | None]:
 def read_sidecar(photo: Path) -> dict | None:
     """The sidecar's content, or None when absent or unusable (see :func:`load_sidecar`)."""
     return load_sidecar(photo)[0]
-
-
-def write_atomic(path: Path, text: str) -> None:
-    """Write beside the target, then replace: a crash never leaves half a file. Raises OSError."""
-    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
-    finally:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
 
 
 def write_sidecar(photo: Path, doc: dict) -> None:
