@@ -16,14 +16,14 @@ A program that patches `solve.run_astap` calls it with the old arguments: new on
 ## Subtasks (owner: Claude)
 | # | Issue | Change | Status | Review |
 |---|---|---|---|---|
-| 1 | #7, #16 | `core.image.open_image` (size limit lifted only while opening), `eight_bit` for 16-bit, 32-bit and float files | done | pass, attempt 3 |
-| 2 | #9, #11 | coordinates are the stored pixels; RAW decoded unrotated; drawn copies, the payload for Facet and the Moon's "up" are turned | done | pass, attempt 3 |
-| 3 | #15 | a time from EXIF tag 306 is unconfirmed | done | pass, attempt 3 |
-| 4 | #3, #10 | working address first; checked, uniquely named downloads; a damaged file is fetched again | done | pass, attempt 3 |
-| 5 | #5, #13 | `ASTRO_ID_OFFLINE` / `--offline`; the library uploads only when asked | done | pass, attempt 3 |
-| 6 | #4, #6, #8, #12 | time limit, cancel, start position, bytes; black photos stop early; chance test on wide fields; plain temp path and exit codes | done | pass, attempt 3 |
-| 7 | #14 | the worker watches its keeper | done | pass, attempt 3 |
-| 8 | #17 | `--site -33.8,151` | done | pass, attempt 3 |
+| 1 | #7, #16 | `core.image.open_image` (size limit lifted only while opening), `eight_bit` for 16-bit, 32-bit and float files | done | pass |
+| 2 | #9, #11 | coordinates are the stored pixels; RAW decoded unrotated; drawn copies, the payload for Facet and the Moon's "up" are turned | done | pass |
+| 3 | #15 | a time from EXIF tag 306 is unconfirmed | done | pass |
+| 4 | #3, #10 | working address first; checked, uniquely named downloads; a damaged file is fetched again | done | pass |
+| 5 | #5, #13 | `ASTRO_ID_OFFLINE` / `--offline`; the library uploads only when asked | done | pass |
+| 6 | #4, #6, #8, #12 | time limit, cancel, start position, bytes; black photos stop early; chance test on wide fields; plain temp path and exit codes | done | pass |
+| 7 | #14 | the worker watches its keeper | done | pass |
+| 8 | #17 | `--site -33.8,151` | done | pass |
 
 ## Decisions
 - #8: a chance test and no cap on the fit error. Measured on 5 example and 9 gold photos: 53 random plates that passed before score 10^-2.7 at best; correct plates score 10^-5.8 to 10^-300. A correct gold plate has a fit error of 9.5 px, inside the 8 to 20 px of the wrong ones, so a cap would cost a correct result. Limit: 10^-5.
@@ -42,6 +42,7 @@ A program that patches `solve.run_astap` calls it with the old arguments: new on
 - Attempt 5 (2026-12-21, 671a7ac): changes needed. The Moon fit and the fine details still judged the clock by an edit time. Now such a frame gets no `time_flag` and no `best_fit_delta_min` at the source, and its saved notes carry `edit_time`, which the page reads.
 
 - Attempt 6 (2026-12-21, 124c4e8): one line. The Time tab's sky check still compared a planet fit with the edit time: fixed; it was the last reader of `planet_fit` in the page. Page test on 124c4e8: 10 of 10 checks pass.
+- Attempt 7 (2026-12-21, 0158b12): pass, for the last line and for the whole change.
 
 ## Open for the next dev
 - Seen in the page test, older than this change: "photos from 2 nights" counts nights from the uncorrected camera clock; "open in another tab" stays up after the tab works again; a black photo shows three different star counts (list, Solver notes, Culling); a solve that ran out of memory is explained as "did not match the catalogue".
