@@ -1408,6 +1408,10 @@ test("a photo with only the time its file was last changed never gives the camer
   assert.ok(!rows.some((r) => /camera time/.test(r[1])), JSON.stringify(rows));
   assert.deepEqual(T.timeLines({date_taken: "2024:06:23 23:30:00", edit_time: true}, null, null, "")[0], ["Camera says", "no time in the photo"]);
   assert.ok(!/hhmm\(p\.date_taken\)/.test(html.replace(/const shotHm.*/, "")), "the list and the viewer header leave an edit time out");
+  const failed = T.timeLines({date_taken: "2024:06:23 23:30:00", edit_time: true}, {true_time: "2024-06-23T23:30:00+00:00", time_source: "exif", steps: [{stage: "solve", data: {}}]}, null, "");
+  assert.equal(failed[0][1], "no time in the photo");
+  assert.ok(failed.some((r) => r[1] === "when the file was last changed (the photo has no capture time)") && !failed.some((r) => /from the photo/.test(r[1])), JSON.stringify(failed));
+  assert.match(T.timeLines({date_taken: "2024:06:23 23:30:00"}, {true_time: "2024-06-23T23:30:00+00:00", time_source: "exif", steps: [{stage: "solve", data: {}}]}, null, "")[0][1], /23:30/);
   assert.match(html, /time: \(p\) => p\.edit_time \? null : p\.date_taken/, "sorting by time puts it last");
   assert.match(html, /p\.date_manually_set \|\| p\.edit_time \|\|/, "the reference photo skips it");
   const mix = B.folderMix([{date_taken: "2024:06:23 23:30:00", edit_time: true, camera: "X"}, {date_taken: "2024:06:20 23:30:00", camera: "X"}]);

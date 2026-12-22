@@ -40,6 +40,6 @@ A program that patches `solve.run_astap` calls it with the old arguments: new on
 - Attempt 4 (2026-12-21, 9d027e6): changes needed. A planet fit still blamed the camera clock, a sky-dated photo contradicted itself, labeled and stack copies and the sort still used the edit time. Plan changed: one rule (`capture.is_edit_time`) instead of a check in each place; all readers of a frame's time were listed and moved to it.
 
 ## Open for the next dev
-- Seen in the page test, older than this change: "photos from 2 nights" counts nights from the uncorrected camera clock; "open in another tab" stays up after the tab works again; a black photo shows three different star counts (list, Solver notes, Culling).
+- Seen in the page test, older than this change: "photos from 2 nights" counts nights from the uncorrected camera clock; "open in another tab" stays up after the tab works again; a black photo shows three different star counts (list, Solver notes, Culling); a solve that ran out of memory is explained as "did not match the catalogue".
 - Only one Hipparcos address works (Harvard); the original at CDS answers 404 since 2026-12.
 - Run the test suite in at most three parts with `OPENBLAS_NUM_THREADS=2`: ten at once used up the memory and the disk of a 64 GB PC.

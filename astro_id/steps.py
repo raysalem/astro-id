@@ -752,7 +752,7 @@ def debug_info(cal: dict, version: str | None = None, photo: str | None = None) 
         "solve": {"solver": cal.get("solver"), "solve_source": cal.get("solve_source"), "grade": cal.get("grade"),
                   "stars": cal.get("stars"), "rms_px": cal.get("rms_px"), "field_deg": field,
                   "centre_ra_deg": cal.get("center_ra_deg"), "centre_dec_deg": cal.get("center_dec_deg")},
-        "time": {"time_used": tier1.get("assumed_time"), "time_source": ts, "time_source_means": TIME_WORDS.get(ts),
+        "time": {"time_used": tier1.get("assumed_time"), "time_source": ts, "time_source_means": "when the file was last changed (no capture time)" if is_edit_time(cal) else TIME_WORDS.get(ts),
                  "tolerance_min": cal.get("time_tolerance_min"), "best_fit_time": cal.get("best_fit_time"),
                  "best_fit_delta_min": cal.get("best_fit_delta_min"), "time_flag": cal.get("time_flag"),
                  "time_hint": cal.get("time_hint"), "planet_fit": cal.get("planet_fit")},
