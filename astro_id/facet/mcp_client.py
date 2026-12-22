@@ -244,7 +244,7 @@ class McpFacetClient:
     @property
     def key(self) -> str:
         """The ledger's library id for this Facet (its base URL, see :func:`ledger.library_key`)."""
-        from .ledger import library_key
+        from ..ledger import library_key
 
         return library_key(self.url)
 

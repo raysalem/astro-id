@@ -133,7 +133,7 @@ def _ctx(args, client, ledger, dry_run=False, min_conf=65):
 
 def run(args) -> int:
     from .client import FacetError
-    from .ledger import Ledger, library_key
+    from ..ledger import Ledger, library_key
 
     try:
         if args.facet_cmd in ("install", "uninstall"):

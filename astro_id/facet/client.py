@@ -70,7 +70,7 @@ class FacetClient:
     @property
     def key(self) -> str:
         """The ledger's library id for this Facet (its base URL, see :func:`ledger.library_key`)."""
-        from .ledger import library_key
+        from ..ledger import library_key
 
         return library_key(self.url)
 
@@ -336,7 +336,7 @@ def addon_credentials(addon_id: str, env: dict | None = None) -> tuple[dict, str
     vals: dict[str, str] = {}
     path = e.get("ASTRO_ID_ADDON_ENV")
     if not path:
-        from .ledger import data_dir
+        from ..ledger import data_dir
 
         path = str(data_dir() / ADDON_ENV_FILE)
     try:
