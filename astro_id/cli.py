@@ -312,8 +312,9 @@ def cmd_serve(args) -> int:
 
 
 def cmd_setup() -> int:
-    from . import data
-    from .solve import available_databases, find_astap
+    from . import catalogs  # noqa: F401  (sets the catalogue downloads)
+    from .core import data
+    from .core.solve import available_databases, find_astap
 
     st = data.ensure_all()
     for k, v in st.items():
@@ -364,7 +365,7 @@ def cmd_solve(args) -> int:
             if target.is_dir():
                 raise ValueError("--time applies to a single file, not a folder")
             cfgmod.parse_time_flag(args.time, args.timezone)
-        from .tagpolicy import make_policy
+        from .core.tagpolicy import make_policy
 
         make_policy(None, **policy_flags(args))
         if args.solve_source:

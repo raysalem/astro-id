@@ -249,7 +249,8 @@ def correct_steps(ident, t_true: datetime | None, time_source: str) -> list[dict
 def bodies_considered(sol, ident, t_used: datetime | None, site, min_confidence: int) -> dict:
     """2026-12-17 owner "tiered ... more detail": why each of the Sun, Moon and planets was or was not named, so
     "nothing named" has a reason per body. Recomputed here (position at ``t_used``), never fed back to identify."""
-    from . import identify as I
+    from . import catalogs  # noqa: F401  (sets the catalogue downloads)
+    from .core import identify as I
 
     out: dict = {}
     if t_used is None:

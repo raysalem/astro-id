@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import catalogs  # noqa: F401  (sets the catalogue downloads)
 from .moon_catalog import FEATURES
 
 log = logging.getLogger("astro_id")
@@ -380,7 +381,7 @@ def physical_ephemeris(t: datetime, site=None) -> Ephem:
     from skyfield.api import wgs84
     from skyfield.nutationlib import iau2000a_radians, mean_obliquity
 
-    from .data import ephemeris
+    from .core.data import ephemeris
 
     ts, eph = ephemeris()
     tt = ts.from_datetime(t.astimezone(timezone.utc))
@@ -701,7 +702,7 @@ def legend(res: MoonResult, state: str, orient: dict) -> str:
 
 
 def build_payload(res: MoonResult, d: Disc, state: str, orient: dict, feats: list[Feature]) -> dict:
-    from .annotations import SCORE, VERSION, cap_size, layout_payload, slug
+    from .core.annotations import SCORE, VERSION, cap_size, layout_payload, slug
 
     items = []
     used: dict[str, int] = {}

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import unquote
 
-from . import data
+from .core import data
 from .config import CONFIG_NAME, Site, find_config, load_config, site_from_dict, write_config
 from .timeutil import parse_offset
 

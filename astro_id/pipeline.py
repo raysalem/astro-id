@@ -9,10 +9,11 @@ import traceback
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import catalogs  # noqa: F401  (sets the catalogue downloads)
 from . import config as cfgmod
-from .identify import Identification, identify
+from .core.identify import Identification, identify
 from .imageio import choose_source, read_exif
-from .annotations import build_annotations, legend_text
+from .core.annotations import build_annotations, legend_text
 from .overlay import draw_overlay
 from .solve import solve_image
 from . import capture as capturemod
@@ -146,7 +147,7 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
 
             scale = _center_scale_deg(sol)
         else:
-            from .solve import pixel_scale_deg
+            from .core.solve import pixel_scale_deg
 
             scale = pixel_scale_deg(exif, exif.width, exif.height)
         _quality(path, fr, scale, int(sol.matched) if sol.solved else None, quality)

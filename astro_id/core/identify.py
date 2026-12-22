@@ -10,9 +10,8 @@ import numpy as np
 from . import confidence as C
 from . import data
 from . import tagpolicy as TP
-from .config import Site
+from .observer import Site, window
 from .solve import Solution, safe_world2pix
-from .timeutil import window
 
 PLANETS = [  # (display name, ephemeris key, kind, fallback magnitude)
     ("Mercury", "mercury", "planet", 0.0), ("Venus", "venus", "planet", -4.2), ("Mars", "mars", "planet", 1.0),

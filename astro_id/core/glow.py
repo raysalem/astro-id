@@ -10,13 +10,12 @@ units of the annulus's own scatter (1.4826 x MAD), so a Milky Way field with a l
 glow than a smooth sky. The same is done on red minus green, the colour of hydrogen-alpha emission (the Rosette is
 faint in brightness, plain in colour).
 
-Pure numpy/scipy on the pixels; ``measure`` is called once per solved photo by the pipeline.
+Pure numpy/scipy on the pixels; ``measure_pixels`` runs once per solved photo.
 """
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
 
@@ -146,35 +145,34 @@ class Glow:
                          float((sub[part].max() - mb) / sig), clipped)
 
 
-def measure(path: Path, width: int, psf_px: float, crop=None) -> Glow | None:
-    """The star-free planes of the photo at ``path`` (full size ``width`` px, star width ``psf_px``). RAW sources
-    (``crop`` given or a RAW suffix) use the grey work image without colour. None when it cannot be read."""
+def bin_factor(cols: int, rows: int, width: int, psf_px: float) -> int:
+    """Binning of a ``cols`` x ``rows`` picture for about one star width (``psf_px`` at full size, ``width`` px) per
+    pixel, at most MAX_EDGE."""
+    return max(1, int(round(max(psf_px, 2.0) / (width / cols))), int(math.ceil(max(cols, rows) / MAX_EDGE)))
+
+
+def rgb_pixels(im, width: int, psf_px: float) -> np.ndarray:
+    """``im`` (a Pillow image) as float32 RGB, no larger than the binning needs."""
+    cols, rows = im.size
+    k = bin_factor(cols, rows, width, psf_px)
+    if k >= 2 and im.format == "JPEG":
+        im.draft("RGB", (cols // k, rows // k))   # DCT scaling: never smaller than asked
+    return np.asarray(im.convert("RGB"), dtype=np.float32)
+
+
+def measure_image(im, width: int, psf_px: float) -> Glow | None:
+    """:func:`measure_pixels` of a Pillow image."""
+    rgb = rgb_pixels(im, width, psf_px)
+    return measure_pixels(rgb.mean(axis=2), rgb, width, psf_px)
+
+
+def measure_pixels(gray: np.ndarray, rgb: np.ndarray | None, width: int, psf_px: float) -> Glow | None:
+    """The star-free planes of a photo (full size ``width`` px, star width ``psf_px``) from its pixels, in colour when
+    ``rgb`` is given. None when it is too small."""
     from scipy import ndimage
 
-    from .imageio import RAW_EXT, load_gray
-
-    def target(cols: int, rows: int) -> int:   # binning for about one star width per pixel, at most MAX_EDGE
-        return max(1, int(round(max(psf_px, 2.0) / (width / cols))), int(math.ceil(max(cols, rows) / MAX_EDGE)))
-
-    try:
-        if Path(path).suffix.lower() in RAW_EXT:
-            # a half-size demosaic when the binning allows it (memory: review 2026-12-15)
-            gray = load_gray(Path(path), 2 if target(width, width) >= 2 else 1, crop=crop)
-            rgb = None
-        else:
-            from PIL import Image
-
-            with Image.open(path) as im:
-                cols, rows = im.size
-                k = target(cols, rows)
-                if k >= 2 and im.format == "JPEG":
-                    im.draft("RGB", (cols // k, rows // k))   # DCT scaling: never smaller than asked
-                rgb = np.asarray(im.convert("RGB"), dtype=np.float32)
-            gray = rgb.mean(axis=2)
-    except Exception:  # noqa: BLE001 - no glow evidence is a fallback, never an error (MemoryError included)
-        return None
     native = width / gray.shape[1]
-    b = target(gray.shape[1], gray.shape[0])
+    b = bin_factor(gray.shape[1], gray.shape[0], width, psf_px)
     h, w = (gray.shape[0] // b) * b, (gray.shape[1] // b) * b
     if h < 8 or w < 8:
         return None

@@ -1,13 +1,10 @@
 """Annotated overlay JPG: constellation stick figures, object circles and 'name score' labels."""
 from __future__ import annotations
 
-from pathlib import Path
-
 from PIL import Image, ImageDraw, ImageFont
 
 from . import labels as L
 from .tagpolicy import LEVEL_BODY
-from .imageio import load_rgb_preview
 
 COLORS = {"high": (60, 220, 90), "likely": (255, 180, 40), "candidate": (160, 160, 160)}
 LINE = (110, 170, 255)
@@ -118,9 +115,9 @@ def layout(objects, s: float, size, fs: int, measure_big, measure_small, scores:
     return marks, out
 
 
-def draw_overlay(src: Path, out: Path, width_full: int, objects, legend_lines: list[str], width: int = 3000,
-                 scores: bool = False, lines: bool = True) -> Path:
-    im = load_rgb_preview(src, width)
+def draw_objects(im: Image.Image, width_full: int, objects, legend_lines: list[str], scores: bool = False,
+                 lines: bool = True) -> None:
+    """Draw ``objects`` (coordinates of a frame ``width_full`` px wide) and the legend on the RGB image ``im``."""
     s = im.size[0] / width_full
     d = ImageDraw.Draw(im, "RGBA")
     fs = max(14, im.size[0] // 120)
@@ -162,9 +159,6 @@ def draw_overlay(src: Path, out: Path, width_full: int, objects, legend_lines: l
         elif t.startswith("candidate"):
             col = COLORS["candidate"]
         d.text((2 * pad, lbox[1] + pad + i * lh), t, fill=col, font=font)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    im.save(out, "JPEG", quality=88)
-    return out
 
 
 def _label(d: ImageDraw.ImageDraw, xy, text: str, font, col, size) -> None:

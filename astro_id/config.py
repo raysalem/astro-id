@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .tagpolicy import TagPolicy, make_policy
+from .core.observer import Site
+from .core.tagpolicy import TagPolicy, make_policy
 from .timeutil import DST_WORDS, dst_note, get_tz, localize, parse_offset, parse_tolerance
 
 log = logging.getLogger("astro_id")
@@ -29,14 +30,6 @@ STACK_MODES = ("representative", "all")
 SOLVE_SOURCES = ("jpg", "raw", "auto")
 DEFAULT_STACK_GAP_S = 120.0
 DEFAULT_STACK_TOL = 0.02  # max pointing change, as a fraction of the frame diagonal
-
-
-@dataclass
-class Site:
-    lat: float
-    lon: float
-    elev_m: float = 0.0
-    name: str | None = None
 
 
 @dataclass

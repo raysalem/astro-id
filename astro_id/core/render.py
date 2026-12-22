@@ -1,163 +1,30 @@
-"""Export: burn the sky labels a panel view shows into a JPG copy, from the stored annotations payload.
-
-No re-solve: everything comes from the payload (ANNOTATIONS.md v1) a solve already produced, filtered exactly as
-Facet's photo layer filters it for the same ``annotation_view`` (``settingsFromView`` + ``filterAnnotationItems``
-in Facet's ``features/photo-detail/annotations.ts``): group toggles, ``score >= slider`` (None = no score filter),
-each metric within its slider by the metric's direction, and members hidden while their group item shows unless
-``show_members`` (or, astro-id only, a label ``order`` ranks the member's group above the
-parent's). ``visible`` is ignored: exporting is the request to draw.
+"""Lay out and draw the sky labels a view shows, from an annotations payload (no re-solve): on a picture
+(:func:`render_image`) or as plain JSON for a page (:func:`screen_layout`). :mod:`.view` decides what shows.
 """
 from __future__ import annotations
 
-from pathlib import Path
+from PIL import Image, ImageDraw
 
-from PIL import ImageDraw
-
-from .imageio import load_rgb_preview
 from . import labels as L
 from .annotations import legend_no_grade
 from .overlay import ASTERISM_LINE, COLORS, LINE, _font, _label, legend_box, ring_obstacle
+from .view import GROUP_FIRST, _num, _rank, disc_losers, lines_anchor, settings, visible_items
 
 LIKELY, HIGH = 65, 80
-
-
-STAR_MAG_MAX = 6.5   # the faintest star a view may ask for (annotations.STAR_MAG_LIMIT)
-
-
-def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
-
-
-def settings(payload: dict, view: dict | None) -> dict:
-    """The payload's defaults with the view laid over them, key by key (out-of-range values clamped)."""
-    view = view if isinstance(view, dict) else {}
-    groups = {g["id"]: g.get("default") is not False for g in payload.get("groups") or [] if isinstance(g, dict)}
-    for gid in groups:
-        if isinstance((view.get("groups") or {}).get(gid), bool):
-            groups[gid] = view["groups"][gid]
-    sc = payload.get("score") if isinstance(payload.get("score"), dict) else None
-    score = None
-    if sc:
-        score = sc.get("default") if _num(sc.get("default")) else sc.get("min", 0)
-        if "score" in view and view["score"] is None:
-            score = None
-        elif _num(view.get("score")):
-            score = min(sc.get("max", 100), max(sc.get("min", 0), view["score"]))
-    metrics = {}
-    for m in payload.get("metrics") or []:
-        if not isinstance(m, dict) or "key" not in m:
-            continue
-        v = (view.get("metrics") or {}).get(m["key"])
-        metrics[m["key"]] = (min(m.get("max", v), max(m.get("min", v), v)) if _num(v)
-                             else m.get("default") if _num(m.get("default")) else m.get("max"))
-    # owner 2026-12-06: "Faintest star" (stars only; planets and deep-sky objects keep the metrics above)
-    star_mag = float(min(STAR_MAG_MAX, max(-2.0, view["star_mag"]))) if _num(view.get("star_mag")) else None
-    return {"groups": groups, "score": score, "metrics": metrics, "star_mag": star_mag,
-            "show_scores": view.get("show_scores") is True, "show_members": view.get("show_members") is True,
-            "order": label_order(payload, view.get("order"))}
-
-
-def default_order(payload: dict) -> list[str]:
-    """The payload's group ids in today's label order: planet, constellation, asterism, then the rest as listed."""
-    ids = [g["id"] for g in payload.get("groups") or [] if isinstance(g, dict) and isinstance(g.get("id"), str)]
-    first = [g for g in sorted(GROUP_FIRST, key=GROUP_FIRST.get) if g in ids]
-    return first + [g for g in ids if g not in first]
-
-
-def label_order(payload: dict, order) -> list[str] | None:
-    """The user's label priority (owner 2026-12-15, "M45 or collection of stars"): the view's ``order`` (known
-    group ids, first wins), then any group it leaves out in the default order. None when that equals the default:
-    None keeps today's placement exactly (no member or disc rule), so a view that never set an order is unchanged."""
-    if not isinstance(order, list):
-        return None
-    base = default_order(payload)
-    got: list[str] = []
-    for g in order:
-        if isinstance(g, str) and g in base and g not in got:
-            got.append(g)
-    got += [g for g in base if g not in got]
-    return None if got == base else got
-
-
-def _rank(order: list[str], group) -> int:
-    return order.index(group) if group in order else len(order)
-
-
-def visible_items(payload: dict, s: dict) -> list[dict]:
-    """The items Facet would draw for these settings."""
-    mdefs = [m for m in payload.get("metrics") or [] if isinstance(m, dict)]
-    out = []
-    for it in payload.get("items") or []:
-        if s["groups"].get(it.get("group")) is False:
-            continue
-        if s["score"] is not None and _num(it.get("score")) and it["score"] < s["score"]:
-            continue
-        if (s.get("star_mag") is not None and it.get("group") == "star"
-                and _num((it.get("values") or {}).get("mag")) and it["values"]["mag"] > s["star_mag"]):
-            continue
-        ok = True
-        for m in mdefs:
-            v, lim = (it.get("values") or {}).get(m["key"]), s["metrics"].get(m["key"])
-            if _num(v) and _num(lim) and (v < lim if m.get("direction") == "min" else v > lim):
-                ok = False
-                break
-        if ok:
-            out.append(it)
-    if s["show_members"]:
-        return out
-    shown = {it.get("id"): it.get("group") for it in out}
-    order = s.get("order")
-    # a member hides while its group item shows, unless the user ranked the member's group above the parent's
-    return [it for it in out if not it.get("member_of") or it["member_of"] not in shown
-            or (order and _rank(order, it.get("group")) < _rank(order, shown[it["member_of"]]))]
 
 
 def _tier(score) -> str:
     return "high" if (score or 0) >= HIGH else "likely" if (score or 0) >= LIKELY else "candidate"
 
 
-GROUP_FIRST = {"planet": 0, "constellation": 1, "asterism": 2}
-
-
 def item_marker_r(it: dict, floor: float) -> float:
     return max(float(it.get("r") or 0), floor)
-
-
-def lines_anchor(it: dict):
-    """(anchor, other points along the figure) for a ``lines`` item, in payload pixels."""
-    segs = it.get("segments") or []
-    at = it.get("label_at")
-    if not at:
-        if not segs:
-            return None, []
-        (x1, y1), (x2, y2) = segs[0]
-        at = [(x1 + x2) / 2, (y1 + y2) / 2]
-    pts = sorted({(float(p[0]), float(p[1])) for sg in segs for p in sg})
-    return (float(at[0]), float(at[1])), pts
-
-
-def disc_losers(items: list[dict], order: list[str]) -> set[int]:
-    """Indexes of items whose label the disc rule hides: for each catalog circle and each other point or circle
-    whose centre lies inside it, the one whose group ranks lower in ``order`` loses its label (M45 or its stars).
-    Pairwise, so the result does not depend on placement order; lines items take no part; same-rank pairs keep
-    both."""
-    pts = [(n, float(it["x"]), float(it["y"]), _rank(order, it.get("group"))) for n, it in enumerate(items)
-           if it.get("shape") != "lines" and _num(it.get("x")) and _num(it.get("y"))]
-    out: set[int] = set()
-    for a, ax, ay, ar in pts:
-        it = items[a]
-        if it.get("shape") != "circle" or not _num(it.get("r")) or it["r"] <= 0:
-            continue
-        for b, bx, by, br in pts:
-            if b != a and br != ar and (bx - ax) ** 2 + (by - ay) ** 2 <= float(it["r"]) ** 2:
-                out.add(a if ar > br else b)
-    return out
 
 
 def layout_items(items: list[dict], s: float, size, fs: float, measure_big, measure_small, text,
                  marker_floor: float | None = None, taken: list | None = None, obstacles: list | None = None,
                  order: list[str] | None = None):
-    """Marks and placed labels for payload items drawn at scale ``s`` (see :func:`astro_id.overlay.layout`).
+    """Marks and placed labels for payload items drawn at scale ``s`` (see :func:`.overlay.layout`).
     ``text(item, upper)`` gives the label text. ``order``: the user's label priority (:func:`label_order`; None =
     the default ranks); with it, labels place in that group order and the disc rule (:func:`disc_losers`) hides
     the losers' labels (markers stay). Returns (marks [(x, y, r, colour)], [(Placement, font, colour)])."""
@@ -207,13 +74,11 @@ def screen_layout(payload: dict, view: dict | None, width: int, *, lines: bool =
     """What the standalone viewer draws over a photo shown ``width`` CSS pixels wide, from the stored payload.
 
     The same filter (:func:`settings`, :func:`visible_items`) and the same collision pass (:func:`layout_items`,
-    :mod:`astro_id.labels`) as :func:`render`, at screen scale and screen font size, so labels never overlap at the
+    :mod:`.labels`) as :func:`render_image`, at screen scale and screen font size, so labels never overlap at the
     size they are seen and the viewer places names as Export does. Plain JSON: ``w``/``h`` (the drawing size),
     ``lines`` (``[{kind, segs: [[x1, y1, x2, y2], ...]}]``, empty when ``lines`` is off), ``marks``
     (``[{x, y, r, tier}]``), ``labels`` (``[{text, x, y, w, h, size, tier}]``, ``x``/``y`` = the box's top left) and
     ``shown`` (how many items pass the filter)."""
-    from PIL import Image
-
     img = payload.get("image") if isinstance(payload.get("image"), dict) else {}
     pw, ph = float(img.get("width") or 0), float(img.get("height") or 0)
     width = int(min(max(int(width or 0), 50), SCREEN_MAX_W))
@@ -257,13 +122,12 @@ def screen_layout(payload: dict, view: dict | None, width: int, *, lines: bool =
             "shown": len(items)}
 
 
-def render(src: Path, out: Path, payload: dict, view: dict | None = None, *, lines: bool = True,
-           scores: bool = False, legend: bool = True, width: int = 3000) -> dict:
-    """Draw what ``view`` shows of ``payload`` on a copy of ``src``; returns {"out", "items"}.
+def render_image(im: Image.Image, payload: dict, view: dict | None = None, *, lines: bool = True,
+                 scores: bool = False, legend: bool = True) -> int:
+    """Draw what ``view`` shows of ``payload`` on the RGB image ``im``; returns the number of items shown.
 
     ``lines``: constellation / asterism stick figures; ``scores``: the confidence after each name; ``legend``: an
     info box with the payload's legend line (date, time, solver, stars; the solve grade is left out)."""
-    im = load_rgb_preview(Path(src), width)
     pw = (payload.get("image") or {}).get("width") or im.size[0]
     s = im.size[0] / float(pw)
     d = ImageDraw.Draw(im, "RGBA")
@@ -306,7 +170,4 @@ def render(src: Path, out: Path, payload: dict, view: dict | None = None, *, lin
         for i, t in enumerate(entries):
             c = COLORS.get(t.split(" ", 1)[0], (230, 230, 230))
             d.text((2 * pad, lbox[1] + pad + i * lh), t, fill=c, font=font)
-    out = Path(out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    im.save(out, "JPEG", quality=90)
-    return {"out": str(out).replace("\\", "/"), "items": len(items)}
+    return len(items)

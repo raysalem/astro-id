@@ -1,6 +1,6 @@
 """Plate solving: ASTAP on a central crop, then a full-frame TAN-SIP refit against Hipparcos.
 
-Fallback (only when ASTAP fails and ASTROMETRY_API_KEY is set): nova.astrometry.net.
+Everything here works on pixels in memory; when ASTAP fails, a caller's ``fallback`` may supply a solution.
 """
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ import shutil
 import subprocess
 import tempfile
 import time
-import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,7 +18,7 @@ import numpy as np
 from astropy.coordinates import SkyCoord
 import astropy.units as u
 from astropy.io import fits
-from astropy.wcs import WCS, FITSFixedWarning
+from astropy.wcs import WCS
 from astropy.wcs.utils import fit_wcs_from_points
 from PIL import Image
 from scipy.spatial import cKDTree
@@ -29,7 +28,6 @@ from . import data
 from .stars import Detections, detect, detect_bg, fwhm_estimate, refine, smoothed_noise
 
 log = logging.getLogger("astro_id")
-warnings.simplefilter("ignore", FITSFixedWarning)
 
 REDUCE = 2  # large frames: detection / crop work happens on a 1/2-scale image
 REDUCE_MIN_EDGE = 6000  # ... only when the long edge is at least this (so the work image keeps >= 3000 px);
@@ -439,75 +437,6 @@ def solve_with_astap(gray, scale_full, full_w, full_h, attempts_log: list[str],
                 sub = _wcs_from_header_dict(h, img.shape[1], img.shape[0])
                 return wcs_to_full(sub, img.shape[1], img.shape[0], to_full)
     return None
-
-
-# ---------------------------------------------------------------- astrometry.net fallback
-NOVA = "https://nova.astrometry.net/api"
-
-
-def solve_with_astrometry_net(gray, full_w, full_h, api_key: str, attempts_log: list[str],
-                              scale_full: float | None = None, timeout_s: int = 600) -> list[WCS]:
-    """Upload a downscaled JPG privately; return candidate full-res WCSs (both row conventions)."""
-    import io
-    import json
-
-    import requests
-
-    rh, rw = gray.shape
-    width = min(2000, rw)
-    k = rw / width
-    img = Image.fromarray(np.clip(gray, 0, 255).astype(np.uint8)).resize((width, round(rh / k)), Image.BOX)
-    buf = io.BytesIO()
-    img.save(buf, "JPEG", quality=92)
-    try:
-        r = requests.post(f"{NOVA}/login", data={"request-json": json.dumps({"apikey": api_key})}, timeout=60)
-        session = r.json().get("session")
-        if not session:
-            attempts_log.append("astrometry.net: login failed")
-            return []
-        args = {"session": session, "publicly_visible": "n", "allow_commercial_use": "n",
-                "allow_modifications": "n"}
-        if scale_full:
-            sc = scale_full * 3600 * full_w / width
-            args.update({"scale_units": "arcsecperpix", "scale_type": "ev", "scale_est": sc, "scale_err": 20})
-        r = requests.post(f"{NOVA}/upload", files={"file": ("frame.jpg", buf.getvalue(), "image/jpeg")},
-                          data={"request-json": json.dumps(args)}, timeout=120)
-        subid = r.json().get("subid")
-        t0 = time.time()
-        job = None
-        while time.time() - t0 < timeout_s:
-            time.sleep(5)
-            s = requests.get(f"{NOVA}/submissions/{subid}", timeout=60).json()
-            jobs = [j for j in (s.get("jobs") or []) if j]
-            if jobs:
-                job = jobs[0]
-                st = requests.get(f"{NOVA}/jobs/{job}", timeout=60).json().get("status")
-                if st == "success":
-                    break
-                if st == "failure":
-                    attempts_log.append("astrometry.net: job failed")
-                    return []
-        else:
-            attempts_log.append("astrometry.net: timeout")
-            return []
-        wr = requests.get(f"https://nova.astrometry.net/wcs_file/{job}", timeout=60)
-        hdr = fits.Header.fromstring(wr.content.decode("ascii", errors="replace"))
-    except Exception as exc:  # network, JSON, ...
-        attempts_log.append(f"astrometry.net: {type(exc).__name__}")
-        return []
-    sub = WCS(hdr, naxis=2)
-    sub = sub.celestial if sub.has_celestial else sub
-    nx, ny = img.size
-    attempts_log.append("astrometry.net: ok")
-    sx, sy = full_w / nx, full_h / ny
-
-    def top_down(uu, vv):
-        return (np.asarray(uu) + 0.5) * sx - 0.5, (np.asarray(vv) + 0.5) * sy - 0.5
-
-    def bottom_up(uu, vv):
-        return (np.asarray(uu) + 0.5) * sx - 0.5, (ny - 1 - np.asarray(vv) + 0.5) * sy - 0.5
-
-    return [wcs_to_full(sub, nx, ny, top_down), wcs_to_full(sub, nx, ny, bottom_up)]
 
 
 # ---------------------------------------------------------------- refit
@@ -957,7 +886,7 @@ def limiting_mag_from_zero_point(det: Detections | None, match_xy: np.ndarray,
 
 
 # ---------------------------------------------------------------- solve modes
-SOLVE_MODES = ("full", "fast", "coarse_fine")  # see solve_image and docs/plans/2026-12-15-coarse-fine.md
+SOLVE_MODES = ("full", "fast", "coarse_fine")  # see solve_gray and docs/plans/2026-12-15-coarse-fine.md
 FAST_BIN = 2         # fast: the whole solve on a FAST_BIN x FAST_BIN binned work image
 CF_BIN = 2           # coarse-to-fine: the coarse pass (detection, ASTAP, crude fit) on a CF_BIN x CF_BIN binned copy
 CF_MIN_EDGE = 1500   # fast / coarse-to-fine only when the binned long edge keeps at least this many px
@@ -1087,17 +1016,14 @@ def solve_coarse_fine(gray: np.ndarray, exif, reduce: int, epoch: float, attempt
 
 
 # ---------------------------------------------------------------- main entry
-def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026.0, source: Path | None = None,
-                raw_crop: tuple[int, int, int, int] | None = None, mode: str = "full") -> Solution:
-    """Solve ``path`` (whose EXIF/size ``exif`` describes). ``source`` (a RAW twin) supplies the pixels
-    instead, cropped by ``raw_crop`` = (left, top, width, height) to the frame of ``path``, so every
-    coordinate stays in ``path``'s pixel space. ``mode``: ``SOLVE_MODES`` (full resolution, fast, coarse-to-fine)."""
-    from .imageio import load_gray
-
+def solve_gray(gray: np.ndarray, exif, reduce: int, epoch: float = 2026.0, mode: str = "full",
+               fallback=None) -> Solution:
+    """Solve the frame ``exif`` describes (``width``, ``height``, ``focal_mm``, ``focal35_mm``) from its grayscale
+    pixels ``gray``, already downscaled by ``reduce`` (``reduce_for``); every coordinate is in full-size pixels.
+    ``mode``: ``SOLVE_MODES`` (full resolution, fast, coarse-to-fine). ``fallback(gray, full_w, full_h, attempts,
+    scale_deg)``, called when ASTAP finds nothing, returns more candidates: [(solver name, full-size WCS)]."""
     attempts: list[str] = []
     full_w, full_h = exif.width, exif.height
-    reduce = reduce_for(full_w, full_h)
-    gray = load_gray(source or path, reduce, crop=raw_crop)
     if mode == "coarse_fine":
         sol = solve_coarse_fine(gray, exif, reduce, epoch, attempts)
         if sol is not None:
@@ -1134,12 +1060,8 @@ def solve_image(path: Path, exif, use_fallback: bool = True, epoch: float = 2026
     w0 = solve_with_astap(gray, scale, full_w, full_h, attempts, det_r, sol.trail)
     if w0 is not None:
         candidates.append(("astap", w0))
-    else:
-        key = os.environ.get("ASTROMETRY_API_KEY")
-        if use_fallback and key:
-            candidates += [("astrometry.net", c) for c in solve_with_astrometry_net(gray, full_w, full_h, key, attempts, scale)]
-        elif use_fallback:
-            attempts.append("astrometry.net: skipped (no ASTROMETRY_API_KEY)")
+    elif fallback is not None:
+        candidates += fallback(gray, full_w, full_h, attempts, scale)
     if not candidates:
         if not find_astap()[0]:
             sol.error = "no plate solution (ASTAP not installed)"

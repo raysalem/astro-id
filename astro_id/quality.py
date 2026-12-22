@@ -30,7 +30,7 @@ from pathlib import Path
 import numpy as np
 from scipy import ndimage as ndi
 
-from .stars import detect
+from .core.stars import detect
 
 log = logging.getLogger("astro_id")
 
@@ -306,7 +306,7 @@ def measure_arrays(gray: np.ndarray, full: np.ndarray | None, scale_arcsec: floa
 def frame_quality(path: Path, scale_arcsec: float | None = None, matched: int | None = None) -> dict | None:
     """Quality metrics of one frame (``path`` is the Facet photo). None when the image cannot be read."""
     from .imageio import load_gray
-    from .solve import reduce_for
+    from .core.solve import reduce_for
 
     try:
         full = _load_full(path)

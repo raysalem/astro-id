@@ -5,6 +5,8 @@ import re
 from datetime import datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .core.observer import window  # noqa: F401  (old path)
+
 _OFFSET_RE = re.compile(
     r"^\s*(?P<sign>[+-])?\s*(?:(?P<d>\d+(?:\.\d+)?)\s*d)?\s*(?:(?P<h>\d+(?:\.\d+)?)\s*h)?\s*"
     r"(?:(?P<m>\d+(?:\.\d+)?)\s*m(?:in)?)?\s*(?:(?P<s>\d+(?:\.\d+)?)\s*s)?\s*$",
@@ -123,14 +125,6 @@ def true_time(exif_dt: datetime, offset: timedelta, tz_name: str | None, exif_ut
     if exif_utc_offset is not None and not tz_set:
         return naive.replace(tzinfo=timezone(exif_utc_offset))
     return localize(naive, get_tz(tz_name))
-
-
-def window(t: datetime, tol_min: float, steps: int = 5) -> list[datetime]:
-    """Evenly spaced samples over [t - tol, t + tol] (always includes the ends and t)."""
-    if tol_min <= 0:
-        return [t]
-    n = max(3, steps | 1)
-    return [t + timedelta(minutes=tol_min * (2 * i / (n - 1) - 1)) for i in range(n)]
 
 
 def iso(t: datetime | None) -> str | None:
