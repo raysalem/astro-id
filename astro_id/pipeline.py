@@ -17,6 +17,7 @@ from .core.annotations import build_annotations, legend_text
 from .overlay import draw_overlay
 from .solve import solve_image
 from . import capture as capturemod
+from .capture import is_edit_time, time_line
 from .timeutil import format_offset, iso, true_time
 
 log = logging.getLogger("astro_id")
@@ -84,12 +85,17 @@ WARN_SKY_BELOW = ("this frame's sky was below the horizon at the recorded time (
 _warned: set[str] = set()   # each distinct message is logged once per run; every frame still carries it
 
 
-def planet_fit_warning(body: str, delta_min: float, applied: bool = False) -> str:
+def planet_fit_warning(body: str, delta_min: float, applied: bool = False, edited: bool = False) -> str:
     """Plain words for a planet that sits where it was at another time than the photo's clock says.
 
-    ``applied``: the planet was placed on its disc and the other moving bodies use the fitted time."""
+    ``applied``: the planet was placed on its disc and the other moving bodies use the fitted time. ``edited``: the photo
+    has only the time its file was last changed, so this says nothing about the camera clock."""
     span = abs(delta_min)
     amount = f"about {round(span / 60)} h" if span >= 90 else f"about {round(span)} min"
+    if edited:
+        return (f"the photo has no capture time; {body} shows it was taken {amount} {'before' if delta_min < 0 else 'after'} the "
+                "time its file was last changed" + (" (the other planets and the Moon use that time)" if applied else "")
+                + "; set the photo's time to make it exact")
     if applied:
         return (f"{body} was placed on its disc in the photo: the camera clock or its time zone looks {amount} off "
                 f"(the other planets and the Moon use that time too); set the clock offset in 1. Folder info (Time) to make it exact")
@@ -197,14 +203,14 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
         if ident.best_fit_time and fr["true_time"] and fr["time_source"] != "sky":  # a sky date is not the clock
             fr["best_fit_delta_min"] = round((ident.best_fit_time - t_true).total_seconds() / 60, 1)
         fr["time_flag"] = ident.time_flag
+        edited = is_edit_time(fr)
         pf = ident.planet_fit
         if pf is not None and fr["true_time"]:
             fr["planet_fit"] = {"body": pf.body, "best_fit_time": iso(pf.best_fit_time.astimezone(t_true.tzinfo)),
                                 "delta_min": pf.delta_min, "uncertainty_min": pf.uncertainty_min,
                                 "outside": bool(pf.outside), "clear": bool(pf.clear), "applied": bool(pf.applied)}
             if pf.outside:
-                _warn(fr, planet_fit_warning(pf.body, pf.delta_min, pf.applied))
-        edited = getattr(fc, "clock_note", None) == "edit_time"     # an edit time says nothing about the camera clock
+                _warn(fr, planet_fit_warning(pf.body, pf.delta_min, pf.applied, edited))
         if ident.sky and ident.sky["below_horizon"] and not edited:
             fr["time_hint"] = {"code": "sky_below_horizon", "time": iso(t_true),
                                "field_alt_deg": ident.sky["field_alt_deg"],
@@ -217,7 +223,7 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
             out = od / f"{path.stem}_astro.jpg"
             legend = [
                 path.name,
-                f"time {fr['true_time']} +/- {fr['time_tolerance_min']} min ({fr['time_source']})",
+                time_line(fr),
                 f"solve {sol.solver} grade {sol.grade}: {sol.matched} stars, rms {sol.rms_px} px",
             ]
             if fr["best_fit_time"]:
@@ -402,7 +408,7 @@ def process_copy(path: Path, rep_fr: dict, rep_sol, rep_ident: Identification, m
     fr = empty_frame(path)
     rows: list[dict] = []
     try:
-        _frame_time(path, fr, offset_flag, tol_flag, site_flag, None, tz_flag, policy_flags)
+        fc, exif, t_true = _frame_time(path, fr, offset_flag, tol_flag, site_flag, None, tz_flag, policy_flags)
         objs = map_objects(rep_ident.objects, m, rep_sol.width, rep_sol.height)
         cx, cy = m.inverse([(rep_sol.width - 1) / 2], [(rep_sol.height - 1) / 2])
         c = rep_sol.wcs.pixel_to_world(float(cx[0]), float(cy[0]))
@@ -415,21 +421,23 @@ def process_copy(path: Path, rep_fr: dict, rep_sol, rep_ident: Identification, m
         _quality(path, fr, _center_scale_deg(rep_sol), int(m.pairs), quality)
         log.info("%s: stack-copy of %s (shift %.2f deg, %d pairs)", path.name, Path(rep_fr["file"]).name,
                  m.offset_deg, m.pairs)
-        from .steps import step
+        from .steps import step, time_steps
 
         fr["steps"] = [step("solve", f"Same sky as {Path(rep_fr['file']).name}: matched {int(m.pairs)} stars to it "
                                      f"(shift {m.offset_deg:.2f} deg, fit error {m.rms_px:.2f} px) and reused its "
                                      "solution", stack_of=Path(rep_fr["file"]).name, pairs=int(m.pairs),
                             shift_deg=round(float(m.offset_deg), 3), rms_px=round(float(m.rms_px), 2))]
         fr["steps"][0]["level"] = "ok"
+        if is_edit_time(fr):
+            fr["steps"] += [s | {"level": "note"} for s in time_steps(fc, exif, t_true)]
         _explain(fr)
         fr["annotations"] = _annotations(objs, rep_sol, rep_sol.width, rep_sol.height, legend_text(
-            _parse_iso(fr["true_time"]), fr["time_tolerance_min"], "stack-copy", rep_fr["grade"], int(m.pairs)),
+            None if is_edit_time(fr) else _parse_iso(fr["true_time"]), fr["time_tolerance_min"], "stack-copy", rep_fr["grade"], int(m.pairs)),
             xform=m.apply)
         if make_overlay:
             od = overlay_dir or default_overlay_dir(path.parent)
             out = od / f"{path.stem}_astro.jpg"
-            legend = [path.name, f"time {fr['true_time']} +/- {fr['time_tolerance_min']} min ({fr['time_source']})",
+            legend = [path.name, time_line(fr),
                       f"stack-copy of {Path(rep_fr['file']).name}: shift {m.offset_deg:.2f} deg, {m.pairs} stars matched"]
             draw_overlay(path, out, rep_sol.width, objs, legend, scores=overlay_scores, lines=overlay_lines)
             fr["overlay"] = posix(out)

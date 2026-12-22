@@ -37,6 +37,8 @@ A program that patches `solve.run_astap` calls it with the old arguments: new on
 - Attempt 3 (2026-12-21, cf3b09b): pass.
 - Page test (2026-12-21, cff150a, headless browser, 7 photos): all steps pass. It found the edit time shown as the photo's time in the list, the viewer header, the info line and the label legend, and a "clock is wrong" banner for it: fixed (#15).
 
+- Attempt 4 (2026-12-21, 9d027e6): changes needed. A planet fit still blamed the camera clock, a sky-dated photo contradicted itself, labeled and stack copies and the sort still used the edit time. Plan changed: one rule (`capture.is_edit_time`) instead of a check in each place; all readers of a frame's time were listed and moved to it.
+
 ## Open for the next dev
 - Seen in the page test, older than this change: "photos from 2 nights" counts nights from the uncorrected camera clock; "open in another tab" stays up after the tab works again; a black photo shows three different star counts (list, Solver notes, Culling).
 - Only one Hipparcos address works (Harvard); the original at CDS answers 404 since 2026-12.

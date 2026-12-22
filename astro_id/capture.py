@@ -16,6 +16,22 @@ from datetime import datetime, timezone
 CONFIRMED_SOURCES = ("config", "facet")   # identify's trusted clock (a set time, or camera time + a stated offset)
 
 
+def is_edit_time(fr: dict) -> bool:
+    """The one rule (0.15.0, #15): this frame's time is only when its file was last changed. No output may show it as the
+    photo's time or judge the camera clock by it. A date from the sky or set by the user is a real time. ``fr``: a frame
+    result, or its saved calibration (which has the steps, not ``clock``)."""
+    return fr.get("time_source") == "exif" and (
+        (fr.get("clock") or {}).get("note") == "edit_time"
+        or any((s.get("data") or {}).get("clock_note") == "edit_time" for s in fr.get("steps") or [] if isinstance(s, dict)))
+
+
+def time_line(fr: dict) -> str:
+    """The time line drawn on a labeled copy."""
+    if is_edit_time(fr):
+        return "time not in the photo"
+    return f"time {fr['true_time']} +/- {fr['time_tolerance_min']} min ({fr['time_source']})"
+
+
 def base(fc, exif) -> dict:
     """What the frame's time and site setup says before solving (``pipeline._frame_time``)."""
     raw = getattr(exif, "datetime_original", None)

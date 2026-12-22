@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from astro_id import capture, photoinfo, pipeline, session
+from astro_id import capture, photoinfo, pipeline, session, steps
 from astro_id import moon as M
 from astro_id.facet.serve import _fit_frames
 from astro_id.imageio import read_exif
@@ -103,6 +103,55 @@ def test_the_photo_list_says_so(night, monkeypatch, tmp_path_factory):
     src.allow_root(str(night))
     rows = [src.photo(str(p)) for p in (a, b, a)]       # the third answer comes from the cache
     assert [r["edit_time"] for r in rows] == [True, False, True]
+
+
+def solved(source="exif", note="edit_time", **over):
+    return {"solved": True, "solver": "astap", "grade": "A", "stars": 99, "time_source": source, "clock": {"note": note},
+            "true_time": "2026-08-12T23:00:00-07:00", "time_tolerance_min": 15, "warnings": [],
+            "objects": [{"name": "Orion", "kind": "constellation", "confidence": 90}],
+            "steps": [{"stage": "time", "text": "t", "data": {"time_source": source, "clock_note": note}}], **over}
+
+
+@pytest.mark.parametrize("applied", [True, False])
+def test_a_planet_that_fits_another_time_says_nothing_about_the_clock(applied):
+    pf = {"body": "Jupiter", "delta_min": 2880.0, "uncertainty_min": 20, "clear": True, "outside": True, "applied": applied}
+    said = steps.explain(solved(planet_fit=pf))
+    assert said["cause_code"] == "edit_time" and "last changed" in said["cause"]
+    text = json.dumps(said) + pipeline.planet_fit_warning("Jupiter", 2880.0, applied, edited=True)
+    assert "clock" not in text and "offset" not in text
+
+
+def test_a_date_from_the_sky_or_the_user_is_a_real_time():
+    for source in ("sky", "facet", "config"):
+        fr = solved(source)
+        assert not capture.is_edit_time(fr) and "2026-08-12" in capture.time_line(fr)
+        assert steps.explain(fr)["cause_code"] != "edit_time"
+    assert not capture.is_edit_time(solved(note=None, steps=[]))
+    cal = solved()
+    del cal["clock"]                                       # what is saved beside the photo has the steps only
+    assert capture.is_edit_time(cal) and "2026" not in capture.time_line(cal)
+
+
+@pytest.mark.parametrize("taken", [True, False])
+def test_a_labeled_stack_copy_does_not_show_it_either(night, monkeypatch, taken):
+    from astro_id import stack
+
+    drawn = []
+    p = shot(night / "copy.jpg", taken=taken)
+    m = SimpleNamespace(inverse=lambda x, y: (x, y), apply=lambda x, y: (x, y), rms_px=1.0, pairs=40, offset_deg=0.1)
+    from astropy.wcs import WCS
+    w = WCS(naxis=2)
+    w.wcs.ctype, w.wcs.crpix, w.wcs.crval, w.wcs.cdelt = ["RA---TAN", "DEC--TAN"], [16, 12], [80, 5], [-0.1, 0.1]
+    sol = SimpleNamespace(wcs=w, width=32, height=24, solver="astap", grade="A")
+    monkeypatch.setattr(stack, "map_objects", lambda *a: [])
+    monkeypatch.setattr(pipeline, "_quality", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline, "draw_overlay", lambda path, out, width, objs, legend, **k: drawn.append(legend))
+    rep = {"file": str(night / "a.jpg"), "grade": "A", "fov_deg": [3.2, 2.4]}
+    fr, _ = pipeline.process_copy(p, rep, sol, SimpleNamespace(objects=[]), m, None, None, None, night / "out", True)
+    assert fr["solved"], fr["error"]
+    shown = json.dumps([drawn, fr["annotations"]["legend"]])
+    assert ("2024-06" in shown) is taken, shown
+    assert capture.is_edit_time({**fr, "clock": None}) is not taken
 
 
 @pytest.mark.parametrize("taken", [True, False])

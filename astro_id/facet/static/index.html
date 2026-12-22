@@ -2377,7 +2377,7 @@ function drawCutHeads() {   // the count columns say their cut: a note above the
  * on a column header sorts by it, a second click reverses, a third goes back to the folder order. */
 let rowSort = {key: null, dir: 1};
 const SORT_KEYS = {
-  photo: (p) => (p.filename || base(p.path)).toLowerCase(), time: (p) => p.date_taken || "",
+  photo: (p) => (p.filename || base(p.path)).toLowerCase(), time: (p) => p.edit_time ? null : p.date_taken || "",
   exp: (p) => p.exposure_s ?? null, iso: (p) => p.iso ?? null, lens: (p) => p.focal_mm ?? null,
   solved: (p, i) => !i || i.wait ? null : i.status === "failed" ? 0 : 1,
   objects: (p, i) => i && i.found != null ? i.found : null,

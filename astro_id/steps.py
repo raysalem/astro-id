@@ -14,6 +14,8 @@ from datetime import datetime
 
 import numpy as np
 
+from .capture import is_edit_time
+
 log = logging.getLogger("astro_id")
 
 STAGES = ("detect", "solve", "time", "site", "correct", "limit")
@@ -223,7 +225,8 @@ def correct_steps(ident, t_true: datetime | None, time_source: str, edited: bool
                if pf.pred_x is not None else None)
         data["offset_px"] = _r(off)
         h = pf.delta_min / 60
-        clock = f"clock about {h:+.1f} h" if abs(h) >= 1 else f"clock about {pf.delta_min:+.0f} min"
+        clock = f"about {h:+.1f} h" if abs(h) >= 1 else f"about {pf.delta_min:+.0f} min"
+        clock = f"taken {clock} from the time the file was last changed" if edited else f"clock {clock}"
         head = f"{pf.body} was {off:.0f} px off its disc: {clock} (+/- {pf.uncertainty_min:g} min)"
         if pf.applied:
             text = f"{head}; placed {pf.body} on its disc and timed the Moon and planets from it"
@@ -585,8 +588,13 @@ def explain(d: dict, current_version: str | None = None) -> dict:
         moon_off = bool(d.get("time_flag")) or any((s.get("data") or {}).get("time_flag") for s in steps)
         date_s = next((s for s in steps if "accepted" in (s.get("data") or {})), None)
         nobj = ld.get("objects") or 0
-        edited = any((s.get("data") or {}).get("clock_note") == "edit_time" for s in steps)
-        if edited and named and not pf.get("applied"):
+        edited = is_edit_time(d)
+        if edited and pf.get("applied"):
+            code = "edit_time"
+            cause = (f"The photo has no capture time; astro-id placed {pf.get('body') or 'a planet'} on its disc and used the "
+                     f"time that fits it, {_hours(pf.get('delta_min'))} from when the file was last changed.")
+            nxt = SET_TIME
+        elif edited and named:
             code = "edit_time"
             cause = ("The photo has no capture time, only the time its file was last changed, so the Sun, Moon and "
                      "planets are held (not tagged).")
