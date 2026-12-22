@@ -1,6 +1,6 @@
 # Plan: the open GitHub issues (#3 to #17)
 
-Goal: fix the 15 issues opened on 2026-12-21. Branch: `github-issues` (from `dev` with `shared-core` merged, 6c7a915). Planner: Claude. Started 2026-12-21. Status: in progress.
+Goal: fix the 15 issues opened on 2026-12-21. Branch: `github-issues` (from `dev` with `shared-core` merged, 6c7a915). Planner: Claude. Started 2026-12-21. Status: done, waiting for the owner's test. Not pushed.
 
 ## Big picture
 1. Project: astro-id, plate solving and naming of sky photos.
@@ -16,14 +16,14 @@ A program that patches `solve.run_astap` calls it with the old arguments: new on
 ## Subtasks (owner: Claude)
 | # | Issue | Change | Status | Review |
 |---|---|---|---|---|
-| 1 | #7, #16 | `core.image.open_image` (size limit lifted only while opening), `eight_bit` for 16-bit, 32-bit and float files | done, in review | |
-| 2 | #9, #11 | coordinates are the stored pixels; RAW decoded unrotated; drawn copies, the payload for Facet and the Moon's "up" are turned | done, in review | |
-| 3 | #15 | a time from EXIF tag 306 is unconfirmed | done, in review | |
-| 4 | #3, #10 | working address first; checked, uniquely named downloads; a damaged file is fetched again | done, in review | |
-| 5 | #5, #13 | `ASTRO_ID_OFFLINE` / `--offline`; the library uploads only when asked | done, in review | |
-| 6 | #4, #6, #8, #12 | time limit, cancel, start position, bytes; black photos stop early; chance test on wide fields; plain temp path and exit codes | done, in review | |
-| 7 | #14 | the worker watches its keeper | done, in review | |
-| 8 | #17 | `--site -33.8,151` | done, in review | |
+| 1 | #7, #16 | `core.image.open_image` (size limit lifted only while opening), `eight_bit` for 16-bit, 32-bit and float files | done | pass, attempt 3 |
+| 2 | #9, #11 | coordinates are the stored pixels; RAW decoded unrotated; drawn copies, the payload for Facet and the Moon's "up" are turned | done | pass, attempt 3 |
+| 3 | #15 | a time from EXIF tag 306 is unconfirmed | done | pass, attempt 3 |
+| 4 | #3, #10 | working address first; checked, uniquely named downloads; a damaged file is fetched again | done | pass, attempt 3 |
+| 5 | #5, #13 | `ASTRO_ID_OFFLINE` / `--offline`; the library uploads only when asked | done | pass, attempt 3 |
+| 6 | #4, #6, #8, #12 | time limit, cancel, start position, bytes; black photos stop early; chance test on wide fields; plain temp path and exit codes | done | pass, attempt 3 |
+| 7 | #14 | the worker watches its keeper | done | pass, attempt 3 |
+| 8 | #17 | `--site -33.8,151` | done | pass, attempt 3 |
 
 ## Decisions
 - #8: a chance test and no cap on the fit error. Measured on 5 example and 9 gold photos: 53 random plates that passed before score 10^-2.7 at best; correct plates score 10^-5.8 to 10^-300. A correct gold plate has a fit error of 9.5 px, inside the 8 to 20 px of the wrong ones, so a cap would cost a correct result. Limit: 10^-5.
@@ -34,6 +34,7 @@ A program that patches `solve.run_astap` calls it with the old arguments: new on
 ## Review of the whole change
 - Attempt 1 (2026-12-21, two independent reviewers): changes needed. Edit time still used as the camera's time on the page (#15), cached thumbnails of portrait RAW files (#9), noisy black frames (#6), time limit during an upload (#4). All fixed, with tests. The chance limit keeps its small margin (10^-5 against 10^-5.8): a right plate just below it goes on to the narrow-field check.
 - Attempt 2 (2026-12-21): changes needed. `App.photo_row` dropped `edit_time`, so the page never saw it (#15): fixed, tested over HTTP. The dark-photo rule was not in DETAILS: added. Black frames with noise cut off below zero can still reach ASTAP: kept as a known limit (DETAILS, Gotchas).
+- Attempt 3 (2026-12-21, cf3b09b): pass.
 
 ## Open for the next dev
 - Only one Hipparcos address works (Harvard); the original at CDS answers 404 since 2026-12.
