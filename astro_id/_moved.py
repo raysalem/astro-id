@@ -36,11 +36,14 @@ class _Forwarder(ModuleType):
         return [] if name in _own(self) else [m for m in _own(self)["_targets"] if name in vars(m)]
 
     def __setattr__(self, name, value):
-        for m in self._holders(name) or [super()]:
+        for m in _own(self)["_deleted"].pop(name, None) or self._holders(name) or [super()]:
             m.__setattr__(name, value)
 
     def __delattr__(self, name):
-        for m in self._holders(name) or [super()]:
+        holders = self._holders(name)
+        if holders:
+            _own(self)["_deleted"][name] = holders      # where it goes when it is set again
+        for m in holders or [super()]:
             m.__delattr__(name)
 
     def __dir__(self):
@@ -50,5 +53,5 @@ class _Forwarder(ModuleType):
 def forward(name: str, *targets: ModuleType) -> None:
     """Make the module ``name`` (the caller) stand for ``targets``; what it defines itself stays its own."""
     me = sys.modules[name]
-    me._targets = targets
+    me._targets, me._deleted = targets, {}
     me.__class__ = _Forwarder
