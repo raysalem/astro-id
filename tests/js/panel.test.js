@@ -825,6 +825,8 @@ test("info box: lines from a saved calibration, its debug tiers and the photo; r
     ["plate", "RA 3h 47m · Dec +24° 07′ · 20.5° × 13.7°"], ["check", "Plate accuracy good: 120 stars, fit 0.61 px"], ["camera", "24 mm · f/2.8 · ISO 3200 · 15 s"]]);
   // no time of its own: the time used comes from the debug tiers; no site; weak match; nothing about the camera
   const D = {fine_details: {time: {time_used: "2026-12-18T05:00:00+00:00", time_source: "clock"}}, what_happened: {solve_trust: "weak_but_checked"}};
+  const le = P.infoLines({}, {true_time: "2026-08-12T23:00:00-07:00", time_source: "exif", steps: [{stage: "time", data: {clock_note: "edit_time"}}]}, null, []);
+  assert.match(le[0][1], /when the file was last changed$/);
   const l2 = P.infoLines({}, {time_source: "config", center_ra_deg: 0, center_dec_deg: -5.39, fov_deg: 1.2,
     steps: [{stage: "site", data: {site_set: false}}]}, D, []);
   assert.deepEqual(l2, [["time", "2026-12-18 05:00 UTC · assumed: this computer's clock"], ["site", "no site set"],
@@ -1405,6 +1407,7 @@ test("a photo with only the time its file was last changed never gives the camer
   assert.ok(rows.some((r) => r[1] === "when the file was last changed (the photo has no capture time)"));
   assert.ok(!rows.some((r) => /camera time/.test(r[1])), JSON.stringify(rows));
   assert.deepEqual(T.timeLines({date_taken: "2024:06:23 23:30:00", edit_time: true}, null, null, "")[0], ["Camera says", "no time in the photo"]);
+  assert.ok(!/hhmm\(p\.date_taken\)/.test(html.replace(/const shotHm.*/, "")), "the list and the viewer header leave an edit time out");
   assert.match(html, /p\.date_manually_set \|\| p\.edit_time \|\|/, "the reference photo skips it");
   const mix = B.folderMix([{date_taken: "2024:06:23 23:30:00", edit_time: true, camera: "X"}, {date_taken: "2024:06:20 23:30:00", camera: "X"}]);
   assert.deepEqual([mix.nights, mix.cameras[0].n], [1, 2]);

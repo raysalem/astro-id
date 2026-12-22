@@ -204,13 +204,14 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
                                 "outside": bool(pf.outside), "clear": bool(pf.clear), "applied": bool(pf.applied)}
             if pf.outside:
                 _warn(fr, planet_fit_warning(pf.body, pf.delta_min, pf.applied))
-        if ident.sky and ident.sky["below_horizon"]:
+        edited = getattr(fc, "clock_note", None) == "edit_time"     # an edit time says nothing about the camera clock
+        if ident.sky and ident.sky["below_horizon"] and not edited:
             fr["time_hint"] = {"code": "sky_below_horizon", "time": iso(t_true),
                                "field_alt_deg": ident.sky["field_alt_deg"],
                                "stars_below_fraction": ident.sky["stars_below_fraction"]}
             _warn(fr, WARN_SKY_BELOW.format(time=iso(t_true), alt=ident.sky["field_alt_deg"]))
         fr["annotations"] = _annotations(ident.objects, sol, sol.width, sol.height, legend_text(
-            t_true if fr["true_time"] else None, fr["time_tolerance_min"], sol.solver, sol.grade, fr["stars"]))
+            t_true if fr["true_time"] and not edited else None, fr["time_tolerance_min"], sol.solver, sol.grade, fr["stars"]))
         if make_overlay:
             od = overlay_dir or default_overlay_dir(path.parent)
             out = od / f"{path.stem}_astro.jpg"

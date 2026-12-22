@@ -804,6 +804,7 @@
  "viewer.info_on": "Info on photo",
  "info.time": "{when}",
  "info.src_exif": "from the photo",
+ "info.src_edit": "when the file was last changed",
  "info.src_config": "photo + folder offset",
  "info.src_facet": "set for this photo",
  "info.src_sky": "dated from the planets",

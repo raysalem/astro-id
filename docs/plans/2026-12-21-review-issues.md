@@ -35,7 +35,9 @@ A program that patches `solve.run_astap` calls it with the old arguments: new on
 - Attempt 1 (2026-12-21, two independent reviewers): changes needed. Edit time still used as the camera's time on the page (#15), cached thumbnails of portrait RAW files (#9), noisy black frames (#6), time limit during an upload (#4). All fixed, with tests. The chance limit keeps its small margin (10^-5 against 10^-5.8): a right plate just below it goes on to the narrow-field check.
 - Attempt 2 (2026-12-21): changes needed. `App.photo_row` dropped `edit_time`, so the page never saw it (#15): fixed, tested over HTTP. The dark-photo rule was not in DETAILS: added. Black frames with noise cut off below zero can still reach ASTAP: kept as a known limit (DETAILS, Gotchas).
 - Attempt 3 (2026-12-21, cf3b09b): pass.
+- Page test (2026-12-21, cff150a, headless browser, 7 photos): all steps pass. It found the edit time shown as the photo's time in the list, the viewer header, the info line and the label legend, and a "clock is wrong" banner for it: fixed (#15).
 
 ## Open for the next dev
+- Seen in the page test, older than this change: "photos from 2 nights" counts nights from the uncorrected camera clock; "open in another tab" stays up after the tab works again; a black photo shows three different star counts (list, Solver notes, Culling).
 - Only one Hipparcos address works (Harvard); the original at CDS answers 404 since 2026-12.
 - Run the test suite in at most three parts with `OPENBLAS_NUM_THREADS=2`: ten at once used up the memory and the disk of a 64 GB PC.

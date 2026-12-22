@@ -288,4 +288,5 @@ Removed from all nine bundles: `local.setup_note` (replaced by `finfo.saved_in` 
 - `pinfo.cleared`: new, Clear in the Time or Location tab: the photo uses the folder's settings again
 
 ## 0.15.0
+- `info.src_edit`: new, the info on the photo when its time is only the file's last change
 - `rule.t_edit`: new, a photo with only the time its file was last changed (0.15.0)

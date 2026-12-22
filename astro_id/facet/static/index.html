@@ -2271,6 +2271,7 @@ async function poll() {   // returns false to stop polling
  * row: the viewer. Facet mode never reaches this block (step 4 Results and Save to Facet stay there). */
 let rowState = new Map();   // path -> {state: "wait" | "done", row, saved, err}
 let solvingNow = null, stopAsked = false;
+const shotHm = (p) => p.edit_time ? "" : hhmm(p.date_taken);   // an edit time is not when the photo was taken
 const hhmm = (dt) => { const m = /(\d{1,2}):(\d{2})/.exec(String(dt || "").replace(/^\d{4}[:-]\d{2}[:-]\d{2}[ T]?/, "")); return m ? `${m[1].padStart(2, "0")}:${m[2]}` : ""; };
 /* R2-05: after a Stop, a lost run or a reload of a partly solved folder, Plate solve solves only the photos not
  * saved yet ("Solve the N left"); restOnly is off after a finished run and after a time change (all again). */
@@ -2416,7 +2417,7 @@ function drawRows() {
   const cur = viewerOn() ? vPath() : null;
   drawSortHeads(); drawCutHeads();
   tb.innerHTML = sortedRows(info).map(([p, i, n]) => {
-    const name = esc(p.filename || base(p.path)), time = esc(hhmm(p.date_taken));
+    const name = esc(p.filename || base(p.path)), time = esc(shotHm(p));
     const why = LOCAL ? skipWhy(p) : null;
     const pick = LOCAL ? (why ? `<button class="link" data-solveit="${n}">${esc(t("rows.solve_it"))}</button>` : `<button class="link" data-skip="${n}">${esc(t("rows.skip"))}</button>`) : "&ndash;";
     if (!i && why) return `<tr class="wait skip click${p.path === cur ? " cur" : ""}" data-view="${n}"><td><img class="th" alt="" data-th="${n}"></td><td class="fname" title="${esc(base(p.path))}">${name}</td><td class="wide n">${time}</td>${shotCells(p)}<td class="muted">${esc(t("rows.skipped"))}</td><td class="small muted wide" colspan="4">${esc(why)}</td><td class="small muted narrow">${esc(why)}</td><td class="small">${pick}</td></tr>`;
@@ -2612,7 +2613,7 @@ async function showViewerPhoto() {
   $("vPrev").disabled = $("vL").disabled = vIdx <= 0;
   $("vNext").disabled = $("vR").disabled = vIdx >= photos.length - 1;
   $("vL").hidden = vIdx <= 0; $("vR").hidden = vIdx >= photos.length - 1;
-  $("vMeta").textContent = hhmm(p.date_taken); if (!resolving && resolveSaid !== p.path) $("vNote").textContent = "";
+  $("vMeta").title = ""; $("vMeta").textContent = shotHm(p); if (!resolving && resolveSaid !== p.path) $("vNote").textContent = "";
   if (!resolving && resolveSaid !== p.path) { resolveSaid = null; drawResolve(""); }   // a Solve again result stays while its photo is shown
   drawPhotoInfo(p, null, null);   // the shot settings at once; the rest when the labels come
   const img = $("vImg");
@@ -2644,7 +2645,7 @@ async function drawLabels(seq) {
     const done = st && st.state === "done" && st.row;
     drawCalibration(d.calibration || (done && st.row.calibration) || null, d.calibration ? d.debug : done && st.row.debug);
     drawPhotoInfo(p, d.calibration || (done && st.row.calibration) || null, d.calibration ? d.debug : done && st.row.debug);
-    $("vMeta").textContent = hhmm(p.date_taken) + (st && st.state === "done" && st.row.status === "failed" ? " · " + t("rows.not_solved") : "");
+    $("vMeta").textContent = shotHm(p) + (st && st.state === "done" && st.row.status === "failed" ? " · " + t("rows.not_solved") : "");
     $("vNote").textContent = st && st.state === "wait" ? t("viewer.solving")
       : st && st.state === "done" && st.row.status === "failed" ? t("viewer.failed")
       : d.calibration ? t("viewer.nothing_named")
@@ -2665,7 +2666,7 @@ async function drawLabels(seq) {
   const sc = (vView().view.score ?? 65);
   // 0.12.7 owner "call grading cull grade and/or remove?": no grade here; the solve check is in Debug notes, the
   // quality (cull) grade in Culling
-  $("vMeta").textContent = [hhmm(p.date_taken), t("viewer.names_at", {n: L.shown, score: sc})].filter(Boolean).join(" · ");
+  $("vMeta").textContent = [shotHm(p), t("viewer.names_at", {n: L.shown, score: sc})].filter(Boolean).join(" · ");
   $("vMeta").title = String(d.legend || "").replace(/ grade [A-Z]\b/, "");
   drawCalibration(d.calibration, d.debug);
   drawPhotoInfo(p, d.calibration, d.debug);
@@ -2968,7 +2969,8 @@ function infoLines(p, c, D, sites) {
   const used = tm.time_used || c.true_time || c.assumed_time;
   let src = tm.time_source || c.time_source;
   if (src === "config" && !c.true_time) src = "clock";   // steps.time_source_of: an old sidecar with no photo time
-  if (used) out.push(["time", t("info.time", {when: whenText(used)}) + (TIME_SRC[src] ? " · " + t(TIME_SRC[src]) : "")]);
+  const edit = src === "exif" && (Array.isArray(c.steps) ? c.steps : []).some((x) => x && x.data && x.data.clock_note === "edit_time");
+  if (used) out.push(["time", t("info.time", {when: whenText(used)}) + (edit ? " · " + t("info.src_edit") : TIME_SRC[src] ? " · " + t(TIME_SRC[src]) : "")]);
   const st = (Array.isArray(c.steps) ? c.steps : []).find((x) => x && x.stage === "site");
   const sd = st && st.data;
   const own = ownGps(p);

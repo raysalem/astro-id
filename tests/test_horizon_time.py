@@ -54,6 +54,31 @@ def _solve(capsys, monkeypatch, path, *extra):
 
 
 # ---------------------------------------------------------------- end to end on a synthetic frame (no ASTAP)
+def test_an_edit_time_below_the_horizon_does_not_blame_the_clock(wrong_clock_dir, tmp_path, stub_astap, capsys, monkeypatch):
+    """#15: the camera clock was never read, so nothing may ask to correct it, for the photo or the folder."""
+    from PIL import Image
+
+    from astro_id import steps
+
+    im = Image.open(wrong_clock_dir / "SYN0005.JPG")
+    ex = im.getexif()
+    lens = dict(ex.get_ifd(0x8769))
+    for tag in (36867, 36868):
+        lens.pop(tag, None)
+    new = Image.Exif()
+    new[306], new[0x8769] = WRONG_CAMERA, lens
+    p = tmp_path / "SYN0005.JPG"
+    im.save(p, exif=new, quality=95)
+    fr = _solve(capsys, monkeypatch, p, "--site", SITE)
+    assert fr["solved"] and fr["clock"]["note"] == "edit_time" and fr["time_hint"] is None
+    assert not any("camera clock or the site" in w for w in fr["warnings"])
+    assert all(o.get("held") == "clock" and not o["taggable"] for o in _bodies(fr))
+    assert "2019" not in fr["annotations"]["legend"]
+    assert not any("horizon" in s["text"] for s in fr["steps"] if s["stage"] == "correct")
+    said = steps.explain(fr)
+    assert "last changed" in json.dumps(said) and "camera clock" not in json.dumps(said)
+
+
 def test_site_and_wrong_clock_keeps_every_solved_object(wrong_clock_dir, stub_astap, capsys, monkeypatch):
     p = wrong_clock_dir / "SYN0005.JPG"
     nosite = _solve(capsys, monkeypatch, p)

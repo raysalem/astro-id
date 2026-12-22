@@ -538,7 +538,7 @@ Every frame result gains `warnings`: a list of strings (empty when there is noth
 
 ### Frame `time_hint` (2026-11-15, non-breaking)
 
-`null`, or `{"code": "sky_below_horizon", "time": "<ISO time used>", "field_alt_deg": -47.2, "stars_below_fraction": 1.0}`
+`null` (always for a photo with only an edit time), or `{"code": "sky_below_horizon", "time": "<ISO time used>", "field_alt_deg": -47.2, "stars_below_fraction": 1.0}`
 when a site is known and the frame's own solved stars were below the horizon at the time used: 25% or more of the
 stars the fit matched are below -2 deg at every sampled time (fewer than 3 matched stars: the field centre below
 -10 deg). The clock (or the site) is wrong for that frame. Effects: a `warnings` entry; no horizon check at all

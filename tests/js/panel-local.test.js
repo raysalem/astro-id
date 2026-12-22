@@ -909,7 +909,7 @@ function rowsTable(cut, rowState, ph) {
   const el = {}, heads = ["stars", "constellations", "planets", "deep_sky", "names"].map((k) => ({dataset: {sort: k}, title: ""}));
   const $ = (id) => (el[id] = el[id] || {hidden: false, textContent: "", innerHTML: "", value: "", tBodies: [{innerHTML: "", querySelectorAll: () => []}]});
   const doc = {querySelectorAll: (sel) => sel === "#rows th[data-cut-tip]" ? heads : []};
-  const mk = new Function("$", "esc", "photos", "LOCAL", "rowState", "solvingNow", "skipWhy", "viewerOn", "vPath", "hhmm", "base",
+  const mk = new Function("$", "esc", "photos", "LOCAL", "rowState", "solvingNow", "skipWhy", "viewerOn", "vPath", "shotHm", "base",
     "shutter", "queueThumb", "drawSolveBadge", "saveCut", "document",
     src + "\nreturn {rowInfo, drawRows, byKindAt, drawCutHeads};");
   const k = mk($, esc, ph, true, rowState, null, () => null, () => false, () => null, () => "21:00", (x) => x.split("/").pop(),

@@ -208,7 +208,7 @@ def confirm_step(ident) -> dict | None:
                 confirmed={o.name: o.confirmed for o in objs[:6]})
 
 
-def correct_steps(ident, t_true: datetime | None, time_source: str) -> list[dict]:
+def correct_steps(ident, t_true: datetime | None, time_source: str, edited: bool = False) -> list[dict]:
     out = []
     cs = confirm_step(ident)
     if cs is not None:
@@ -240,7 +240,7 @@ def correct_steps(ident, t_true: datetime | None, time_source: str) -> list[dict
         flag = "outside the tolerance: flagged" if ident.time_flag else "within the tolerance"
         out.append(step("correct", f"The Moon fits best at {d:+.1f} min from the photo time ({flag})",
                         body="Moon", delta_min=_r(d), time_flag=ident.time_flag))
-    if ident.sky and ident.sky.get("below_horizon"):
+    if ident.sky and ident.sky.get("below_horizon") and not edited:     # an edit time says nothing about the clock
         out.append(step("correct", "This sky was below the horizon at the photo time: the clock or the site is wrong; "
                                    "Sun, Moon and planets are held (not tagged)",
                         field_alt_deg=ident.sky.get("field_alt_deg"),
@@ -342,7 +342,7 @@ def build(sol, exif, fc, t_true, ident=None, min_confidence: int = 65, error: st
     out.append(site_step(fc))
     ts = ("sky" if date_fit is not None and date_fit.accepted
           else "clock" if t_true is None and fc.time_override is None else fc.time_source)   # B-E6: no photo time
-    out += correct_steps(ident, t_true, ts)
+    out += correct_steps(ident, t_true, ts, getattr(fc, "clock_note", None) == "edit_time")
     out.append(limit_step(sol, ident, min_confidence, t_used or t_true, fc.site))
     if len(out) > MAX_STEPS:  # keep the first and the last (the result)
         out = out[:MAX_STEPS - 1] + [out[-1]]
@@ -585,7 +585,14 @@ def explain(d: dict, current_version: str | None = None) -> dict:
         moon_off = bool(d.get("time_flag")) or any((s.get("data") or {}).get("time_flag") for s in steps)
         date_s = next((s for s in steps if "accepted" in (s.get("data") or {})), None)
         nobj = ld.get("objects") or 0
-        if below:
+        edited = any((s.get("data") or {}).get("clock_note") == "edit_time" for s in steps)
+        if edited and named and not pf.get("applied"):
+            code = "edit_time"
+            cause = ("The photo has no capture time, only the time its file was last changed, so the Sun, Moon and "
+                     "planets are held (not tagged).")
+            nxt = (SET_TIME if bodies_in else
+                   "Nothing to do, unless the photo shows the Moon or a planet: then set its time and solve again.")
+        elif below:
             code = "sky_below_horizon"
             cause = ("This part of the sky was below the horizon at the photo's recorded time, so the camera clock "
                      "or the site is wrong; the Sun, Moon and planets are held (shown, not tagged).")
