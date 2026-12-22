@@ -67,7 +67,7 @@ from ..cull import DEFAULT_RULE, merge_rule, validate_rule
 from . import keeper
 from .client import ALL_FRAMES, FacetClient, FacetError, addon_credentials, client_from_env, connect
 from ..requirements import requirements_block
-from .ledger import Ledger
+from ..ledger import Ledger
 from .sync import (ANNOTATION_SOURCE, TAG_REVIEW, SyncContext, apply_results, facet_correction, facet_hints, gps_source,
                    parse_facet_date,
                    parse_path_map, to_local, undo as undo_saved)

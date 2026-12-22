@@ -1,7 +1,7 @@
 """LocalStore: what the local photo source keeps outside the photo folders, plus the sidecar file I/O.
 
 Truth lives beside the photos: sky labels and tags in ``<photo file name>.astro-id.json`` (see ANNOTATIONS.md,
-"Local sidecar"). The SQLite file ``local-library.sqlite`` in :func:`astro_id.facet.ledger.data_dir` is only
+"Local sidecar"). The SQLite file ``local-library.sqlite`` in :func:`astro_id.ledger.data_dir` is only
 
 - the user's own lists: albums (and their items), recent loads (newest 20), a few ``meta`` values; these live
   nowhere else, and
@@ -22,8 +22,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ..facet.ledger import Ledger, data_dir
 from ..fileio import write_atomic
+from ..ledger import Ledger, data_dir
 
 LIBRARY = "local"
 DB_NAME = "local-library.sqlite"

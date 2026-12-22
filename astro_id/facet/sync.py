@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Callable
 
 from .client import FacetClient, FacetError
-from .ledger import Ledger, library_key
+from ..ledger import Ledger, library_key
 
 log = logging.getLogger("astro_id.facet")
 
