@@ -402,6 +402,9 @@ def test_location_scope_is_a_folder_or_an_album_never_photos(fake, addon):
                  {"scope": {"folder": ROOT}, "paths": [P1], "text": text},
                  {"scope": {"folder": ROOT}, "text": "no coordinates"}):
         assert req("POST", "/ui/api/location", body)[0] == 400, body
+    # #21: Remove site is standalone only: Facet keeps the site in each photo's GPS and has no clear for it
+    st, _, d = req("POST", "/ui/api/location", {"scope": {"folder": ROOT}, "remove": True})
+    assert st == 400 and "Facet" in str(d), d
     assert not mcp_calls(fake, "set_gps")
     st, _, d = req("POST", "/ui/api/location", {"scope": {"album_id": 1}, "text": text + ", 900", "confirm": True})
     assert st == 200 and d["scope"] == {"kind": "album", "album_id": 1, "name": "Night"} and d["elev"] == 900.0

@@ -575,6 +575,40 @@ def test_save_location_keeps_a_named_site_and_an_albums_own_site(srv):
     assert _err(url + "api/local/sites", {"action": "add", "name": "x"})[0] == 400
 
 
+def test_remove_site_drops_only_the_folders_site_and_keeps_the_rest(srv):
+    """#21: a folder's saved site can be removed, not only replaced: ``api/location {scope: folder, remove: true}``
+    drops its ``site`` from its astro-id.toml; the other settings, the saved locations list and the photos stay."""
+    url, _app, (lib, _o, a, _b, _c) = srv
+    folder = key(a).rsplit("/", 1)[0]
+    _req(url + "api/photos", {"path_prefix": str(lib)})
+    _req(url + "api/location", {"scope": {"folder": folder}, "text": "32.6, -116.3, 1100", "confirm": True, "name": "Dark"})
+    _req(url + "api/save-config", {"paths": [key(a)], "notes": "kept", "offset": "+5m"})
+    assert read_cfg(lib / "astro-id.toml")["site"]["lat"] == 32.6
+    d = _req(url + "api/location", {"scope": {"folder": folder}, "remove": True})
+    assert d["removed"] is True and d["scope"]["folder"] == folder and len(d["written"]) == 1
+    cfg = read_cfg(lib / "astro-id.toml")
+    assert "site" not in cfg and cfg.get("notes") == "kept", cfg
+    assert [s["name"] for s in _req(url + "api/local/sites")["sites"]] == ["Dark"], "the saved locations list stays"
+    rows = _req(url + "api/photos", {"path_prefix": str(lib)})
+    assert not (rows["folders"][folder] or {}).get("site") and rows["photos"][0]["gps_source"] == "none"
+    again = _req(url + "api/location", {"scope": {"folder": folder}, "remove": True})
+    assert again["removed"] is False and again["written"] == [], "no site: nothing written"
+    assert _err(url + "api/location", {"scope": {"album_id": 1}, "remove": True})[0] == 400, "a folder only"
+
+
+def test_remove_site_reads_an_older_astro_id_json_and_moves_it_on(srv):
+    """#21 (review): a site still in a pre-0.13 astro-id.json is removed too; the toml is written, the json moved."""
+    url, _app, (lib, _o, a, _b, _c) = srv
+    folder = key(a).rsplit("/", 1)[0]
+    (lib / "astro-id.json").write_text(json.dumps({"site": {"lat": 10.0, "lon": 20.0}, "clock_offset": "+5m"}),
+                                       encoding="utf-8")
+    _req(url + "api/photos", {"path_prefix": str(lib)})
+    assert _req(url + "api/location", {"scope": {"folder": folder}, "remove": True})["removed"] is True
+    cfg = read_cfg(lib / "astro-id.toml")
+    assert "site" not in cfg and cfg.get("clock_offset") == "+5m", cfg
+    assert not (lib / "astro-id.json").exists() and (lib / "astro-id.json.bak").exists()
+
+
 def test_page_rows_carry_photo_gps_only_when_the_photo_has_it(srv):
     from test_local_source import _gps_jpg
     url, _app, (lib, _o, _a, _b, _c) = srv

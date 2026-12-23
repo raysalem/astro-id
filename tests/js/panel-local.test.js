@@ -1147,6 +1147,12 @@ test("B-P36 (0.15.2): with a site, the badge says how many use it and how many k
   assert.equal(p.page.locBadge().text, "Tierra · 1 of 3 photos use it (2 have their own GPS)");
   p.page.set([site(), site()], f);
   assert.equal(p.page.locBadge().text, "Tierra · all 2 photos", "no own GPS: all of them");
+  // #22: every photo keeps its own GPS: the site is not used, said in words, never "0 of N photos use it"
+  p.page.set([own(), own(), own()], f);
+  assert.equal(p.page.locBadge().text, "all 3 photos have their own GPS; the site is not used");
+  assert.doesNotMatch(p.page.locBadge().text, /\b0 of\b/);
+  p.page.set([own()], f);
+  assert.equal(p.page.locBadge().text, "the photo has its own GPS; the site is not used");
   p.page.set([site(), site()], {a: {site: {lat: 1, lon: 2}, file: "x"}});
   assert.equal(p.page.locBadge().text, "saved site · all 2 photos");
 });
@@ -1155,4 +1161,37 @@ test("B-P35 (0.15.2): on a phone a long step status wraps to a second line inste
   assert.match(html, /@media \(max-width: 560px\) \{ details\.step > summary \{ flex-wrap:wrap; \} details\.step > summary \.st \{ white-space:normal; max-width:100%; flex:1 1 14em; \} \}/);
   // the wide rule (one line, cut with an ellipsis) stays for wider windows
   assert.match(html, /details\.step > summary \.st \{ font-weight:400;[^}]*white-space:nowrap; max-width:60%; \}/);
+});
+
+test("#21: Remove site drops the scope folder's saved site (standalone only), reloads, says Solve again", async () => {
+  const src = between("/* #21 Remove site", "/* #21 end */");
+  const el = {};
+  const $ = (id) => (el[id] = el[id] || {hidden: false, textContent: "", innerHTML: "", value: "", disabled: false, title: ""});
+  const calls = [], said = [];
+  const make = (LOCAL, folders, scope) => new Function("$", "esc", "t", "tx", "LOCAL", "folders", "locScope", "api", "holdSolve", "reloadLoc", "drawPreviewBtn", "openSteps",
+    src + "\nreturn {drawRemoveSite, removeSite};")($, esc, (k, v) => k + (v ? JSON.stringify(v) : ""), (m) => m, LOCAL, folders, () => scope,
+    async (p, b) => { calls.push([p, b]); return {removed: true, written: ["D:/x/astro-id.toml"], scope: {kind: "folder", folder: "D:/x"}}; },
+    (on) => said.push(["hold", on]), async () => { said.push(["reload"]); $("s1").open = false; }, () => {},
+    (was) => { if (was) said.push(["reopen", was]); return ["s1"]; });
+  const withSite = {"D:/x": {site: {name: "Tierra", lat: 1, lon: 2}}};
+  let k = make(true, withSite, {folder: "D:/x"});
+  k.drawRemoveSite();
+  assert.equal(el.locRemove.hidden, false, "a folder with a saved site: offered");
+  make(true, {"D:/x": {}}, {folder: "D:/x"}).drawRemoveSite();
+  assert.equal(el.locRemove.hidden, true, "no saved site: nothing to remove");
+  make(true, withSite, {album_id: 3}).drawRemoveSite();
+  assert.equal(el.locRemove.hidden, true, "an album scope: removed per folder only");
+  make(false, withSite, {folder: "D:/x"}).drawRemoveSite();
+  assert.equal(el.locRemove.hidden, true, "Facet mode: the site is the photos' GPS in Facet; not offered");
+  $("locText").value = "1, 2"; $("locName").value = "Tierra"; $("solve").disabled = false; $("s1").open = true;
+  k = make(true, withSite, {folder: "D:/x"});
+  await k.removeSite();
+  assert.deepEqual(calls[0], ["api/location", {scope: {folder: "D:/x"}, remove: true}]);
+  // GUI run: the reload folded step 1 over the message; the steps open before stay open
+  assert.deepEqual(said, [["hold", true], ["reload"], ["reopen", ["s1"]], ["hold", false]]);
+  assert.equal(el.locText.value, "", "the box no longer shows the removed site");
+  assert.match(el.locMsg.innerHTML, /step1\.site_removed/);
+  assert.equal(en["step1.site_removed"], "Site removed from this folder. Solve again to use it.");
+  assert.equal(en["step1.remove_folder_site"], "Remove site");
+  assert.match(html, /<button class="secondary" id="locRemove" hidden title="[^"]+" data-i18n-title="step1\.remove_folder_site_tip" data-i18n="step1\.remove_folder_site">Remove site<\/button>/);
 });

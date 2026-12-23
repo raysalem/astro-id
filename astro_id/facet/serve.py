@@ -1381,6 +1381,8 @@ class App:
             raise ValueError("pick one folder or one album; a location is never set photo by photo")
         if b.get("path") is not None or b.get("paths") is not None:
             raise ValueError("a location is set for a folder or an album, not for single photos")
+        if b.get("remove"):
+            return self._remove_site(folder)
         if folder is not None:
             if not isinstance(folder, str) or folder not in self._folders_in_set():
                 raise ValueError("that folder is not in the current photo set")
@@ -1419,6 +1421,23 @@ class App:
                 if folder is None or p.replace("\\", "/").rsplit("/", 1)[0] == folder:
                     self.photos[p] = self.client.photo(p) or self.photos[p]
         return out
+
+    def _remove_site(self, folder) -> dict:
+        """#21: ``{scope: {folder}, remove: true}``: the folder's saved site removed (standalone only). Facet mode
+        refuses: the site there is each photo's GPS in Facet, and Facet's batch GPS call sets a position but has no
+        clear (CONTRACT.md); a folder file's site under it would change nothing the solve uses."""
+        if not self.grants:
+            raise ValueError("in Facet a site is the photos' GPS there; change or clear it in Facet")
+        if folder is None:
+            raise ValueError("a site is removed for one folder, not for an album")
+        if not isinstance(folder, str) or folder not in self._folders_in_set():
+            raise ValueError("that folder is not in the current photo set")
+        r = self._src().remove_site(folder)
+        for p in list(self.photos):         # re-read the folder's photos, so the table shows the new source
+            if p.replace("\\", "/").rsplit("/", 1)[0] == folder:
+                self.photos[p] = self.client.photo(p) or self.photos[p]
+        return {"scope": {"kind": "folder", "folder": folder, "name": folder.rsplit("/", 1)[-1] or folder},
+                "removed": r["removed"], "written": r["written"]}
 
     def _scope_folders(self, kw: dict) -> set[str]:
         if "path_prefix" in kw:

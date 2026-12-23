@@ -354,6 +354,10 @@
   "one": "{site} · {k} of {n} photo use it",
   "other": "{site} · {k} of {n} photos use it"
  },
+ "loc.site_unused": {
+  "one": "the photo has its own GPS; the site is not used",
+  "other": "all {n} photos have their own GPS; the site is not used"
+ },
  "loc.own_n": {
   "one": "({n} has its own GPS)",
   "other": "({n} have their own GPS)"
@@ -464,6 +468,10 @@
   "other": "{n} photos located, {k} kept their own"
  },
  "step1.site_saved": "site saved for the folder",
+ "step1.remove_folder_site": "Remove site",
+ "step1.remove_folder_site_tip": "Remove this folder's saved site; photos with their own GPS keep theirs",
+ "step1.site_removed": "Site removed from this folder. Solve again to use it.",
+ "step1.no_site_saved": "This folder has no saved site.",
  "time.below_tip": "This photo's sky was below the horizon at the camera's time: the clock is probably wrong.",
  "time.below_badge": "sky was below the horizon: check the clock",
  "time.tol": "±{tol} min",
@@ -820,10 +828,7 @@
  "viewer.resolve": "Solve again",
  "viewer.resolve_tip": "solve only this photo again with the folder's current settings (time, site, solve mode)",
  "viewer.resolving": "Solving this photo again…",
- "viewer.resolved": {
-  "one": "Solved again and saved: {n} name at the cut.",
-  "other": "Solved again and saved: {n} names at the cut."
- },
+ "viewer.resolved": "Solved again and saved.",
  "viewer.resolve_failed": "Did not solve: the solver notes say why.",
  "viewer.resolve_not_saved": "Solved, but its labels could not be saved.",
  "viewer.resolve_lost": "The solve ended without a result for this photo.",
@@ -966,6 +971,8 @@
  "pinfo.time_first": "Type the real date and time first.",
  "pinfo.site_bad": "Type lat, lon (and optionally the elevation in metres).",
  "vtime.rule": "Rule",
+ "vtime.overruled_row": "Your set time",
+ "vtime.overruled": "{set} was not used: the planets in this photo give {sky}",
  "vtime.facet_fixed": "Corrected in Facet",
  "vtime.facet_fixed_v": "{when} ({correction})",
  "rule.t_photo_file": "your time for this photo (its astro-id.toml)",

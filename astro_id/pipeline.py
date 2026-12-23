@@ -300,6 +300,8 @@ def _date_fit(path: Path, src, crop, sol, fc, exif, t_true, fr: dict):
         return None
     if fit is None:
         return None
+    if edited:
+        fit.set_time = None     # #23: a file's last-change time is no time the user set
     fr["date_fit"] = fit.as_dict()
     if fit.accepted:
         fr["true_time"] = iso(fit.time)

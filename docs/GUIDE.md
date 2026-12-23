@@ -168,7 +168,7 @@ The page walks three steps. **Plate solve needs nothing filled in**: load a fold
 
 | Step | What you do |
 |---|---|
-| 1. Folder info (optional) | Closed until you open it. Only for the Sun, Moon and planets: folder notes, a site (paste coordinates or a Google Maps or Google Earth link, or type a place name, then **Preview** and **Save location**; **From photo GPS** offers the photos' own GPS) and the camera clock (the **Real time** of the reference photo or an **Offset**). See [Time and place](#5-time-and-place). |
+| 1. Folder info (optional) | Closed until you open it. Only for the Sun, Moon and planets: folder notes, a site (paste coordinates or a Google Maps or Google Earth link, or type a place name, then **Preview** and **Save location**; **From photo GPS** offers the photos' own GPS; **Remove site** takes a folder's saved site away again, standalone only) and the camera clock (the **Real time** of the reference photo or an **Offset**). See [Time and place](#5-time-and-place). |
 | 2. Plate solve | One button. Each photo is saved beside it as soon as it is solved, and its row shows what was found. **Stop** ends the run after the photo in hand. Click a row to open the photo in the viewer. |
 | 3. Export labeled copies | Optional: JPG copies with exactly the labels the viewer shows, in `<folder>-annotated`. |
 | Culling | Optional, last: suggests keep, review or reject per photo (sharpness, trailing, star count). Advice only. |
