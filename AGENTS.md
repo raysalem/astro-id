@@ -37,6 +37,7 @@ It runs ASTAP on each photo, refits the frame, and identifies objects against re
 | Tools | `tools/` | docs check; example, demo and Moon catalog builders |
 | Tests | `tests/` | Python suites, Node panel/bridge tests, live scripts |
 | Examples | `examples/` | five sky frames and four NASA Moon frames with expected results |
+| Android app (experimental) | `android-app/`, `bridge/` | a phone client and its FastAPI bridge; not part of 1.0.0 (desktop only), its APK workflow runs only by hand |
 
 Docs: decisions and gotchas in `docs/DETAILS.md`; bugs in `docs/archive/ISSUES.md`; plans in `docs/archive/plans/`; users start at `README.md` and `docs/GUIDE.md`; every option in `docs/REFERENCE.md`; interfaces in `CONTRACT.md` and `ANNOTATIONS.md`; suites and CI in `docs/TESTING.md`.
 

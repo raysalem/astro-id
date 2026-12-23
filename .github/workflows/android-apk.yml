@@ -1,10 +1,8 @@
 name: Build Android APK (Google & Samsung)
 
+# The Android app is experimental and not part of astro-id 1.0.0 (desktop only): build it only when asked,
+# with `gh workflow run android-apk.yml` or the Actions tab, never on push.
 on:
-  push:
-    paths:
-      - "android-app/**"
-      - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
 jobs:

@@ -30,6 +30,11 @@ the numbers mean.
 Commands are shown as `uv run astro-id ...`, run from the astro-id folder. They are the same on Windows, Linux and
 macOS; only the paths differ.
 
+**Supported in 1.0.0:** a desktop or laptop computer running Windows, macOS or Linux: the command line, the page in
+a desktop browser (`astro-id serve`) and the Facet add-on. Phones and tablets are not supported in 1.0.0, and the
+Android app and its bridge in this repository are experimental and not part of the release. What changed:
+[CHANGELOG.md](../CHANGELOG.md).
+
 # Part 1, for the photographer
 
 ## 1. What it does
@@ -51,6 +56,7 @@ It is not a telescope controller, a star-chart app or a photo organizer. A simpl
 
 | What | Minimum | Notes |
 |---|---|---|
+| Computer | Windows, macOS or Linux | a desktop or laptop; phones and tablets are not supported in 1.0.0 |
 | Python | 3.12 | |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | any recent | installs astro-id and runs it |
 | ASTAP command-line solver | 2026.10.30 | the plate solver, by Han Kleijn. ASTAP versions are dates |
@@ -288,8 +294,8 @@ Every object is listed whatever its confidence; you decide where to cut.
   Under the photo, **Photo notes** holds your notes for this photo (saved in its own file); they also show in the
   info box. An XMP file's description is shown beside them, read only.
 
-  The info box on the photo (date, site, plate, camera) folds to a small **Info** chip with its × button; on a phone
-  it starts folded so it does not cover the labels. Tap **Info** to open it; **Info on photo** (or I) hides it.
+  The info box on the photo (date, site, plate, camera) folds to a small **Info** chip with its × button; in a window
+  narrower than about 560 px it starts folded so it does not cover the labels. Tap **Info** to open it; **Info on photo** (or I) hides it.
 
   The slider decides which names are drawn; it changes nothing saved. The header says how many names are shown at
   that confidence and, when it differs, the confidence the photo list counts use (what is saved). **Faintest star** shows only stars at least that bright (1 = the brightest
@@ -304,8 +310,8 @@ Every object is listed whatever its confidence; you decide where to cut.
 - **Minimize panel.** The **»** chevron at the top of the side panel, the **Minimize panel** button in the
   viewer's header or the **P** key shrinks the panel to a thin strip on the right that keeps the **«** chevron and
   the tab letters; the photo takes the rest. Click the chevron, a tab letter, **Expand panel** or press P to bring
-  it back. The page remembers the choice. On a phone the panel sits under the photo, its tab bar scrolls sideways,
-  and minimizing leaves only the tab bar.
+  it back. The page remembers the choice. In a window about 760 px wide or less the panel sits under the photo, its tab bar
+  scrolls sideways, and minimizing leaves only the tab bar.
 - **Info on photo.** A small box in the photo's top-left corner gives the time used and where it came from (from
   the photo, photo + folder offset, set for this photo, dated from the planets, or assumed: this computer's clock),
   the site (its name, else latitude and longitude, else "no site set"), the plate (centre RA and Dec, field size),
@@ -313,7 +319,7 @@ Every object is listed whatever its confidence; you decide where to cut.
   known. The **Info on photo** tick in the side panel (or the **I** key) hides it; the page remembers that too.
   Its small button folds it to an **Info** chip; I or the tick bring the whole box back.
   Export never draws it.
-- **Zoom.** Roll the mouse wheel over the photo (or pinch on a trackpad or a phone) to zoom in about that point,
+- **Zoom.** Roll the mouse wheel over the photo (or pinch on a trackpad) to zoom in about that point,
   up to 8x; drag to move around. Double-click zooms in 2.5x, and again back to the whole photo. The **+**, **−** and
   **Fit** buttons in the photo's bottom-right corner and the **+**, **-** and **0** keys do the same. The labels grow
   with the photo. A new photo starts whole; at the whole photo, rolling the wheel down scrolls the page and rolling it up zooms in.
@@ -545,7 +551,8 @@ with the maria, large craters, mountain ranges and Apollo sites named on the lit
 **Experimental.** Add-on support is not in upstream Facet yet. It lives on the
 [`wip/photo-page-layout`](https://github.com/raysalem/facet/tree/wip/photo-page-layout) branch of
 [raysalem/facet](https://github.com/raysalem/facet). Some details depend on the Facet version; the panel falls back
-to older behaviour by itself.
+to older behaviour by itself. astro-id 1.0.0 was tested against Facet `facet-1.33.1` (add-on contract
+PLUGIN_BOUNDARY v0.6.12).
 
 If you keep a large library, [Facet](https://github.com/ncoevoet/facet) is the organizer and astro-id runs inside it
 as the **Astro** panel. You can then search your library by what is in the sky (type `orion` or `jupiter`).
@@ -780,8 +787,11 @@ The full factor table: [Confidence scale](REFERENCE.md#confidence-scale).
   night.
 - **The Moon command** is a first version and is not in the Facet panel yet.
 - **Facet add-on support** needs a Facet build with add-ons (experimental, [section 7](#7-bigger-libraries-facet-experimental)).
+- **No phones or tablets in 1.0.0.** Use the page in a desktop browser. The Android app and its bridge
+  (`android-app/`, `bridge/`) are experimental and not part of 1.0.0.
 
-Known open issues are tracked in [ISSUES.md](archive/ISSUES.md). One a user can meet: when a re-solve fails on a photo,
+Known open issues are tracked in [GitHub Issues](https://github.com/raysalem/astro-id/issues); the ones open at
+1.0.0 are listed in [CHANGELOG.md](../CHANGELOG.md#known-limits) (older records: [ISSUES.md](archive/ISSUES.md)). One a user can meet: when a re-solve fails on a photo,
 its label file keeps the earlier solve's labels, so the viewer can still draw them while step 2 says "not solved".
 
 ## 13. Open source
