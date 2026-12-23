@@ -525,7 +525,20 @@ of the sky. It needs at least 3 different views, for example the photos of a tel
 as one, also when the stars have drifted. With fewer than 10 stars, or many hot pixels, it may ask for more views. Three photos full of leaves can give a false spot: take more, with open sky. `--map FILE.jpg` saves the first photo that was used, with the spots circled, never over an existing file, `--json` prints the report as JSON. Photos are read,
 never changed. It cannot tell dust on the sensor from dirt at the back of the lens (try another lens), and dirt on the front
 of the lens does not show as spots. "No spots found" is no proof of a clean sensor: small or faint spots show better at a
-small aperture. Programs use `astro_id.dust.DustCheck`: `add(photo)` for each photo, then `report()`.
+small aperture. Trees or a roof near a place make it uncertain: such places are listed with "?" (and as `unsure` in
+`--json`), not as spots; more photos with open sky at that place tell.
+
+Programs use `astro_id.dust.DustCheck`: `add(photo, new_view=None)` for each photo (a path or an open PIL image; returns
+"" or why the photo was left out), then `report()`.
+- `new_view=True`: the camera now looks at another part of the sky (for example the first photo after a slew to the next
+  alignment star); the photo starts a view of its own.
+- `new_view=False`: one more photo of the same view as the last photo used.
+- `new_view=None` (default): tell by looking (stars, or a tree or roof at the same place). A camera that does not move with
+  the sky, or the same roof line in every photo, can make all directions one view: say True then.
+
+`report()` gives a `DustReport`: `spots` (deepest first; each `Spot` has `x`, `y` as shares of the stored photo from the
+top left, `width`, `depth`, `seen` and `views`), `unsure` (places near trees or a roof that dust or leaves could explain;
+never in `spots`), `views`, `photos`, `enough` (False: fewer than 3 different views, nothing said) and `text` for the screen.
 
 ## Stacking sequences
 
