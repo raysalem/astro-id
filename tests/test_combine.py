@@ -354,3 +354,55 @@ def test_a_solver_that_ran_out_of_time_is_asked_twice_and_not_more(save):
     assert not s.verdicts()[1].usable
     s.choose(1, True)
     assert asked == ["first", "elsewhere", "elsewhere"]
+
+
+def test_faint_stars_that_go_evenly_do_not_refuse_a_photo_that_hardly_moved(save):
+    """In real photos 39-43 % of the reference's faint stars are not found again, however well lined up."""
+    faint = np.argsort(-FLUX)[150:]
+    keep = np.ones(len(STARS), bool)
+    keep[np.random.default_rng(11).choice(faint, int(0.65 * len(faint)), replace=False)] = False
+    paths = [save(0)] + [save(n, seed=n, stars=STARS[keep], flux=FLUX[keep], dx=0.5 * n) for n in range(1, 4)]
+    s = stacked(paths)
+    ref, p = s._photos[0], s._photos[1]
+    gone = np.isinf(combine.cKDTree(p.xy).query(ref.xy, distance_upper_bound=combine.STILL)[0])
+    assert gone.mean() > 0.42                                  # more than the old limit of 0.4 of all
+    assert s.used == 4, s.verdicts()
+    for n in range(1, 4):
+        shift = s._at(s._photos[n].coef, np.array([[W / 2, H / 2]])) - (W / 2, H / 2)
+        np.testing.assert_allclose(shift, [[0.5 * n, 0]], atol=0.3)
+
+
+def test_lamps_matched_while_the_sky_is_lost_are_refused(save):
+    """The lamps fill the lower two thirds and stand still; the sky above is another one: whole ninths where every star
+    has gone. Matching on the lamps would be a wrong line-up."""
+    rng = np.random.default_rng(12)
+    lamps = np.c_[rng.uniform(20, W - 20, 240), rng.uniform(H * 0.36, H - 20, 240)]
+    sky = np.c_[rng.uniform(0, W, 200), rng.uniform(15, H * 0.3, 200)]
+    other = np.c_[rng.uniform(0, W, 200), rng.uniform(15, H * 0.3, 200)]
+    flux = np.r_[np.full(240, 200.0), FLUX[:200]]
+    s = stacked([save(0, stars=np.r_[lamps, sky], flux=flux), save(1, seed=1, stars=np.r_[lamps, other], flux=flux)])
+    assert not s.verdicts()[1].used, s.verdicts()
+
+
+def test_false_detections_on_dark_ground_do_not_refuse_a_strip_of_sky(save):
+    """Sky in the top third only; the ground shows faint specks of noise, other ones in every photo."""
+    rng = np.random.default_rng(7)
+    sky = np.c_[rng.uniform(-150, W + 150, 260), rng.uniform(15, H * 0.32, 260)]
+    paths = []
+    for n in range(6):
+        g = np.random.default_rng(100 + n)       # 12 in each ninth of the ground: about a seventh of a sky ninth
+        specks = np.concatenate([np.c_[g.uniform(c * W / 3 + 20, (c + 1) * W / 3 - 20, 12),
+                                       g.uniform(r * H / 3 + 20, (r + 1) * H / 3 - 20, 12)] for c in range(3) for r in (1, 2)])
+        paths.append(save(n, seed=n, stars=np.r_[sky + (7.0 * n, 0), specks], flux=np.r_[FLUX[:260], np.full(72, 80.0)]))
+    s = stacked(paths)
+    assert s.used == 6, s.verdicts()
+
+
+@pytest.mark.parametrize("counts, filled", [
+    ([60, 65, 70, 15, 15, 15, 15, 15, 15], 3),     # a strip of sky; specks on the ground do not count
+    ([60, 65, 70, 30, 30, 30, 0, 0, 0], 6),        # thinner sky lower down still counts
+    ([8, 8, 8, 4, 4, 4, 0, 0, 0], 3),              # a sparse field: under 5 points is not a part with stars
+    ([8, 8, 8, 5, 5, 0, 0, 0, 0], 5),
+])
+def test_which_ninths_have_stars(counts, filled):
+    assert len(combine._filled(np.repeat(np.arange(9), counts))) == filled

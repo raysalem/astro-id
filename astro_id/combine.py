@@ -59,6 +59,9 @@ MIN_SPREAD = 4           # ... in at least this many ninths of the picture (lamp
 #                          reference has stars in no more
 SOLVES = 2               # tries per photo: a solver that ran out of time may do better once
 STILL = 2.0              # px: matched points that moved less than this may be lamps, not stars
+LAMPS_LEFT = 0.7         # a ninth with stars where this share of the reference's points moved: the sky went, lamps stayed
+LAMP_STARS = 2 * BRIGHT  # ... counted on this many of its brightest: noise detections are lost between any two photos
+FILLED, FILLED_MIN = 0.25, 5   # a ninth has stars with this share of the mean of the three fullest, and this many points
 REFERENCE_STARS = 40     # a reference has this many or more; how many a good photo shows depends on lens and sky
 SOFT_PX = 16.0           # through a telescope all stars are wide: this wide is accepted when three photos agree
 EMPTY = 0.05             # no photo weighs under 0.1, so less than this is what rounding left of photos taken out
@@ -94,6 +97,18 @@ class _Photo:
     usable: bool = True
     stuck: bool = False                  # in the sum, and its file is gone
     solves: int = 0
+
+
+def _ninths(xy: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """Which ninth of the picture (0-8) each point is in."""
+    h, w = shape
+    return np.clip((3 * xy / (w, h)).astype(int), 0, 2) @ (3, 1)
+
+
+def _filled(ninth: np.ndarray) -> np.ndarray:
+    """The ninths that have stars, not a speck of noise on dark ground: ``FILLED`` of the mean of the three fullest."""
+    counts = np.bincount(ninth, minlength=9)
+    return np.flatnonzero(counts >= max(FILLED_MIN, FILLED * np.sort(counts)[-3:].mean()))
 
 
 def _terms(n_pairs: int) -> int:
@@ -316,9 +331,17 @@ class PhotoStack:
         new = np.isinf(cKDTree(ref.xy).query(p.xy, distance_upper_bound=STILL)[0])
         moving = self._search(ref.xy[gone], p.xy[new], psf, p.path.name)
         moved = found is None or np.median(np.hypot(*(self._norm(ref.xy) @ found[0]).T)) >= STILL
-        if moving is None:                     # nothing moved: right if nearly everything stayed, else those are the lamps
-            return found[0] if not moved and gone.mean() < 0.4 else None
+        if moving is None:                     # nothing moved: right unless whole parts of the sky went, the lamps stayed
+            return found[0] if not moved and not self._sky_went(ref.xy[:LAMP_STARS], gone[:LAMP_STARS]) else None
         return moving[0] if moved or 3 * moving[1] >= found[1] else found[0]
+
+    def _sky_went(self, xy: np.ndarray, gone: np.ndarray) -> bool:
+        """Judged by place: faint stars that are not found again go evenly (39-43 % in real photos, however well lined
+        up); when the stars moved and lamps stood still, ninths with stars lose nearly all of them (about 80 %). ``xy``:
+        the brightest only, as a noisy photo loses most of its faint points (golden 03: 69 % of all, 6 % of the 400
+        brightest)."""
+        ninth = _ninths(xy, self._shape)
+        return any(gone[ninth == n].mean() >= LAMPS_LEFT for n in _filled(ninth))
 
     def _search(self, a: np.ndarray, b: np.ndarray, psf: float, name: str) -> tuple[np.ndarray, int] | None:
         """(mapping, matched stars) from stars ``a`` of the reference to stars ``b``, both brightest first."""
@@ -368,11 +391,10 @@ class PhotoStack:
         first = guess[:BRIGHT]
         visible = ((first > 8) & (first < (w - 8, h - 8))).all(axis=1)
         found = np.isfinite(tree.query(first[visible], distance_upper_bound=3.0)[0]) if visible.any() else np.zeros(1)
-        ninth = (3 * a / (w, h)).astype(int) @ (3, 1)
+        ninth = _ninths(a, self._shape)
         spread = np.unique(ninth[ok])
-        there_are = np.unique(ninth, return_counts=True)[1] >= 0.03 * len(a)          # not a speck of noise on dark ground
         log.info("%s: %d stars matched, %.2f px, %.0f%% of the bright ones", name, ok.sum(), rms, 100 * found.mean())
-        good = rms <= MAX_RMS and found.mean() >= MIN_SHARED and len(spread) >= max(3, min(MIN_SPREAD, int(there_are.sum())))
+        good = rms <= MAX_RMS and found.mean() >= MIN_SHARED and len(spread) >= max(3, min(MIN_SPREAD, len(_filled(ninth))))
         return (coef, int(ok.sum())) if good else None
 
     # ---- pixels -------------------------------------------------------------------------------------------------
