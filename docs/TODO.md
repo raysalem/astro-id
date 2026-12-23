@@ -46,7 +46,7 @@ Backlog, one line each. Status as of 2026-11-15 (main = 8c8ee5c, the Moon releas
 ## Docs
 - [ ] Third-party notices: confirm the README lists the licenses of downloaded data (OpenNGC CC-BY-SA, Stellarium constellation lines GPL-2, Hipparcos, DE421).
 - [ ] DETAILS: the dated sections stop at 2026-11-11 for the add-on design; fold in model D, the keeper and safe update (see FEATURES).
-- [ ] The `tools/check_docs.py` link check and `dev-notes/tools/check.py` overlap; keep one in CI when the owner decides.
+- [ ] The `tools/check_docs.py` link check and dev-notes `tools/check.py` overlap; keep one in CI when the owner decides.
 
 ## Standalone mode (2026-11-18)
 - [ ] Adapters for other tools through the photo-source protocol (`astro_id/sources/base.py`), or an MCP server speaking Facet's tool names, which `McpFacetClient` already uses.

@@ -1,3 +1,3 @@
-# settings for dev-notes/tools/check.py (see dev-notes/templates/dev-notes.toml)
+# settings for the dev-notes check (https://github.com/raysalem/dev-notes, tools/check.py; template templates/dev-notes.toml)
 [size_limits]
 "docs/GUIDE.md" = 700   # the one user guide (plan 2026-12-17-user-guide)

@@ -7,7 +7,7 @@ Moved to the [user guide, "Requirements and one-time setup"](GUIDE.md#2-requirem
 1. Clone, then `uv sync --frozen`.
 2. Run the suites in [TESTING](TESTING.md).
 3. Work in a branch or worktree, never in a checkout a running Facet add-on uses: the add-on restarts itself when its files change.
-4. Check: `python dev-notes/tools/check.py` prints `0 error(s)`.
+4. Check: clone https://github.com/raysalem/dev-notes beside this repo, then `python ../dev-notes/tools/check.py --repo .` prints `0 error(s)`.
 
 ## Configuration
 | Key / file | Default | Meaning |

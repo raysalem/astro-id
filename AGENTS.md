@@ -2,14 +2,14 @@
 
 <!-- dev-notes:begin v1.2.0 -->
 ## Dev notes (plan, read, finalize, execute, review)
-This repo follows dev-notes v1.2.0 (dev-notes/STANDARD.md). The seven steps:
+This repo follows the dev-notes standard, kept in its own repository and never copied here: https://github.com/raysalem/dev-notes (STANDARD.md). The seven steps:
 1. Plan (draft). Read this file, the open plans in docs/plans/, and the Decisions and Gotchas in docs/DETAILS.md. Draft your plan in docs/plans/ (one file per task, named by date and slug) before you open any code.
 2. Read the code the draft names, through the language server (text search where none runs). Code is the truth: where a doc disagrees with it, note it in the plan and fix the doc in step 5.
 3. Finalize the plan: real files and symbols, subtasks, and the agent that owns each. A design change waits for the owner's OK. No code edits before the plan is final.
 4. Execute, in a branch or worktree.
 5. Update the docs in the same change: decisions and gotchas in docs/DETAILS.md, bugs in docs/ISSUES.md, the plan's status.
 6. Review. A reviewer that did not write the change reviews each subtask before it is marked done, and the whole change before the PR.
-7. Iterate. Update the plan first, then the code; repeat 4 to 6 until the review passes. Then run `python dev-notes/tools/check.py`.
+7. Iterate. Update the plan first, then the code; repeat 4 to 6 until the review passes. Then run the dev-notes check from a clone of that repository beside this one: `python ../dev-notes/tools/check.py --repo .`.
 
 Do not push to shared branches, merge, or open PRs unless the owner says so.
 <!-- dev-notes:end -->
@@ -43,7 +43,7 @@ Run from the repo root. Python 3.12, uv, Node 22.
 | Test (Python) | `uv run pytest -q` (add `-rs` to see what skipped) |
 | Test (panel, Node) | `node --test tests/js/bridge.test.js`, `node --test tests/js/panel.test.js`, `node --test tests/js/panel-local.test.js` and `node --test tests/js/i18n.test.js` |
 | Docs links and personal text | `uv run python tools/check_docs.py` |
-| dev-notes check | `python dev-notes/tools/check.py` |
+| dev-notes check | `python ../dev-notes/tools/check.py --repo .` (clone https://github.com/raysalem/dev-notes beside this repo) |
 | Requirements on this machine | `uv run astro-id check` |
 | CI by hand | `gh workflow run ci.yml --ref <branch>` |
 

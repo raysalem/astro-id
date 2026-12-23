@@ -10,9 +10,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: raysalem/dev-notes
+          path: _dev-notes
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: dev-notes check
         # Pull request: compare with the target branch. Push: compare with the commit before the push.
-        run: python dev-notes/tools/check.py --base "${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.before }}"
+        run: python _dev-notes/tools/check.py --repo . --base "${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.before }}"
