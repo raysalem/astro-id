@@ -23,6 +23,9 @@ star detection, star matching, quality, cull rules and solving are astro-id's ow
 **Review** (independent, 2026-12-22): changes needed, all made: crumbs after taking photos out, lamps matched as stars, sparse
 fields taken for cloud, solves that could not help, one error costing the stack, clean pixels clipped in small stacks. Each
 has a test.
+Second review: ready for a first try with a camera lens and open sky; its further points are fixed too, with tests: a strip of
+sky over dark or lit ground, one bad early photo at a telescope, an interrupted last pass, photos without a measurable star
+width, a second try for a solver that ran out of time. Left: files are not written under a temporary name first.
 
 **Not done:** RAW input, darks and flats, drizzle, a mosaic larger than the reference photo.
 Where two trails cross in a small stack both can stay.

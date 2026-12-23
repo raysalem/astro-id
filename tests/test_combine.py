@@ -289,3 +289,68 @@ def test_a_slow_choice_can_be_stopped(save):
     s._solve = lambda path, cancel: stop.set()
     s.choose(2, True, stop)
     assert s.used == 2 and s.verdicts()[2].usable         # not proven useless, only stopped
+
+
+def test_an_interrupted_last_pass_can_be_done_again(save, monkeypatch):
+    s = stacked([save(n, seed=n, sigma=5.0 + n * 0.9, flux=FLUX * 6, stars=STARS[:200], dx=3 * n) for n in range(3)])
+    assert s.reference is None
+    stop, read = Event(), s._read
+
+    def read_and_stop(p):
+        stop.set()
+        return read(p)
+    monkeypatch.setattr(s, "_read", read_and_stop)
+    s.finish(stop)
+    monkeypatch.setattr(s, "_read", read)
+    s.finish()
+    assert not any("Waiting" in v.reason for v in s.verdicts().values()) and all(p.coef is not None for p in s._photos.values())
+
+
+@pytest.mark.parametrize("lamps", [0, 160])
+def test_a_strip_of_sky_over_dark_or_lit_ground(save, lamps):
+    rng = np.random.default_rng(7)
+    sky = np.c_[rng.uniform(-150, W + 150, 260), rng.uniform(15, H * 0.32, 260)]
+    ground = np.c_[rng.uniform(20, W - 20, lamps), rng.uniform(H * 0.5, H - 20, lamps)]
+    flux = np.r_[FLUX[:260], np.full(lamps, 200.0)]
+    s = stacked([save(n, seed=n, stars=np.r_[sky + (7.0 * n, 0), ground], flux=flux) for n in range(6)])
+    for n in range(1, 6):
+        if s.verdicts()[n].used:
+            shift = s._at(s._photos[n].coef, np.array([[W / 2, H / 6]])) - (W / 2, H / 6)
+            np.testing.assert_allclose(shift, [[7.0 * n, 0]], atol=1.0)
+    assert s.used >= 5, s.verdicts()
+
+
+def test_one_bad_early_photo_does_not_hold_back_a_telescope(save):
+    soft = dict(flux=FLUX * 6, stars=STARS[:200])
+    s = stacked([save("worse", sigma=9.0, **soft)] + [save(n, seed=n, sigma=5.0, dx=2 * n, **soft) for n in range(3)])
+    assert s.used == 3 and not s.verdicts()[0].used
+
+
+def test_stars_without_a_width_still_make_a_stack_in_the_end(save):
+    s = stacked([save(n, seed=n, dx=2 * n) for n in range(2)])
+    s = PhotoStack()
+    quality = s._quality
+    s._quality = lambda *a: {**quality(*a), "fwhm_px": None, "elongation": None}
+    for n in range(2):
+        s.add(n, save(f"s{n}", seed=n, dx=2 * n))
+    assert s.used == 0
+    s.finish()
+    assert s.used == 2
+    empty = stacked([save("empty", stars=STARS[:3], flux=FLUX[:3])])
+    empty.finish()
+    assert "Waiting" not in empty.verdicts()[0].reason
+
+
+def test_a_solver_that_ran_out_of_time_is_asked_twice_and_not_more(save):
+    asked = []
+
+    def solve(path, cancel):
+        asked.append(path.stem)
+        return plate() if path.stem == "first" else None
+    other = np.random.default_rng(99).uniform((0, 0), (W, H), STARS.shape)
+    s = stacked([save("first"), save("elsewhere", stars=other)], solve=solve)
+    assert s.verdicts()[1].usable
+    s.choose(1, True)
+    assert not s.verdicts()[1].usable
+    s.choose(1, True)
+    assert asked == ["first", "elsewhere", "elsewhere"]

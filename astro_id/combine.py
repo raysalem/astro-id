@@ -55,7 +55,9 @@ FIRST_SHIFT, WIDE_SHIFT = 0.03, 0.15     # searched around the previous photo's 
 MIN_PAIRS, QUADRATIC_PAIRS, CUBIC_PAIRS = 15, 40, 150
 MAX_RMS = 1.0            # stack px: a looser fit would blur the stars
 MIN_SHARED = 0.4         # share of the reference's bright stars inside the photo that must be found in it
-MIN_SPREAD = 4           # ... in at least this many ninths of the picture: lamps and roofs fill fewer
+MIN_SPREAD = 4           # ... in at least this many ninths of the picture (lamps and roofs fill fewer), or 3 where the
+#                          reference has stars in no more
+SOLVES = 2               # tries per photo: a solver that ran out of time may do better once
 STILL = 2.0              # px: matched points that moved less than this may be lamps, not stars
 REFERENCE_STARS = 40     # a reference has this many or more; how many a good photo shows depends on lens and sky
 SOFT_PX = 16.0           # through a telescope all stars are wide: this wide is accepted when three photos agree
@@ -91,6 +93,7 @@ class _Photo:
     added: bool = field(default=False)
     usable: bool = True
     stuck: bool = False                  # in the sum, and its file is gone
+    solves: int = 0
 
 
 def _terms(n_pairs: int) -> int:
@@ -109,13 +112,14 @@ class PhotoStack:
         self._ref_sky: np.ndarray | None = None  # sky of the reference per cell
         self._sum = self._weight = self._square = None
         self._clean: tuple[np.ndarray, np.ndarray] | None = None     # finish(): sum and weight without outliers
+        self._hopeless = False                   # finish() found no photo to start from
 
     # ---- photos in, verdicts out ------------------------------------------------------------------------------
 
     def add(self, key: int, path: Path, cancel=None) -> None:
         """Measure the photo and use it if it is good. A bad or unreadable photo gets a verdict, never an error."""
         p = self._photos[key] = _Photo(Path(path))
-        self._clean = None
+        self._clean, self._hopeless = None, False
         try:
             rgb, gray, reduce = self._read(p)
             with ThreadPoolExecutor(2) as pool:                    # the slow half: 1.5 and 5 s on a laptop
@@ -150,7 +154,7 @@ class PhotoStack:
                 self._line_up(key, self._read(p)[0], cancel)
             except Exception as exc:  # noqa: BLE001
                 log.warning("%s: not added", p.path.name, exc_info=exc)
-            p.usable = p.coef is not None or _stopped(cancel)
+            p.usable = p.coef is not None or _stopped(cancel) or self._solve_may_help(p)
         self._clean = None
         self._update(cancel, {})
 
@@ -174,13 +178,15 @@ class PhotoStack:
         return cull_session({k: p.quality for k, p in self._photos.items() if p.quality}, self._rule)["frames"]
 
     def _verdict(self, key: int, p: _Photo, rules: dict) -> Verdict:
-        bad = " ".join(_plain(c) for c in rules[key]["checks"]) if key in rules else ""
+        checks = rules[key]["checks"] if key in rules else []
+        bad = _plain(checks[0]) if checks else ""          # the first says it: a blurred photo also shows fewer stars
         if p.stuck:
             return Verdict(True, "It could not be taken out: its file cannot be read any more.", p.quality)
         if p.problem:                                              # "out of focus" says more than "no stars matched"
             return Verdict(False, bad or p.problem, p.quality, p.usable)
         if p.coef is None:
-            return Verdict(False, bad or "Waiting for the first good photo.", p.quality)
+            return Verdict(False, bad or ("Too few clear stars to line the photos up." if self._hopeless else
+                                          "Waiting for the first good photo."), p.quality)
         if p.choice is None:
             return Verdict(not bad, bad, p.quality)
         return Verdict(p.choice, (f"Used by choice. {bad}".strip() if bad else "") if p.choice else "Left out by choice.",
@@ -215,13 +221,9 @@ class PhotoStack:
 
     def _soft_reference(self) -> int | None:
         """Three photos with the same wide stars: that is this telescope and this air, not one photo out of focus."""
-        ready = self._ready()
-        widths = [p.quality["fwhm_px"] for p in ready.values()]
-        if len(ready) < 3 or max(widths) > min(SOFT_PX, 1.3 * min(widths)):
-            return None
-        if any((p.quality["elongation"] or 1.0) > GRADE_B["elongation"] for p in ready.values()):
-            return None
-        return min(ready, key=lambda k: ready[k].quality["fwhm_px"])
+        wide = sorted((p.quality["fwhm_px"], k) for k, p in self._ready().items()
+                      if p.quality["fwhm_px"] <= SOFT_PX and (p.quality["elongation"] or 1.0) <= GRADE_B["elongation"])
+        return next((k for (w, k), (w3, _) in zip(wide, wide[2:]) if w3 <= 1.3 * w), None)
 
     def _ready(self) -> dict[int, _Photo]:
         return {k: p for k, p in self._photos.items() if p.quality and p.quality["fwhm_px"] and len(p.xy) >= MIN_PAIRS}
@@ -242,19 +244,29 @@ class PhotoStack:
         p.sky, p.weight = np.zeros((3, 3), np.float32), 1.0
         self._ref_noise = _noise(linear)
         self.reference = key
-        for k, other in self._photos.items():
-            if other is not p and other.xy is not None and not _stopped(cancel):
+        self._join(cancel)
+
+    def _join(self, cancel) -> None:
+        """Line up the photos that came before the reference, or were interrupted."""
+        for k, p in self._photos.items():
+            if p.xy is not None and p.coef is None and not p.problem and p.usable and not _stopped(cancel):
                 try:
-                    self._line_up(k, self._read(other)[0], cancel)
+                    self._line_up(k, self._read(p)[0], cancel)
                 except Exception as exc:  # noqa: BLE001
-                    log.warning("%s: not added", other.path.name, exc_info=exc)
-                    other.problem, other.coef, other.usable = "Something went wrong with this photo.", None, False
+                    log.warning("%s: not added", p.path.name, exc_info=exc)
+                    p.problem, p.coef, p.usable = "Something went wrong with this photo.", None, False
 
     def _ask(self, p: _Photo, cancel):
-        if self._solve is None or _stopped(cancel):
+        if self._solve is None or p.solves >= SOLVES or _stopped(cancel):
             return None
         sol = self._solve(p.path, cancel)
+        p.solves += not _stopped(cancel)
         return sol if sol is not None and sol.solved else None
+
+    def _solve_may_help(self, p: _Photo) -> bool:
+        ref = self._photos[self.reference]
+        return (self._solve is not None and p.solution is None and p.solves < SOLVES
+                and (ref.solution is not None or ref.solves < SOLVES))
 
     def _line_up(self, key: int, rgb: np.ndarray, cancel) -> None:
         p, ref = self._photos[key], self._photos[self.reference]
@@ -270,7 +282,7 @@ class PhotoStack:
             if _stopped(cancel):
                 return
             coef = self._by_solution(ref, p)
-            p.usable = coef is not None
+            p.usable = coef is not None or self._solve_may_help(p)
         if coef is None:
             p.problem = "It could not be lined up with the first photo: too few of the same stars."
             return
@@ -303,9 +315,9 @@ class PhotoStack:
             return None if found is None else found[0]
         new = np.isinf(cKDTree(ref.xy).query(p.xy, distance_upper_bound=STILL)[0])
         moving = self._search(ref.xy[gone], p.xy[new], psf, p.path.name)
-        if moving is None:
-            return None if found is None else found[0]
         moved = found is None or np.median(np.hypot(*(self._norm(ref.xy) @ found[0]).T)) >= STILL
+        if moving is None:                     # nothing moved: right if nearly everything stayed, else those are the lamps
+            return found[0] if not moved and gone.mean() < 0.4 else None
         return moving[0] if moved or 3 * moving[1] >= found[1] else found[0]
 
     def _search(self, a: np.ndarray, b: np.ndarray, psf: float, name: str) -> tuple[np.ndarray, int] | None:
@@ -356,9 +368,11 @@ class PhotoStack:
         first = guess[:BRIGHT]
         visible = ((first > 8) & (first < (w - 8, h - 8))).all(axis=1)
         found = np.isfinite(tree.query(first[visible], distance_upper_bound=3.0)[0]) if visible.any() else np.zeros(1)
-        spread = {(int(3 * x / w), int(3 * y / h)) for x, y in a[ok]}
+        ninth = (3 * a / (w, h)).astype(int) @ (3, 1)
+        spread = np.unique(ninth[ok])
+        there_are = np.unique(ninth, return_counts=True)[1] >= 0.03 * len(a)          # not a speck of noise on dark ground
         log.info("%s: %d stars matched, %.2f px, %.0f%% of the bright ones", name, ok.sum(), rms, 100 * found.mean())
-        good = rms <= MAX_RMS and found.mean() >= MIN_SHARED and len(spread) >= MIN_SPREAD
+        good = rms <= MAX_RMS and found.mean() >= MIN_SHARED and len(spread) >= max(3, min(MIN_SPREAD, int(there_are.sum())))
         return (coef, int(ok.sum())) if good else None
 
     # ---- pixels -------------------------------------------------------------------------------------------------
@@ -451,9 +465,14 @@ class PhotoStack:
         """Leave out what only one photo shows. Without a sound photo the least blurred one becomes the reference."""
         if self.reference is None:
             ready = self._ready()
-            if not ready:
+            starry = {k: p for k, p in self._photos.items() if p.xy is not None and len(p.xy) >= MIN_PAIRS}
+            if not starry:
+                self._hopeless = True
                 return
-            self._start(min(ready, key=lambda k: ready[k].quality["fwhm_px"]), None, cancel)
+            self._start(min(ready, key=lambda k: ready[k].quality["fwhm_px"]) if ready else      # else: no width to go by
+                        max(starry, key=lambda k: len(starry[k].xy)), None, cancel)
+        else:
+            self._join(cancel)
         ref = self._photos[self.reference]
         ref.solution = ref.solution or self._ask(ref, cancel)      # it may have run out of time before
         self._update(cancel, {})
