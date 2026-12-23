@@ -1,5 +1,5 @@
 """The shared core (astro_id/core/): it stands alone, does nothing at import, never uses the network, and the old import
-paths act on the real modules (docs/plans/2026-12-21-shared-core.md)."""
+paths act on the real modules (docs/archive/plans/2026-12-21-shared-core.md)."""
 from __future__ import annotations
 
 import ast

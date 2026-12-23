@@ -155,7 +155,7 @@ def solve_files(files: list[Path], args, stack_cfg, on_frame=None) -> list[dict]
     done = 0
     singles = [g[0] for g in groups if len(g) == 1]
     workers = solve_workers(len(singles))
-    if workers > 1:   # several photos at once (docs/plans/2026-12-15-parallel-solve.md); same results as serial
+    if workers > 1:   # several photos at once (docs/archive/plans/2026-12-15-parallel-solve.md); same results as serial
         log.info("solving %d photos, %d at a time", len(singles), workers)
 
         def pooled(f, out):

@@ -1029,7 +1029,7 @@ def limiting_mag_from_zero_point(det: Detections | None, match_xy: np.ndarray,
 
 
 # ---------------------------------------------------------------- solve modes
-SOLVE_MODES = ("full", "fast", "coarse_fine")  # see solve_gray and docs/plans/2026-12-15-coarse-fine.md
+SOLVE_MODES = ("full", "fast", "coarse_fine")  # see solve_gray and docs/archive/plans/2026-12-15-coarse-fine.md
 FAST_BIN = 2         # fast: the whole solve on a FAST_BIN x FAST_BIN binned work image
 CF_BIN = 2           # coarse-to-fine: the coarse pass (detection, ASTAP, crude fit) on a CF_BIN x CF_BIN binned copy
 CF_MIN_EDGE = 1500   # fast / coarse-to-fine only when the binned long edge keeps at least this many px

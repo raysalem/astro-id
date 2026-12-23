@@ -249,7 +249,7 @@ defocused 04), the same names at 65+ except NGC 129 on 08, and one golden amber 
 reference against 1.0). A fallback costs the binned pass and its ASTAP run (5 to 22 s here), so on this set the
 total is slower than `full`: it pays on folders of large, well-focused frames that solve at grade A or B.
 Quality metrics (3 full-resolution passes) are the same in every mode. Plan:
-`docs/plans/2026-12-15-coarse-fine.md`.
+`docs/archive/plans/2026-12-15-coarse-fine.md`.
 
 ## All options
 
@@ -454,7 +454,7 @@ drop out). A failed solve below 2400 px says so: "too few stars at this size ...
 PC with 16 or more logical cores (fewer cores, fewer workers). The results are the same as one at a time;
 only the order they finish in changes. Set `ASTRO_ID_WORKERS=1` to solve one photo at a time (or another number
 to change the pool). Stacking sequences are solved in turn. Binning the image before star detection loses accuracy on
-defocused and crowded frames (plan `docs/plans/2026-12-15-parallel-solve.md`), so it is only the `fast` choice of
+defocused and crowded frames (plan `docs/archive/plans/2026-12-15-parallel-solve.md`), so it is only the `fast` choice of
 [Solve speed](#solve-speed-solve_mode).
 
 ## Confidence scale

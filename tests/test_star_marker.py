@@ -1,4 +1,4 @@
-"""A named star on its own bright blob is drawn on the blob (B-G7, plan docs/plans/2026-12-15-star-blob-marker.md).
+"""A named star on its own bright blob is drawn on the blob (B-G7, plan docs/archive/plans/2026-12-15-star-blob-marker.md).
 Synthetic only."""
 from __future__ import annotations
 

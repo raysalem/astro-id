@@ -1,4 +1,4 @@
-"""Solve several photos at once (docs/plans/2026-12-15-parallel-solve.md).
+"""Solve several photos at once (docs/archive/plans/2026-12-15-parallel-solve.md).
 
 Each photo is independent (its own image, ASTAP run and output files), so a folder is spread over a pool of worker
 processes. Results are the same as one at a time; only the finish order changes. One worker = the serial path."""

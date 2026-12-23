@@ -1,5 +1,5 @@
 """Standalone round 2 (astro-id serve on folders on disk): one test per bug-hunt finding, named by its id
-(docs/ISSUES.md), and one acceptance test per owner decision, named by its date. The solve itself is faked: each test
+(docs/archive/ISSUES.md), and one acceptance test per owner decision, named by its date. The solve itself is faked: each test
 drives the server's own routes with a run_session that emits what the real one emits."""
 from __future__ import annotations
 
@@ -463,7 +463,7 @@ def test_decision_2026_12_05_R2_02_a_second_tab_is_refused_and_points_to_the_fir
 
 
 def test_0_13_3_a_tab_that_died_without_closing_lets_go_after_TAB_LIVE(night):
-    """docs/ISSUES.md (0.13.2 recheck): the holding tab died without its release (a crash, a killed browser); the tab
+    """docs/archive/ISSUES.md (0.13.2 recheck): the holding tab died without its release (a crash, a killed browser); the tab
     left open got 409 "open in another tab now" on every write past the 180 s limit, until a folder load or a restart,
     and "Set for this photo" (api/photo-info) was not checked at all. A hold not seen for TAB_LIVE now passes to the
     first tab that writes; while the holder is alive the other tab still changes nothing, photo notes included."""

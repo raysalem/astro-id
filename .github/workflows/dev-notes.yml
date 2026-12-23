@@ -1,22 +1,38 @@
+# The dev-notes check. Nothing of dev-notes is copied into this repo: the job checks out
+# raysalem/dev-notes at the version the AGENTS.md block names (tag vX.Y.Z) and runs its check.
+# Set the repository variable DEV_NOTES_REF to use another ref. While raysalem/dev-notes is
+# private, add a read-only token for it as the secret DEV_NOTES_TOKEN.
 name: dev-notes
 on:
   pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]  # edited: the plan is the PR description
   push:
     branches: [main]
+permissions:
+  contents: read
+  pull-requests: read
 jobs:
   docs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          path: repo
           fetch-depth: 0
+      - name: dev-notes version from the AGENTS.md block
+        id: v
+        run: echo "ref=v$(sed -n 's/^[[:space:]]*<!-- dev-notes:begin v\([^ ]*\) -->.*/\1/p' repo/AGENTS.md | head -n 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: raysalem/dev-notes
-          path: _dev-notes
+          ref: ${{ vars.DEV_NOTES_REF || steps.v.outputs.ref }}
+          token: ${{ secrets.DEV_NOTES_TOKEN || github.token }}
+          path: dev-notes
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: dev-notes check
+        env:
+          GH_TOKEN: ${{ github.token }}  # D6 reads the pull request for a push to main
         # Pull request: compare with the target branch. Push: compare with the commit before the push.
-        run: python _dev-notes/tools/check.py --repo . --base "${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.before }}"
+        run: python dev-notes/tools/check.py --repo repo --base "${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.before }}"

@@ -18,7 +18,7 @@
 
 ## Moon close-ups (2026-11-15, first version)
 - `astro-id moon <photo-or-folder> [--time] [--site] [--north-angle] [--mirror] [--to] [--json]`: fits the disc, reads the phase or an eclipse, finds the orientation (given angle, time + site with a level camera, or a maria fit), and names maria, large craters, mountain ranges and Apollo sites on the lit part, 0-100 each, in `<name>_moon.jpg`.
-- Limits: craters need a disc of about 250 px, maria about 60 px; not wired into `solve`, `label` or the Facet add-on yet. Method, measurements and what is left: [the Moon plan](plans/2026-11-15-moon-features.md); examples: [examples/moon](../examples/README.md#moon-photos-moon).
+- Limits: craters need a disc of about 250 px, maria about 60 px; not wired into `solve`, `label` or the Facet add-on yet. Method, measurements and what is left: [the Moon plan](archive/plans/2026-11-15-moon-features.md); examples: [examples/moon](../examples/README.md#moon-photos-moon).
 
 ## Facet plugin
 - `facet_plugin/astro_id.py`: Facet plugin, `on_score_complete` queues astro photos (category astro, astro tags, or under `roots`) to one background worker that runs the engine and writes tags.
@@ -193,4 +193,4 @@ Facet side: fix/review-all (merge 494539802), PLUGIN_MCP_REVIEW §3 tag model D.
 - A black or nearly black photo stops before ASTAP, and the message says why. (#6)
 - A solve that failed because of ASTAP itself says so, with ASTAP's exit code.
 - 16-bit, 32-bit and float gray photos solve; labeled copies of portrait photos are upright.
-- Bugs fixed in the same version: [ISSUES](ISSUES.md) B-E12 to B-E23.
+- Bugs fixed in the same version: [ISSUES](archive/ISSUES.md) B-E12 to B-E23.
