@@ -60,7 +60,7 @@ test("every en.json key is used (no dead words for translators)", () => {
 });
 
 test("bridge.js words are in en.json under bridge.*, word for word", () => {
-  const words = [B.STALE, B.STALE_LOCAL, B.HICCUP, B.UNNAMED_ALBUM, B.UPDATE_NOTE, B.UPDATE_MANUAL, B.UPDATE_REOPEN,
+  const words = [B.STALE, B.STALE_LOCAL, B.STALE_LOCKED_LOCAL, B.HICCUP, B.UNNAMED_ALBUM, B.UPDATE_NOTE, B.UPDATE_MANUAL, B.UPDATE_REOPEN,
                  B.UPDATE_FAILED, B.UPDATE_BROKEN, B.UPDATE_LOST, ...Object.values(B.UPDATE_WAIT), ...Object.values(B.UPDATE_NOTES)];
   const bridgeVals = new Set(Object.keys(en).filter((k) => k.startsWith("bridge.")).map((k) => en[k]));
   for (const w of words) assert.ok(bridgeVals.has(w), w);

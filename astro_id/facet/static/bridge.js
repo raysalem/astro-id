@@ -331,7 +331,10 @@
   const UPDATE_BROKEN = "An update to Astro did not start; Astro will try again as soon as its files change.";
   // the add-on did not answer at all after an update (an add-on without the safe-update keeper)
   // Standalone (astro-id serve): the server is a program on this computer, not a Facet add-on (finding D01).
-  const STALE_LOCAL = "astro-id is not answering: it was stopped or closed. Start astro-id serve again, then refresh this page.";
+  // #30: while it is down the page keeps asking and picks the restarted server up by itself (markDown / clearDown)
+  const STALE_LOCAL = "astro-id is not answering: it was stopped or closed. Start astro-id serve again; this page picks it up by itself.";
+  // ...unless the page itself gave up (markStale: a self-update that did not come back): then it is locked
+  const STALE_LOCKED_LOCAL = "astro-id is not answering: it was stopped or closed. Start astro-id serve again, then refresh this page.";
   const UPDATE_LOST = "Astro did not come back after updating: on Facet's Add-ons page click Stop, then Open.";
   // the small print after a "manual" message
   const UPDATE_NOTES = {newer_addon: "the add-on has newer code than this panel",
@@ -644,7 +647,7 @@
 
   return {V: V, MAP_SITES: MAP_SITES, folderMix: folderMix, readNonce: readNonce, offsetFromClocks: offsetFromClocks, formatOffsetMin: formatOffsetMin, cameraMinutes: cameraMinutes, wallText: wallText, offsetFromReal: offsetFromReal, realFromOffset: realFromOffset, zeroOffset: zeroOffset, offsetMinutes: offsetMinutes, photoFromHash: photoFromHash, folderFromHash: folderFromHash, isRawFile: isRawFile, photoHash: photoHash, medianGps: medianGps, constEq: constEq, sanitizeContext: sanitizeContext, themeOf: themeOf, localeOf: localeOf, albumWhat: albumWhat, healLoad: healLoad, UNNAMED_ALBUM: UNNAMED_ALBUM,
           scopeRequest: scopeRequest, scopeKey: scopeKey, createBridge: createBridge, makeApi: makeApi,
-          sanitizeView: sanitizeView, compareVersions: compareVersions, makePoller: makePoller, STALE: STALE, STALE_LOCAL: STALE_LOCAL, HICCUP: HICCUP, folderOfPath: folderOfPath, facetTarget: facetTarget, albumOf: albumOf,
+          sanitizeView: sanitizeView, compareVersions: compareVersions, makePoller: makePoller, STALE: STALE, STALE_LOCAL: STALE_LOCAL, STALE_LOCKED_LOCAL: STALE_LOCKED_LOCAL, HICCUP: HICCUP, folderOfPath: folderOfPath, facetTarget: facetTarget, albumOf: albumOf,
           nextLastAlbum: nextLastAlbum, loadState: loadState, restoredLoad: restoredLoad, updatePlan: updatePlan, restartRefused: restartRefused,
           waitForBoot: waitForBoot, reloadUrl: reloadUrl, UPDATE_NOTE: UPDATE_NOTE, UPDATE_NOTES: UPDATE_NOTES, UPDATE_MANUAL: UPDATE_MANUAL,
           UPDATE_REOPEN: UPDATE_REOPEN, UPDATE_WAIT: UPDATE_WAIT, UPDATE_FAILED: UPDATE_FAILED,

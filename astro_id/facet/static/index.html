@@ -111,6 +111,11 @@
      threshold puts its label above its number box (the Rule table was 285 px wide). */
   @media (max-width: 340px) {
     td.fname { white-space:normal; overflow-wrap:anywhere; text-overflow:clip; }
+  }
+  /* #30 (0.17.1 GUI run): at 390 px the long label squeezed its number box (inputs have min-width:0) below its "off"
+     hint: on a phone each threshold puts its label above a box that never shrinks */
+  #rule td:last-child label input { flex:0 0 auto; min-width:5em; }
+  @media (max-width: 560px) {
     #rule td:last-child label { display:block; margin:0 0 4px; overflow-wrap:anywhere; }
     #rule td:last-child label input { display:block; margin-top:2px; }
   }
@@ -240,6 +245,11 @@
   .vinfo { position:absolute; left:6px; top:6px; max-width:min(62%, 340px); background:rgba(0,0,0,.6); color:#eee;
            font-size:11px; line-height:1.35; padding:3px 6px; border-radius:4px; pointer-events:none; z-index:1; }
   .vinfo div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* #29: the fold button is the one part of the box that takes a tap; folded = the chip only */
+  .vinfo .vfold { pointer-events:auto; float:right; margin:-1px -3px 0 6px; padding:0 5px; background:rgba(255,255,255,.18); color:#fff;
+                  font-size:11px; line-height:1.5; border-radius:3px; }
+  .vinfo.folded { padding:0; background:transparent; } .vinfo.folded .vfold { float:none; margin:0; padding:2px 8px; background:rgba(0,0,0,.6); }
+  .vinfo.folded div { display:none; }
   .prio li label.sub { flex-wrap:wrap; max-width:100%; } .prio li label.sub select { max-width:100%; min-width:0; }
   /* 0.12.19: long camera names on a phone. A percentage width gives the select no min-content width, so the auto
      layout step 2 table never grows to the longest camera name (gui-tester D1) */
@@ -929,7 +939,8 @@ function lockActions() {
   }
 }
 function markStale(msg, note) {
-  if (LOCAL && (msg === B.STALE || msg === B.UPDATE_LOST)) { msg = B.STALE_LOCAL; note = ""; }   // D01: standalone words
+  // D01: standalone words; #30: markStale locks the page, so (unlike markDown) a refresh is the way back
+  if (LOCAL && (msg === B.STALE || msg === B.UPDATE_LOST)) { msg = B.STALE_LOCKED_LOCAL; note = ""; }
   serverStale = true; solvePoller.stop(); exPoller.stop(); waitPoller.stop(); failPoller.stop();
   document.body.classList.add("stale");
   $("facet").innerHTML = `<b>${esc(tx(msg))}</b>` + (note ? ` <span class="muted small">(${esc(tx(note))})</span>` : "");
@@ -1569,7 +1580,7 @@ $("siteList").onclick = async (e) => {
   const use = e.target.closest("[data-site]"), del = e.target.closest("[data-unsite]");
   if (use) {
     const s = sites[+use.dataset.site]; if (!s) return;
-    $("locText").value = siteText(s); $("locName").value = s.name; $("locCheck").onclick();
+    $("locText").value = siteText(s); $("locName").value = pickedName = s.name; $("locCheck").onclick();
   } else if (del) {
     const s = sites[+del.dataset.unsite]; if (!s) return;
     try { sites = (await api("api/local/sites", {action: "remove", name: s.name})).sites || []; }
@@ -1608,7 +1619,7 @@ function resetForLoad() {   // standalone: a new load starts from a clean panel 
   $("folderNotes").value = ""; $("infoFile").textContent = ""; $("infoProblem").hidden = true; $("pSaved").textContent = "";
   $("offset").value = ""; $("tz").value = ""; $("tol").value = ""; timeSet = false; goodOffset = null; $("offsetMsg").textContent = "";
   // location: nothing of the previous folder stays (box, name, preview, "For" scope); drawLocScope refills what this one has
-  $("locText").value = ""; $("locName").value = ""; $("locOverwrite").checked = false; $("locConfirm").hidden = true; locPending = null; $("placeList").hidden = true;
+  $("locText").value = ""; $("locName").value = ""; pickedName = null; $("locOverwrite").checked = false; $("locConfirm").hidden = true; locPending = null; $("placeList").hidden = true;
   $("locScope").innerHTML = ""; drawPreviewBtn();
   // R2-09: the viewer, confidence, export and culling choices start from the defaults; the folder's own setup
   // (applied after the load) sets them again
@@ -1843,18 +1854,24 @@ function drawLocScope() {
   sel.hidden = sel.options.length < 2;
   $("locScopeText").textContent = !sel.options.length ? t("common.load_first")
     : sel.options.length < 2 ? sel.options[0].textContent : "";
-  // An album's own saved site, else the folder's own, else the last site used anywhere.
-  const asite = loadedAlbum && setupCtx && setupCtx.what === "album" && setupCtx.f && setupCtx.f.site;
-  const fsite = (asite && asite.lat != null ? asite : null)
-    || Object.values(folders).map((c) => c && c.site).find((x) => x && x.lat != null);
-  const last = fsite || state.last_site;
+  drawLastSite(); drawPhotoGps(); drawSites(); drawRemoveSite();
+}
+// The scope's own saved site (an album's, else the scope folder's; #28: never another folder's of the set, which
+// showed folder A's site for folder B), else, for an album, its first folder's; else the last site used anywhere.
+let siteFilled = "";   // the box text this function put there (a scope change replaces it; a typed one stays)
+function lastSiteFor(sc) {   // {fsite, last}: what the Saved site / Last site button offers (its label and its click)
+  const fsite = scopeSite(sc)
+    || (sc && sc.album_id != null ? Object.values(folders).map((c) => c && c.site).find((x) => x && x.lat != null) : null) || null;
+  return {fsite, last: fsite || state.last_site};
+}
+function drawLastSite() {
+  const {fsite, last} = lastSiteFor(locScope());
   $("lastSite").hidden = !last;
-  if (last) {
-    $("lastSite").textContent = t(fsite ? "step1.saved_site" : "step1.last_site", {name: last.name || "", lat: Number(last.lat).toFixed(4), lon: Number(last.lon).toFixed(4)});
-    // only the folder's own site fills the box; a site remembered from elsewhere is one click away
-    if (fsite && !$("locText").value) { $("locText").value = siteText(fsite); drawPreviewBtn(); }
+  if (last) $("lastSite").textContent = t(fsite ? "step1.saved_site" : "step1.last_site", {name: last.name || "", lat: Number(last.lat).toFixed(4), lon: Number(last.lon).toFixed(4)});
+  // only the scope's own site fills the box; a site remembered from elsewhere is one click away
+  if (!$("locText").value || $("locText").value === siteFilled) {
+    $("locText").value = siteFilled = fsite ? siteText(fsite) : ""; drawPreviewBtn();
   }
-  drawPhotoGps(); drawSites(); drawRemoveSite();
 }
 /* Where the photos themselves say they were taken (EXIF GPS, e.g. phone shots): offered, never applied by itself. */
 function drawPhotoGps() {
@@ -1867,7 +1884,7 @@ function drawPhotoGps() {
   if (LOCAL) $("photoGps").className = $("locText").value.trim() ? "secondary" : "";   // the one action while the box is empty
   $("photoGps").dataset.text = siteText({lat: m.lat, lon: m.lon, elev_m: m.elev});
 }
-$("locScope").onchange = () => { drawPhotoGps(); drawRemoveSite(); };
+$("locScope").onchange = () => { pickedName = null; drawLastSite(); drawPhotoGps(); drawRemoveSite(); };   // #28: a pick is for one scope
 $("photoGps").onclick = () => { $("locText").value = $("photoGps").dataset.text || ""; $("locCheck").onclick(); };
 /* Offset from what the camera shows now. */
 function localNow() {
@@ -1938,14 +1955,14 @@ $("placeList").onclick = (e) => {
 $("openEarth").onclick = () => openMap("earth");
 $("openMaps").onclick = () => openMap("maps");
 $("lastSite").onclick = () => {
-  const s = Object.values(folders).map((c) => c && c.site).find((x) => x && x.lat != null) || state.last_site;
-  if (s) { $("locText").value = siteText(s); $("locCheck").onclick(); }
+  const s = lastSiteFor(locScope()).last;   // #28: the site the button names, the scope's own (review attempt 2)
+  if (s) { $("locText").value = siteText(s); if (s.name) $("locName").value = pickedName = s.name; $("locCheck").onclick(); }   // #28: picked by name
 };
 $("locCancel").onclick = () => { locPending = null; $("locConfirm").hidden = true; };
 function drawPreviewBtn() {   // standalone: Preview is the filled button only when the box has text; else Plate solve is the one
   $("locCheck").className = LOCAL && !$("locText").value.trim() ? "secondary" : "";
 }
-$("locText").addEventListener("input", drawPreviewBtn);
+$("locText").addEventListener("input", () => { pickedName = null; drawPreviewBtn(); });   // #28: a typed spot drops a picked name
 $("locCheck").onclick = async () => {
   drawPreviewBtn();
   if (LOCAL && isPlaceName($("locText").value.trim())) { $("locConfirm").hidden = true; locPending = null; return findPlaces($("locText").value.trim()); }
@@ -1962,17 +1979,31 @@ $("locCheck").onclick = async () => {
     const elev = r.elev == null ? t("step1.elev_unknown") : t("step1.elev_m", {m: Math.round(r.elev)});
     $("locSummary").textContent = `${r.lat.toFixed(6)}, ${r.lon.toFixed(6)} · ${elev} · ${t(r.scope.kind === "album" ? "step1.kind_album" : "step1.kind_folder", {name: r.scope.name})} · ` +
       t("step1.will_get", {k: r.changed, n: r.photos}) + (r.skipped ? " " + t("step1.keep_theirs", {n: r.skipped}) : "");
-    const fsite = Object.values(folders).map((c) => c && c.site).find((x) => x && x.lat != null);
-    // 0.15.1 (B-P22 GUI run): a new spot never keeps the saved site's name (Save would give the new place the old name)
-    const sameSpot = (x) => x && x.lat != null && Math.abs(Number(x.lat) - r.lat) < 0.006 && Math.abs(Number(x.lon) - r.lon) < 0.006;
-    // a name the page filled in (the saved site's, the last site's, the scope's) follows the spot; a typed one stays
-    const filled = ["", fsite && fsite.name, state.last_site && state.last_site.name, r.scope.name];
-    if (filled.includes($("locName").value)) $("locName").value = (sameSpot(fsite) && fsite.name) || (sameSpot(state.last_site) && state.last_site.name) || r.scope.name;
+    $("locName").value = previewSiteName($("locName").value, scopeSite(scope), pageNames(r.scope.name), r.scope.name, r.lat, r.lon);
     $("locConfirm").hidden = false; $("locMsg").textContent = "";
     // B-P34 (0.15.1): the caret at the start, so a long name shows its beginning, not its scrolled end
     if (LOCAL) { $("locName").focus(); if ($("locName").setSelectionRange) { $("locName").setSelectionRange(0, 0); $("locName").scrollLeft = 0; } }
   } catch (e) { $("locMsg").innerHTML = `<span class="err">${esc(tx(e.message))}</span>` + (LOCAL ? swapHint($("locText").value, e.message) : ""); }
 };
+/* #28 (0.17.1 GUI run): the Site name Preview suggests. A name the page filled in (empty, any folder's saved site, the
+ * last site, the scope's) follows the spot; a typed one, or a saved site picked by name (pill, Last site), stays.
+ * Only the scope's own saved site lends its name, at its own spot: another folder's site or the last site saved
+ * anywhere never does (B-P22 took the set's first site and the last site, so folder B got folder A's name). */
+let pickedName = null;
+function scopeSite(scope) {
+  if (scope && scope.folder != null) { const f = folders[scope.folder]; return (f && f.site && f.site.lat != null) ? f.site : null; }
+  const a = loadedAlbum && setupCtx && setupCtx.what === "album" && setupCtx.f && setupCtx.f.site;
+  return a && a.lat != null ? a : null;
+}
+function pageNames(scopeName) {
+  return ["", scopeName, state.last_site && state.last_site.name, ...Object.values(folders).map((c) => c && c.site && c.site.name)]
+    .filter((n) => n != null && n !== pickedName);
+}
+function previewSiteName(cur, own, filled, scopeName, lat, lon) {
+  if (!filled.includes(cur)) return cur;
+  const same = !!own && Math.abs(Number(own.lat) - lat) < 0.006 && Math.abs(Number(own.lon) - lon) < 0.006;
+  return (same && own.name) || scopeName;
+}
 function swapHint(text, msg) {   // L01: "-116.3, 32.6" is a longitude first: say so
   const n = String(text).match(/-?\d+(?:\.\d+)?/g) || [];
   if (n.length >= 2 && /range|latitude/i.test(msg) && Math.abs(+n[0]) > 90 && Math.abs(+n[1]) <= 90)
@@ -2323,7 +2354,9 @@ function solveDown(down) {
   solveWasDown = down;
   $("stopBtn").hidden = down;
   Object.assign($("solve"), {word: [down ? "solve.waiting" : "solve.solving"], textContent: t(down ? "solve.waiting" : "solve.solving")});
-  if (down) { $("solveNow").textContent = t("solve.waiting_server"); $("st3").textContent = t("solve.down_badge"); }
+  // #30: nothing is being solved while it is down: the row loses its spinner (showProgress puts it back on an answer)
+  if (down) { $("solveNow").textContent = t("solve.waiting_server"); $("st3").textContent = t("solve.down_badge");
+              if (solvingNow) { solvingNow = null; drawRows(); } }
   else { $("solveinfo").textContent = ""; showProgress(); }
 }
 async function poll() {   // returns false to stop polling
@@ -2789,10 +2822,11 @@ async function drawLabels(seq) {
   svg.innerHTML = lines + marks + labs;
   svg.dataset.w = String(L.w);   // the width the labels were laid out for (screen size: 1 unit = 1 CSS pixel)
   void h;
-  const sc = (vView().view.score ?? 65);
+  const sc = (vView().view.score ?? 65), cut = saveCut();
   // 0.12.7 owner "call grading cull grade and/or remove?": no grade here; the solve check is in Debug notes, the
   // quality (cull) grade in Culling
-  $("vMeta").textContent = [shotHm(p), t("viewer.names_at", {n: L.shown, score: sc})].filter(Boolean).join(" · ");
+  // #27: two cuts, each named: the viewer's (what is drawn) and, when it differs, the photo list's (counted and saved)
+  $("vMeta").textContent = [shotHm(p), t("viewer.names_at", {n: L.shown, score: sc}), sc !== cut ? t("viewer.table_cut", {n: cut}) : ""].filter(Boolean).join(" · ");
   $("vMeta").title = String(d.legend || "").replace(/ grade [A-Z]\b/, "");
   drawCalibration(d.calibration, d.debug);
   drawPhotoInfo(p, d.calibration, d.debug);
@@ -3118,13 +3152,26 @@ function infoLines(p, c, D, sites) {
   if (shot.length) out.push(["camera", shot.join(" · ")]);
   return out;
 }
+// #28: the saved sites that may name a photo's spot, its own folder's first (another folder's site at the same spot
+// would otherwise lend its name)
+function sitesFor(p) {
+  const all = Object.entries(folders || {}).filter(([, x]) => x && x.site).map(([f, x]) => [f, x.site]);
+  const fo = p && p.path ? String(p.path).replace(/\\/g, "/").split("/").slice(0, -1).join("/") : null;
+  return all.filter(([f]) => f === fo).concat(all.filter(([f]) => f !== fo)).map(([, s]) => s);
+}
 let vInfoData = null;   // [photo, calibration, debug] of the photo on screen
+// #29 (0.17.1 GUI run): on a phone the box covered the labels: it folds to a small Info chip on the photo (tap it),
+// and starts folded under 561 px; "Info on photo" and I still hide it altogether
+let infoFolded = null;   // null = by width
+const infoFold = () => infoFolded ?? !!(window.matchMedia && window.matchMedia("(max-width: 560px)").matches);
 function drawInfo(p, c, D) {
   if (arguments.length) vInfoData = [p, c, D];
-  const box = $("vInfo"), on = $("vInfoOn").checked;
-  const sites = Object.values(folders || {}).map((x) => x && x.site).filter(Boolean);
-  const lines = vInfoData ? infoLines(vInfoData[0], vInfoData[1], vInfoData[2], sites) : [];
-  box.innerHTML = lines.map(([k, v]) => `<div data-info="${esc(k)}">${esc(v)}</div>`).join("");
+  const box = $("vInfo"), on = $("vInfoOn").checked, folded = infoFold();
+  const lines = vInfoData ? infoLines(vInfoData[0], vInfoData[1], vInfoData[2], sitesFor(vInfoData[0])) : [];
+  const tip = t(folded ? "viewer.info_unfold" : "viewer.info_fold");
+  box.className = "vinfo" + (folded ? " folded" : "");
+  box.innerHTML = (lines.length ? `<button type="button" class="vfold" data-infofold aria-expanded="${folded ? "false" : "true"}" title="${esc(tip)}" aria-label="${esc(tip)}">${folded ? esc(t("viewer.info_chip")) : "&times;"}</button>` : "")
+    + lines.map(([k, v]) => `<div data-info="${esc(k)}">${esc(v)}</div>`).join("");
   box.hidden = !on || !lines.length;
   const acc = vInfoData ? plateAcc(vInfoData[1], vInfoData[2]) : "";   // the side panel's top line
   $("vPlate").textContent = acc; $("vPlateRow").hidden = !acc;
@@ -3135,6 +3182,7 @@ function setInfo(on, keep) {
   drawInfo();
 }
 $("vInfoOn").addEventListener("change", () => setInfo($("vInfoOn").checked));
+$("vInfo").addEventListener("click", (e) => { if (e.target.closest("[data-infofold]")) { infoFolded = !infoFold(); drawInfo(); } });
 /* ---- side panel tabs (0.12.17, plan 2026-12-18-viewer-tabs). Owner 2026-12-18: "missed minimize side bar when
  * viewing, and the location, time, plate and export label, solver notes, as tabs to pick from". One tab shown at a
  * time (role tablist / tab / tabpanel, roving tabindex, arrows Home End), remembered like the panel choice. */
@@ -3312,8 +3360,7 @@ function aheadLines(p, c, kind) {
   return k && k.has(kind) && c && typeof c === "object" && Object.keys(c).length ? [[t("pinfo.ahead_row"), t("pinfo.ahead")]] : [];
 }
 function drawPhotoTabs(p, c, D) {
-  const sites = Object.values(folders || {}).map((x) => x && x.site).filter(Boolean);
-  $("vLoc").innerHTML = kvHtml(locLines(p, c, sites).concat(setLines(p, "site"), aheadLines(p, c, "site")));
+  $("vLoc").innerHTML = kvHtml(locLines(p, c, sitesFor(p)).concat(setLines(p, "site"), aheadLines(p, c, "site")));
   $("vTime").innerHTML = kvHtml(timeLines(p, c, D, folderSkyWords()).concat(setLines(p, "time"), aheadLines(p, c, "time")));
   $("vPlateT").innerHTML = kvHtml(plateLines(c, D));
   if (typeof drawPhotoSet === "function") drawPhotoSet(p);   // Set for this photo (below, outside the tabs part)

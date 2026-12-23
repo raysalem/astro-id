@@ -288,7 +288,11 @@ Every object is listed whatever its confidence; you decide where to cut.
   Under the photo, **Photo notes** holds your notes for this photo (saved in its own file); they also show in the
   info box. An XMP file's description is shown beside them, read only.
 
-  The slider decides which names are drawn; it changes nothing saved. **Faintest star** shows only stars at least that bright (1 = the brightest
+  The info box on the photo (date, site, plate, camera) folds to a small **Info** chip with its × button; on a phone
+  it starts folded so it does not cover the labels. Tap **Info** to open it; **Info on photo** (or I) hides it.
+
+  The slider decides which names are drawn; it changes nothing saved. The header says how many names are shown at
+  that confidence and, when it differs, the confidence the photo list counts use (what is saved). **Faintest star** shows only stars at least that bright (1 = the brightest
   few, 4.5 = every named star). Export draws what the viewer shows.
 - **Label priority.** One list in the side panel (and in the Facet panel's step 4) holds every label group in the
   order its names are placed. Each row has a tick that shows or hides the group (Stick figures sits under

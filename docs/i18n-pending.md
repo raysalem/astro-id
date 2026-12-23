@@ -322,3 +322,11 @@ Removed from all nine bundles: `local.setup_note` (replaced by `finfo.saved_in` 
 - `solve.not_started`: new, Plate solve pressed while astro-id is down (#18 R2-12)
 - `undo.removing_n`: new, Undo progress count (#18 R2-17)
 - `undo.stopped_at`: new, Undo stopped part way by an error (#18 R2-17)
+## fix-ui-27-30 (#27 to #30)
+- `viewer.names_at`: changed, "N names shown at confidence ≥ S" (was "N names at S+"), #27
+- `viewer.table_cut`: new, viewer header "the photo list counts at ≥ C" when the two cuts differ, #27
+- `viewer.info_chip`: new, the folded info box chip on the photo, #29
+- `viewer.info_fold`: new, tooltip of the info box fold button, #29
+- `viewer.info_unfold`: new, tooltip of the folded info chip, #29
+- `bridge.stale_local`: changed, astro-id down: "this page picks it up by itself" (no refresh), #30
+- `bridge.stale_locked_local`: new, the old "then refresh this page" words, only for a page markStale locked, #30

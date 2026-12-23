@@ -578,9 +578,10 @@
  "viewer.nothing_named": "Solved, but nothing in it could be named. Solver notes say why.",
  "viewer.no_labels": "No sky labels saved for this photo yet: plate solve the folder (step 2).",
  "viewer.names_at": {
-  "one": "{n} name at {score}+",
-  "other": "{n} names at {score}+"
+  "one": "{n} name shown at confidence ≥ {score}",
+  "other": "{n} names shown at confidence ≥ {score}"
  },
+ "viewer.table_cut": "the photo list counts at ≥ {n}",
  "debug.h": "{n} h",
  "unit.n_min": "{n} min",
  "debug.solved_by": "Solved by",
@@ -790,7 +791,8 @@
  },
  "cull.not_saved_yet": "{n} not saved yet, left alone",
  "bridge.stale": "astro-id is not answering: Facet or the add-on restarted, so this panel is out of date and a running solve was lost. Close and reopen the Astro panel, then solve again.",
- "bridge.stale_local": "astro-id is not answering: it was stopped or closed. Start astro-id serve again, then refresh this page.",
+ "bridge.stale_local": "astro-id is not answering: it was stopped or closed. Start astro-id serve again; this page picks it up by itself.",
+ "bridge.stale_locked_local": "astro-id is not answering: it was stopped or closed. Start astro-id serve again, then refresh this page.",
  "bridge.hiccup": "Astro did not answer just now (network hiccup). Trying again.",
  "bridge.unnamed_album": "this album",
  "bridge.update_note": "Updating Astro…",
@@ -823,6 +825,9 @@
  "viewer.key_panel": "panel",
  "viewer.key_info": "info",
  "viewer.info_on": "Info on photo",
+ "viewer.info_chip": "Info",
+ "viewer.info_fold": "Fold the info box",
+ "viewer.info_unfold": "Show the info box",
  "info.time": "{when}",
  "info.src_exif": "from the photo",
  "info.src_edit": "when the file was last changed",

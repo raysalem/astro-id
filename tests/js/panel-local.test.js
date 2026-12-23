@@ -562,7 +562,7 @@ test("F2/D6 (gate 4): after a save Save rests (outline, off), the status says Sa
 
 test("D6 (gate 4): Preview is outline until the location box has text; Plate solve stays the one filled action", () => {
   assert.match(html, /\$\("locCheck"\)\.className = LOCAL && !\$\("locText"\)\.value\.trim\(\) \? "secondary" : "";/);
-  assert.match(html, /\$\("locText"\)\.addEventListener\("input", drawPreviewBtn\)/);
+  assert.match(html, /\$\("locText"\)\.addEventListener\("input", \(\) => \{ pickedName = null; drawPreviewBtn\(\); \}\)/);
 });
 
 test("F2 (round 2): Browse is the one filled button until a folder is loaded; every Open is outline", async () => {
@@ -1074,11 +1074,39 @@ test("B-P21 (0.15.1): the Camera clock zone box shows the saved zone or nothing,
   assert.match(html, /for \(const id of \["offset", "tol", "tz"\]\) \$\(id\)\.addEventListener\("change"/);
 });
 
+// B-P22 (0.15.1) and #28 (0.17.1 GUI run): the Site name Preview suggests
+function siteNamer(folders, state, extra) {
+  const src = between("let pickedName = null;", "function swapHint(");
+  return new Function("folders", "state", "loadedAlbum", "setupCtx",
+    src + "\nreturn {scopeSite, pageNames, previewSiteName, pick(n) { pickedName = n; }};")(folders, state, null, null, extra);
+}
 test("B-P22 (0.15.1, GUI run): previewing a new spot over a saved site does not keep the saved site's name", () => {
-  const src = between('$("locCheck").onclick = async () => {', "function swapHint(");
-  assert.match(src, /const filled = \["", fsite && fsite\.name, state\.last_site && state\.last_site\.name, r\.scope\.name\];/);
-  assert.match(src, /if \(filled\.includes\(\$\("locName"\)\.value\)\)/);
-  assert.match(src, /\(sameSpot\(fsite\) && fsite\.name\) \|\| \(sameSpot\(state\.last_site\) && state\.last_site\.name\) \|\| r\.scope\.name/);
+  const folders = {"D:/b": {site: {name: "Field B", lat: 10, lon: 20}}};
+  const k = siteNamer(folders, {});
+  const name = (cur, lat, lon) => k.previewSiteName(cur, k.scopeSite({folder: "D:/b"}), k.pageNames("b"), "b", lat, lon);
+  assert.equal(name("Field B", 11, 21), "b", "a new spot: the folder's name, not the saved site's");
+  assert.equal(name("", 10, 20), "Field B", "its own spot: its own saved name");
+  assert.equal(name("My hill", 11, 21), "My hill", "a typed name stays");
+});
+test("#28: a site at the same spot saved for another folder never lends its name; a picked name stays", () => {
+  // folder A has a saved site at the spot typed for folder B: Preview for B suggests B's own name
+  const folders = {"D:/a": {site: {name: "Field A", lat: 10, lon: 20}}, "D:/b": {}};
+  const k = siteNamer(folders, {last_site: {name: "Field A", lat: 10, lon: 20}});
+  const own = k.scopeSite({folder: "D:/b"});
+  assert.equal(own, null, "folder B has no site of its own (the set's first site is folder A's)");
+  assert.equal(k.previewSiteName("", own, k.pageNames("b"), "b", 10, 20), "b", "before: Field A");
+  assert.equal(k.previewSiteName("Field A", own, k.pageNames("b"), "b", 10, 20), "b", "a name the page filled before follows too");
+  assert.equal(k.previewSiteName("Ridge", own, k.pageNames("b"), "b", 10, 20), "Ridge", "the name typed stays");
+  // a saved site picked by its name (pill or Last site): its name stays even when it is another folder's
+  k.pick("Field A");
+  assert.equal(k.previewSiteName("Field A", own, k.pageNames("b"), "b", 10, 20), "Field A");
+  // the page wiring: Preview asks previewSiteName for the scope's own site; the pills and Last site mark the pick;
+  // typing a spot drops it
+  const check = between('$("locCheck").onclick = async () => {', "let pickedName = null;");
+  assert.match(check, /\$\("locName"\)\.value = previewSiteName\(\$\("locName"\)\.value, scopeSite\(scope\), pageNames\(r\.scope\.name\), r\.scope\.name, r\.lat, r\.lon\);/);
+  assert.doesNotMatch(check, /state\.last_site && state\.last_site\.name\) \|\|/);
+  assert.match(html, /\$\("locName"\)\.value = pickedName = s\.name; \$\("locCheck"\)\.onclick\(\);/);
+  assert.match(html, /if \(s\.name\) \$\("locName"\)\.value = pickedName = s\.name;/);
 });
 
 test("B-P34 (0.15.1): the Site name box shows the start of a long name after Preview", () => {
@@ -1254,7 +1282,8 @@ test("#18 R2-12: astro-id down mid-solve: step 3 stops saying Solving and hides 
   const src = between("let solveWasDown = false;", "\nasync function poll()");
   const el = {}, $ = (id) => (el[id] = el[id] || {hidden: false, textContent: ""});
   let shown = 0;
-  const k = new Function("$", "t", "showProgress", src + "\nreturn {solveDown, get was() { return solveWasDown; }};")($, (x) => en[x], () => { shown++; });
+  let rowsDrawn = 0;
+  const k = new Function("$", "t", "showProgress", "drawRows", "let solvingNow = 'D:/x/a.jpg';\n" + src + "\nreturn {solveDown, get was() { return solveWasDown; }, get now() { return solvingNow; }};")($, (x) => en[x], () => { shown++; }, () => { rowsDrawn++; });
   el.solveinfo = {textContent: "astro-id is not answering"};
   k.solveDown(true);
   assert.equal(el.stopBtn.hidden, true);
@@ -1262,6 +1291,8 @@ test("#18 R2-12: astro-id down mid-solve: step 3 stops saying Solving and hides 
   assert.doesNotMatch(el.solveNow.textContent, /^Solving/);
   assert.equal(el.solve.textContent, "Waiting...", "the button does not say Solving either");
   assert.equal(k.was, true);
+  // #30: no row keeps its spinner while it is down (showProgress sets the row again on the first answer)
+  assert.equal(k.now, null); assert.equal(rowsDrawn, 1);
   k.solveDown(false);
   assert.equal(el.stopBtn.hidden, false); assert.equal(el.solveinfo.textContent, ""); assert.equal(shown, 1); assert.equal(k.was, false);
   assert.equal(el.solve.textContent, "Solving...");
@@ -1317,4 +1348,80 @@ test("#18 R2-17: Undo on many photos counts as it goes, greys the rows, and keep
   assert.deepEqual(one.sent.length, 1, "a few photos: one call, as before");
   assert.match(html, /body\.local\.undoing #rows tbody \{ opacity:\.45; \}/);
   assert.match(between("async function undoConfirm()", "\n}"), /if \(LOCAL\) document\.body\.classList\.add\("undoing"\);[\s\S]*finally \{ if \(LOCAL\) document\.body\.classList\.remove\("undoing"\);/);
+});
+
+// ---- fix-ui-27-30: #27 (two cuts), #30 (astro-id down: words; Culling box at 390 px). #28 sits with B-P22 above.
+test("#27: the viewer header names its cut as a confidence, and step 3's cut when the two differ", () => {
+  const m = /\$\("vMeta"\)\.textContent = (\[shotHm\(p\), t\("viewer\.names_at"[^\n]*?\.join\(" · "\));/.exec(html);
+  assert.ok(m, "the header is built as a list joined by dots");
+  const run = (shown, sc, cut) => new Function("shotHm", "p", "t", "L", "sc", "cut", `return ${m[1]};`)(() => "21:04", {}, t, {shown}, sc, cut);
+  assert.equal(run(11, 52, 65), "21:04 · 11 names shown at confidence ≥ 52 · the photo list counts at ≥ 65", "before: '11 names at 52+'");
+  assert.equal(run(1, 65, 65), "21:04 · 1 name shown at confidence ≥ 65", "one cut: said once");
+  assert.match(html, /const sc = \(vView\(\)\.view\.score \?\? 65\), cut = saveCut\(\);/);
+  assert.match(t("rows.cut_note", {n: 65}), /confidence ≥ 65/, "step 3 names its cut in the same words");
+});
+
+test("#30: astro-id down says the page recovers by itself; only a locked page (markStale) asks for a refresh", () => {
+  const src = between("let serverDown = false", "/* Self-update.");
+  const el = {}, $ = (id) => (el[id] = el[id] || {innerHTML: "", disabled: false});
+  const cls = new Set(), stop = {stop() {}};
+  const mk = () => new Function("$", "document", "esc", "tx", "B", "LOCAL", "solvePoller", "exPoller", "waitPoller", "failPoller", "retryThumbs", "MutationObserver",
+    "let serverStale = false;\n" + src + "\nreturn {markDown, clearDown, markStale};")($,
+    {body: {classList: {add: (c) => cls.add(c), remove: (c) => cls.delete(c)}}, getElementById: (id) => $(id)}, esc, (s) => s, B, true,
+    stop, stop, stop, stop, () => {}, undefined);
+  let k = mk();
+  el.facet = {innerHTML: "Folder"};
+  k.markDown();
+  assert.equal(el.facet.innerHTML, `<b>${esc(B.STALE_LOCAL)}</b>`);
+  assert.doesNotMatch(el.facet.innerHTML, /refresh/i, "before: 'then refresh this page'");
+  k.clearDown();
+  assert.equal(el.facet.innerHTML, "Folder", "the first answer takes it away");
+  k = mk();
+  k.markStale(B.UPDATE_LOST, "");
+  assert.match(el.facet.innerHTML, /then refresh this page/, "the locked page still says how to get back");
+  // the step 3 line while down is the same recovering words
+  assert.match(html, /if \(LOCAL && e\.stale\) \{ \$\("solveinfo"\)\.textContent = tx\(B\.STALE_LOCAL\); solveDown\(true\); return true; \}/);
+});
+
+test("#30: at 390 px the Culling threshold box keeps its width (label above it under 561 px)", () => {
+  const css = html.replace(/\r/g, "");
+  assert.match(css, /#rule td:last-child label input \{ flex:0 0 auto; min-width:5em; \}/, "never squeezed by its label");
+  assert.match(css, /@media \(max-width: 560px\) \{\n\s*#rule td:last-child label \{ display:block;[^}]*\}\n\s*#rule td:last-child label input \{ display:block;/);
+  assert.match(html, /placeholder="\$\{esc\(t\("cull\.off"\)\)\}"/);
+});
+
+test("#28 (review): a picked site name is dropped on a scope change and on a new load", () => {
+  assert.match(html, /\$\("locScope"\)\.onchange = \(\) => \{ pickedName = null;/);
+  assert.match(html, /\$\("locName"\)\.value = ""; pickedName = null; \$\("locOverwrite"\)\.checked = false;/);
+});
+
+test("#28 (GUI run): step 1's Saved site button and box follow the scope picked, not the set's first site", () => {
+  const src = between("let siteFilled = \"\";", "\n$(\"locScope\").onchange");
+  const el = {}, $ = (id) => (el[id] = el[id] || {hidden: false, textContent: "", value: ""});
+  const folders = {"D:/c": {site: {name: "Field A", lat: 35.2, lon: -116.1}}, "D:/d": {site: {name: "Ridge", lat: 35.2, lon: -116.1}}, "D:/e": {}};
+  let scope = {folder: "D:/d"};
+  const k = new Function("$", "t", "folders", "state", "locScope", "scopeSite", "siteText", "drawPreviewBtn", src + "\nreturn drawLastSite;")(
+    $, t, folders, {}, () => scope, (sc) => sc && sc.folder != null ? (folders[sc.folder] || {}).site || null : null, (s) => `${s.lat}, ${s.lon}`, () => {});
+  k();
+  assert.equal(el.lastSite.textContent, "Saved site: Ridge 35.2000, -116.1000", "before: Field A");
+  scope = {folder: "D:/e"}; k();
+  assert.equal(el.lastSite.hidden, true, "a folder with no site of its own and no last site: no button");
+  assert.equal(el.locText.value, "", "the box it filled for the other folder goes");
+  el.locText.value = "1, 2"; scope = {folder: "D:/c"}; k();
+  assert.equal(el.locText.value, "1, 2", "a typed spot stays");
+  assert.match(html, /\$\("locScope"\)\.onchange = \(\) => \{ pickedName = null; drawLastSite\(\);/);
+});
+
+test("#28 (review 2): a click on Saved site fills the site it names (the scope's), not the set's first", () => {
+  const src = between("let siteFilled = \"\";", "\n$(\"locScope\").onchange");
+  const click = between('$("lastSite").onclick = () => {', "\n};");
+  const el = {}, $ = (id) => (el[id] = el[id] || {hidden: false, textContent: "", value: ""});
+  const folders = {"D:/a": {site: {name: "Field A", lat: 1, lon: 2}}, "D:/b": {site: {name: "Field B", lat: 3, lon: 4}}};
+  let checked = 0;
+  el.locCheck = {onclick: () => { checked++; }};
+  new Function("$", "t", "folders", "state", "locScope", "scopeSite", "siteText", "drawPreviewBtn", "let pickedName = null;\n" + src + "\n" + click + "\n};")(
+    $, t, folders, {}, () => ({folder: "D:/b"}), (sc) => (folders[sc.folder] || {}).site || null, (s) => `${s.lat}, ${s.lon}`, () => {});
+  $("locText").value = ""; $("lastSite").onclick();
+  assert.equal(el.locText.value, "3, 4", "before: Field A's 1, 2");
+  assert.equal(el.locName.value, "Field B"); assert.equal(checked, 1);
 });

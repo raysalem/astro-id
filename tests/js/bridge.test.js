@@ -462,8 +462,12 @@ test("T01: zeroOffset: empty, 0 and all-zero offsets are 'camera clock right'", 
 });
 
 test("D01: the standalone 'not answering' words name astro-id serve, never Facet or the add-on", () => {
-  assert.match(B.STALE_LOCAL, /Start astro-id serve again, then refresh this page/);
+  assert.match(B.STALE_LOCAL, /Start astro-id serve again; this page picks it up by itself\./);
   assert.doesNotMatch(B.STALE_LOCAL, /Facet|add-on|panel/i);
+  // #30: while it is down the page recovers by itself, so only the locked page (markStale) asks for a refresh
+  assert.doesNotMatch(B.STALE_LOCAL, /refresh/i);
+  assert.match(B.STALE_LOCKED_LOCAL, /Start astro-id serve again, then refresh this page/);
+  assert.doesNotMatch(B.STALE_LOCKED_LOCAL, /Facet|add-on|panel/i);
 });
 
 test("theme: a context or a theme message may name dark or light; anything else is ignored", () => {

@@ -765,7 +765,7 @@ test("one list: ticking a group saves skyView.groups, dims its row and redraws (
   assert.match(html, /return \{view: savedView\(\), lines:/);
 });
 
-function panelPage(stored) {
+function panelPage(stored, narrow) {
   const store = Object.assign({}, stored || {}), els = {};
   const cls = new Set();
   els.vGrid = {classList: {toggle: (c, v) => { if (v) cls.add(c); else cls.delete(c); }, contains: (c) => cls.has(c)}};
@@ -778,7 +778,7 @@ function panelPage(stored) {
   const $ = (id) => els[id];
   const localStorage = {getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; }};
   const W = require(path.join(__dirname, "..", "..", "astro_id", "facet", "static", "i18n.js"));
-  const window = {AstroI18n: W};
+  const window = {AstroI18n: W, matchMedia: (q) => ({matches: !!narrow && /max-width: (560|760)px/.test(q)})};
   globalThis.self = globalThis.self || globalThis;
   const prevLS = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {value: localStorage, configurable: true, writable: true});
@@ -848,6 +848,26 @@ test("info box: lines from a saved calibration, its debug tiers and the photo; r
   // on the photo, not in the SVG: Export never draws it
   assert.match(html, /<svg id="vSvg" aria-hidden="true"><\/svg>\s*<div id="vInfo" class="vinfo" hidden><\/div>/);
   assert.match(html, /<input type="checkbox" id="vInfoOn" checked> <span data-i18n="viewer\.info_on">Info on photo<\/span>/);
+});
+
+test("#29: the info box folds to an Info chip on the photo, folded by default on a phone; a tap toggles it", () => {
+  const c = {steps: [{stage: "site", data: {site_set: true, lat: 34.71, lon: -118.98}}], center_ra_deg: 1, center_dec_deg: 2};
+  const wide = panelPage({}, false);
+  wide.P.drawInfo({focal_mm: 24}, c, null);
+  assert.equal(wide.els.vInfo.className, "vinfo", "a wide page: open");
+  assert.match(wide.els.vInfo.innerHTML, /^<button type="button" class="vfold" data-infofold aria-expanded="true" title="Fold the info box"/);
+  const ph = panelPage({}, true);
+  ph.P.drawInfo({focal_mm: 24}, c, null);
+  assert.equal(ph.els.vInfo.className, "vinfo folded", "390 px: folded, before: the lines over the labels");
+  assert.equal(ph.els.vInfo.hidden, false, "the chip stays on the photo");
+  assert.match(ph.els.vInfo.innerHTML, /aria-expanded="false" title="Show the info box" aria-label="Show the info box">Info<\/button>/);
+  // the tap: the one handler after the vInfoOn one
+  const tap = between('$("vInfo").addEventListener("click", (e) => {', "\n");
+  assert.match(tap, /if \(e\.target\.closest\("\[data-infofold\]"\)\) \{ infoFolded = !infoFold\(\); drawInfo\(\); \}/);
+  // CSS: folded shows the chip only; the button is the one part that takes a tap (the box lets taps through)
+  assert.match(html, /\.vinfo\.folded div \{ display:none; \}/);
+  assert.match(html, /\.vinfo \.vfold \{ pointer-events:auto;/);
+  assert.match(html, /pointer-events:none; z-index:1; \}/);
 });
 
 test("viewer keys: P hides the panel, I the info box, also on a tick; never while typing in a text box", () => {
@@ -1538,4 +1558,15 @@ test("B-P30: a load start cancels the old set's thumbnail requests; a late answe
   assert.equal(asked.filter((a) => a.includes("%2Fold%2F1.jpg")).length, 1, "a shown thumbnail is not asked again");
   assert.match(html, /else if \(typeof resumeThumbs === "function"\) resumeThumbs\(\);   \/\/ B-P30: cancelled/);
   assert.equal((html.match(/if \(typeof resumeThumbs === "function"\) resumeThumbs\(\); \}/g) || []).length, 3, "File Explorer error, loadScope, manualLoad");
+});
+
+test("#28: the viewer names a photo's spot from its own folder's site first, not another folder's at the same spot", () => {
+  const src = between("function sitesFor(p) {", "let vInfoData");
+  const folders = {"D:/a": {site: {name: "Field A", lat: 10, lon: 20}}, "D:/b": {site: {name: "Field B", lat: 10, lon: 20}}, "D:/c": {}};
+  const sitesFor = new Function("folders", src + "\nreturn sitesFor;")(folders);
+  assert.deepEqual(sitesFor({path: "D:\\b\\x.jpg"}).map((s) => s.name), ["Field B", "Field A"], "before: Field A first");
+  assert.deepEqual(sitesFor({path: "D:/a/x.jpg"}).map((s) => s.name), ["Field A", "Field B"]);
+  assert.deepEqual(sitesFor(null).map((s) => s.name), ["Field A", "Field B"]);
+  assert.match(html, /infoLines\(vInfoData\[0\], vInfoData\[1\], vInfoData\[2\], sitesFor\(vInfoData\[0\]\)\)/);
+  assert.match(html, /\$\("vLoc"\)\.innerHTML = kvHtml\(locLines\(p, c, sitesFor\(p\)\)/);
 });
