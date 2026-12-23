@@ -2332,6 +2332,27 @@ class App:
         return bool(self.photos) and isinstance(paths, list) and any(
             isinstance(p, str) and p not in self.photos for p in paths)
 
+    # GitHub #31: the words of a write refused because astro-id no longer has the page's folder open
+    RESTARTED = ("astro-id no longer has this folder open (it was restarted since this page loaded it), so nothing "
+                 "was started or changed. Refresh this page (F5) to open the folder again.")
+
+    def ungranted(self, name: str, b: dict) -> bool:
+        """Standalone: a write (``TAB_WRITES``, not a load) names a photo outside the folders granted to the source.
+        GitHub #31: grants live in memory, so after a restart only the command-line folders are granted while the
+        page still shows the folder it chose; the engine reads files by path, so a solve ran and every save was then
+        refused ("not in Facet"). Such a write is refused before anything starts (``_Base._dispatch``, 409 ``reload``)."""
+        granted = getattr(self._src(), "granted", None)
+        if self.photos:
+            # a held set: a page behind it is R2-01's (``behind``), a path never granted keeps the source's own 403;
+            # only a server that holds nothing (a restart, before the page loads again) gets the F5 words
+            return False
+        if name not in self.TAB_WRITES or name == "location" or self.is_load(name, b) or not callable(granted):
+            return False      # location names a folder of the held set (refused there when nothing is held)
+        named = [p for p in (b.get("paths") if isinstance(b.get("paths"), list) else []) if isinstance(p, str) and p]
+        if isinstance(b.get("path"), str) and b["path"]:
+            named.append(b["path"])
+        return any(not granted(self.local(p)) for p in named)
+
     def behind_words(self) -> str:
         label = (self.loaded or {}).get("label") or "another folder"
         return (f"This page is behind: astro-id now holds {label} (loaded in another tab or window). "
@@ -2652,6 +2673,9 @@ class _Base(BaseHTTPRequestHandler):
             if app.grants and app.is_load(name, body if isinstance(body, dict) else {}) and app.job.running:
                 # one folder at a time: a solve running on the held folder is not left behind by a load (S04)
                 return self._json(409, {"error": app.running_words(), "solving": True})
+            if method == "POST" and app.grants and isinstance(body, dict) and app.ungranted(name or "", body):
+                # GitHub #31: the page names a folder astro-id no longer has open (a restart): nothing starts
+                return self._json(409, {"error": App.RESTARTED, "reload": True})
             if (app.grants and isinstance(body, dict) and name != "local_albums" and body.get("album_id") in (None, "")
                     and not app.is_load(name, body) and app.behind(body.get("paths"))):
                 # bug hunt 2, R2-01: a tab still showing another folder must not mix its photos into the held one

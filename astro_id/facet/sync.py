@@ -884,6 +884,13 @@ def _undo_plan(ctx: SyncContext, row: dict) -> dict:
     mine -= legacy
     names = 0
     labels = recorded = bool(row.get("payload_hash") and row.get("annotation_via"))
+    if _own_store(ctx):
+        # GitHub #32: a local folder's sidecar is astro-id's own file (ANNOTATIONS.md "Local sidecar"): every tag
+        # and label in it is astro-id's, whichever run (another ledger, computer or version) wrote it. The ledger
+        # knows only what this ledger's runs planned, so Undo left the earlier run's tags and said it removed all.
+        mine = present - legacy
+        held = labels_held(ctx, path)
+        labels = recorded if held is None else held
     if ctx.model_d and ctx.client.features().get("annotation_summary"):
         # the sky labels Facet holds for this add-on, and how many object tags (indexed names) they carry
         try:
@@ -904,9 +911,22 @@ def _undo_plan(ctx: SyncContext, row: dict) -> dict:
             "yours": sorted(legacy)}
 
 
+def _own_store(ctx: SyncContext) -> bool:
+    """The photos' astro-id data lives in files only astro-id writes (the local source's sidecars), not in a
+    library where the user and other writers keep tags too (Facet)."""
+    return getattr(ctx.client, "kind", None) == "local" and ctx.mode == "api"
+
+
 def _undo(ctx: SyncContext, paths, dry_run: bool) -> dict:
     want = None if paths is None else set(paths)
     rows = [r for r in ctx.ledger.rows(ctx.library) if want is None or r["path"] in want]
+    recorded = len(rows)
+    if want is not None and _own_store(ctx):
+        # #32: a photo whose sidecar an earlier run wrote has no row in this ledger; it is undone too (an empty
+        # plan, a photo with no sidecar, changes nothing and is not counted)
+        known = {r["path"] for r in rows}
+        rows += [{"path": p, "tags": [], "payload_hash": None, "annotation_via": None, "unrecorded": True}
+                 for p in dict.fromkeys(paths) if p not in known]
     plans: dict[str, dict] = {}
     errors: list[dict] = []
     for row in rows:
@@ -915,7 +935,8 @@ def _undo(ctx: SyncContext, paths, dry_run: bool) -> dict:
         except FacetError as exc:
             p = {"path": row["path"], "error": f"could not read the photo: {exc}"}
         if p.get("error"):
-            errors.append(p)
+            if not row.get("unrecorded"):      # a photo never recorded that cannot be read: nothing to undo there
+                errors.append(p)
         else:
             plans[row["path"]] = p
     failed_tags: dict[str, set] = {}
@@ -958,7 +979,7 @@ def _undo(ctx: SyncContext, paths, dry_run: bool) -> dict:
     reports += [{"path": e["path"], "error": e["error"], "dry_run": dry_run} for e in errors]
     return {"dry_run": dry_run, **tot, "not_removed": {**nr, "total": sum(nr.values())},
             "why": {k: NOT_REMOVED_WHY[k] for k, v in nr.items() if v}, "errors": len(errors),
-            "recorded": len(rows), "reports": reports}
+            "recorded": recorded, "reports": reports}
 
 
 def _undo_write(ctx, plans, failed_tags, labels_ok) -> None:
