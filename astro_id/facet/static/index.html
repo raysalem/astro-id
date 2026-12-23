@@ -620,6 +620,7 @@
     <div class="row"><span><span data-i18n="step1.for">For</span> <b id="locScopeText"></b></span><select id="locScope" hidden></select></div>
     <div class="row">
       <button class="secondary" id="lastSite" hidden></button>
+      <button class="secondary" id="locRemove" hidden title="Remove this folder's saved site; photos with their own GPS keep theirs" data-i18n-title="step1.remove_folder_site_tip" data-i18n="step1.remove_folder_site">Remove site</button>
       <button class="secondary" id="photoGps" hidden title="Where the photos themselves say they were taken (a phone records it)" data-i18n-title="step1.photo_gps_tip"></button>
       <button class="secondary" id="openEarth" title="Pin the spot, then paste the page URL or the coordinates" data-i18n-title="step1.earth_tip">Google Earth</button>
       <button class="secondary" id="openMaps" title="Right-click the spot, copy the coordinates (or the page URL)" data-i18n-title="step1.maps_tip">Google Maps</button>
@@ -1615,6 +1616,8 @@ function locBadge() {   // the step 1 badge; standalone: agrees with the setup l
   const own = LOCAL ? photos.filter((p) => Array.isArray(p.photo_gps)).length : 0;   // G01: the photos' own GPS, offered
   // B-P36: with a site, a photo with its own GPS keeps it: "Tierra · 8 of 9 photos use it (1 has its own GPS)"
   const site = fsite && (fsite.name || t("loc.saved_site"));
+  // #22: every photo keeps its own GPS: the site is not used (said so, not "0 of N photos use it")
+  if (LOCAL && fsite && own === photos.length) return {warn, text: t("loc.site_unused", {n: own})};
   if (LOCAL) return {warn, text: fsite ? (own ? t("loc.site_most", {site, k: photos.length - own, n: photos.length})
     + " " + t("loc.own_n", {n: own}) : t("loc.site_all", {site, n: photos.length})) : !noGps ? t("loc.all", {n: photos.length})
     : own ? (own === photos.length ? t("loc.own_all") : t("loc.own_some", {k: own, n: photos.length})) : t("loc.no_gps", {n: photos.length})};
@@ -1833,7 +1836,7 @@ function drawLocScope() {
     // only the folder's own site fills the box; a site remembered from elsewhere is one click away
     if (fsite && !$("locText").value) { $("locText").value = siteText(fsite); drawPreviewBtn(); }
   }
-  drawPhotoGps(); drawSites();
+  drawPhotoGps(); drawSites(); drawRemoveSite();
 }
 /* Where the photos themselves say they were taken (EXIF GPS, e.g. phone shots): offered, never applied by itself. */
 function drawPhotoGps() {
@@ -1846,7 +1849,7 @@ function drawPhotoGps() {
   if (LOCAL) $("photoGps").className = $("locText").value.trim() ? "secondary" : "";   // the one action while the box is empty
   $("photoGps").dataset.text = siteText({lat: m.lat, lon: m.lon, elev_m: m.elev});
 }
-$("locScope").onchange = () => drawPhotoGps();
+$("locScope").onchange = () => { drawPhotoGps(); drawRemoveSite(); };
 $("photoGps").onclick = () => { $("locText").value = $("photoGps").dataset.text || ""; $("locCheck").onclick(); };
 /* Offset from what the camera shows now. */
 function localNow() {
@@ -1980,6 +1983,33 @@ $("locApply").onclick = async () => {
   } catch (e) { $("locMsg").innerHTML = `<span class="err">${esc(tx(e.message))}</span>`; }
   finally { holdSolve(false, solveWas); }
 };
+async function reloadLoc() {   // after a site change: the set again, so the table, badge and setup line show it
+  if (scopeReq) await loadScope(scopeReq); else if (lastManual) await manualLoad(...lastManual); else drawLoc();
+}
+/* #21 Remove site (2026-12-22): a folder's saved site can be removed, not only replaced. Standalone only: in Facet
+ * the site is each photo's GPS there, and Facet's batch GPS call has no clear. Only the folder's site goes; the
+ * photos' own GPS, the saved locations list and the last site stay; the saved labels change on the next solve. */
+function drawRemoveSite() {
+  const sc = locScope(), f = sc && sc.folder != null ? folders[sc.folder] : null;
+  $("locRemove").hidden = !LOCAL || !(f && f.site && f.site.lat != null);
+}
+async function removeSite() {
+  const sc = locScope();
+  if (!LOCAL || !sc || sc.folder == null) return;
+  // GUI run: the reload opened Plate solve and folded step 1 over the message; every open step stays open (B-P31)
+  const solveWas = $("solve").disabled, keepOpen = $("s1").open, openWas = openSteps();
+  holdSolve(true);
+  try {
+    const r = await api("api/location", {scope: {folder: sc.folder}, remove: true});
+    $("locText").value = ""; $("locName").value = ""; drawPreviewBtn();
+    await reloadLoc();
+    if (keepOpen) openSteps(openWas);
+    $("locMsg").innerHTML = `<span class="ok">${esc(t(r.removed ? "step1.site_removed" : "step1.no_site_saved"))}</span>`;
+  } catch (e) { $("locMsg").innerHTML = `<span class="err">${esc(tx(e.message))}</span>`; }
+  finally { holdSolve(false, solveWas); }
+}
+/* #21 end */
+$("locRemove").onclick = () => removeSite();
 $("all").onchange = () => { photos.forEach((p) => p._on = $("all").checked); drawLoc(); drawExport(); };
 
 /* ---------------------------------------------------- 1. Folder info (0.13.0) --- */
@@ -3189,6 +3219,9 @@ function timeLines0(p, c, D, folderSky) {
   // 0.13.2: a wall time in the hour the clocks skip (gap) or repeat (fold) in this zone
   if (main.zone_note === "gap" || main.zone_note === "fold") out.push([t("vtime.dst"), main.zone_note === "gap" ? t("vtime.dst_gap") : t("vtime.dst_fold")]);
   out.push([t("vtime.rule"), timeRuleText(main, src, edit)]);
+  // #23: the planets overruled a time set for this photo: say so, with both times (the fit keeps the set one)
+  const over = src === "sky" && (ts.find((x) => x.data.accepted && x.data.trigger === "set_time_contradicted" && x.data.set_time) || {}).data;
+  if (over) out.push([t("vtime.overruled_row"), t("vtime.overruled", {set: whenText(over.set_time), sky: whenText(used)})]);
   out.push([t("vtime.sky"), skyCheck(c, ts, src, folderSky)]);
   if (mix) out.push([t("vtime.folder"), mix]);
   return out;
@@ -3456,7 +3489,9 @@ function resolveEnded(d) {   // solveEnded: the one photo's result line beside t
   const msg = d.error ? `<span class="err">${esc(tx(d.error))}</span>`
     : !row ? esc(t("viewer.resolve_lost"))
     : row.status === "failed" ? `<span class="err">${esc(t("viewer.resolve_failed"))}</span>`
-    : st.saved ? `<span class="ok">&check;</span> ${esc(t("viewer.resolved", {n: (row.sky && row.sky.names) ?? 0}))}`
+    // #20: no count here: the viewer's meta line is the one count ("N names at S+", the viewer's own cut); the
+    // save cut's count (row.sky.names) is another number at another threshold and read as a contradiction
+    : st.saved ? `<span class="ok">&check;</span> ${esc(t("viewer.resolved"))}`
     : `<span class="err">${esc(t("viewer.resolve_not_saved"))}</span>`;
   resolveSaid = path;
   drawResolve(msg);

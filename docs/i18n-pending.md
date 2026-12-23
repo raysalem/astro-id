@@ -81,7 +81,7 @@ Removed from all nine bundles: `sky.groups` (the Groups box is now the Label pri
 - `viewer.resolve`: new, "Solve again" (one photo)
 - `viewer.resolve_tip`: new, tooltip of Solve again
 - `viewer.resolving`: new, busy line of Solve again
-- `viewer.resolved`: new (plural), result line of Solve again
+- `viewer.resolved`: new, result line of Solve again (#20: no count, no longer a plural)
 - `viewer.resolve_failed`: new, result line of Solve again
 - `viewer.resolve_not_saved`: new, result line of Solve again
 - `viewer.resolve_lost`: new, result line of Solve again
@@ -303,3 +303,12 @@ Removed from all nine bundles: `local.setup_note` (replaced by `finfo.saved_in` 
 - `pinfo.ahead_row`: new, viewer Time / Location row name after Set or Clear (B-P31)
 - `pinfo.ahead`: new, the rows are from the last solve until Solve again (B-P31)
 - `loc.site_most`: new, step 1 badge: the site and how many photos use it, when some have their own GPS (B-P36)
+
+## Viewer and step 1 behaviour (issues #20 #21 #22 #23)
+- `loc.site_unused`: new (plural), step 1 badge when every photo has its own GPS and a site is saved (#22)
+- `step1.remove_folder_site`: new, button "Remove site" (#21)
+- `step1.remove_folder_site_tip`: new, its tooltip (#21)
+- `step1.site_removed`: new, line after the site was removed (#21)
+- `step1.no_site_saved`: new, line when the folder had no site to remove (#21)
+- `vtime.overruled_row`: new, viewer Time tab row name "Your set time" (#23)
+- `vtime.overruled`: new, the set time was not used and the time the planets give (#23)

@@ -913,7 +913,9 @@ test("Solve again (0.12.15): one photo through api/solve with the folder's setti
     els.solve.disabled = false;
     R.resolveEnded({done: {}});
     assert.equal(R.resolving, null);
-    assert.match(els.vResolveSt.innerHTML, /Solved again and saved: 9 names at the cut\./);
+    // #20: one count only, the viewer's "N names at S+" line; the result line carries no second count at another cut
+    assert.match(els.vResolveSt.innerHTML, /Solved again and saved\.$/);
+    assert.doesNotMatch(els.vResolveSt.innerHTML, /\d+ names?|at the cut/);
     assert.match(els.vNote.innerHTML, /Solved again and saved/, "said under the photo too (the notes may be folded)");
     assert.equal(els.vResolve.disabled, false); assert.equal(shown, 1, "the viewer redraws labels, box and notes");
   });
@@ -1233,6 +1235,15 @@ test("Location, Time, Plate tabs: this photo's facts from its calibration (06-li
   const c02 = {true_time: "2024-08-14T03:51:00+00:00", time_source: "sky", steps: [{stage: "time", data: {accepted: true, bodies: ["Mars", "Jupiter"], uncertainty_min: 11}}]};
   assert.deepEqual(T.timeLines({}, c02, null, ""), [["Camera says", "no time in the photo"],
     ["Your offset", "not used → time used 2024-08-14 03:51 UTC · dated from the planets"], ["Rule", "dated from the planets"], ["Sky check", "dated from Mars and Jupiter ±11 min"]]);
+  // #23: a set time the planets overruled is said, with both times, never only "dated from the planets"
+  const c23 = {true_time: "2024-08-14T03:51:00+00:00", time_source: "sky", steps: [{stage: "time", data: {accepted: true, bodies: ["Mars", "Jupiter"],
+    uncertainty_min: 11, trigger: "set_time_contradicted", set_time: "2026-12-15T22:10-08:00"}}]};
+  const r23 = T.timeLines({}, c23, null, "");
+  assert.deepEqual(r23.find((r) => r[0] === "Your set time"),
+    ["Your set time", "2026-12-15 22:10 UTC-08:00 was not used: the planets in this photo give 2024-08-14 03:51 UTC"]);
+  assert.ok(!T.timeLines({}, c02, null, "").some((r) => r[0] === "Your set time"), "no set time: no such row");
+  const c23edit = JSON.parse(JSON.stringify(c23)); c23edit.steps[0].data.set_time = null;
+  assert.ok(!T.timeLines({}, c23edit, null, "").some((r) => r[0] === "Your set time"), "a file's edit time is no set time");
   const c07 = {assumed_time: "2026-12-18T09:54:26-08:00", time_source: "clock", steps: [{stage: "time", data: {time_source: "clock", assumed_time: "2026-12-18T09:54:26-08:00"}}]};
   assert.deepEqual(T.timeLines({}, c07, null, "")[1], ["Your offset", "not used → time used 2026-12-18 09:54 UTC-08:00 · assumed: this computer's clock"]);
   assert.deepEqual(T.timeLines({date_taken: "2026-01-02T03:04:05"}, null, null, ""), [["Camera says", "2026-01-02 03:04"]], "not solved: the camera only");

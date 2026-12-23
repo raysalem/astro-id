@@ -118,6 +118,29 @@ def test_a_set_time_the_sky_agrees_with_is_kept_and_one_it_contradicts_is_replac
     assert abs((fit.time - T_REAL).total_seconds()) <= 30 * 60
 
 
+def test_an_overruled_set_time_is_kept_beside_the_planet_date():
+    """#23: the Time tab says the set time was not used, so the fit keeps it (``set_time``); no set time, none."""
+    from types import SimpleNamespace
+
+    from astro_id import pipeline
+
+    sol, _ = _frame()
+    wrong = datetime(2026, 12, 15, 20, 0, tzinfo=timezone.utc)
+    fit = P.run(sol, NO_IMAGE, None, None, wrong, 15.0, has_exif_time=False)
+    assert fit.set_time == wrong and fit.as_dict()["set_time"] == "2026-12-15T20:00+00:00"
+    assert P.run(sol, NO_IMAGE, None, None, None, 15.0, has_exif_time=False).as_dict()["set_time"] is None
+    assert S.date_step(fit)["data"]["set_time"] == "2026-12-15T20:00+00:00", "the saved step carries it to the page"
+    fc = SimpleNamespace(site=None, tolerance_min=15.0, time_source="facet")
+    exif = SimpleNamespace(datetime_original=None)
+    fr = pipeline.empty_frame(NO_IMAGE)
+    pipeline._date_fit(NO_IMAGE, NO_IMAGE, None, sol, fc, exif, wrong, fr)
+    assert fr["time_source"] == "sky" and fr["date_fit"]["set_time"] == "2026-12-15T20:00+00:00"
+    # a file's last-change time is no time the user set: not kept as one
+    fr2 = pipeline.empty_frame(NO_IMAGE)
+    pipeline._date_fit(NO_IMAGE, NO_IMAGE, None, sol, SimpleNamespace(**vars(fc), clock_note="edit_time"), exif, wrong, fr2)
+    assert fr2["date_fit"]["trigger"] == "set_time_contradicted" and fr2["date_fit"]["set_time"] is None
+
+
 def test_no_disc_like_source_skips_the_search():
     sol, _ = _frame()
     sol.det.npix[:] = 12.0  # every source star-like

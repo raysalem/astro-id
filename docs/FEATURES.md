@@ -168,7 +168,7 @@ Facet side: fix/review-all (merge 494539802), PLUGIN_MCP_REVIEW §3 tag model D.
   folder load never includes its subfolders.
 - Location (2026-11-20): **Preview** then **Save location**; **From photo GPS** offers the position the photos
   themselves recorded (phone shots); **Saved locations** keeps every named site for one-click reuse; an album keeps
-  its own site in its setup.
+  its own site in its setup. **Remove site** (2026-12-22, #21) takes a folder's saved site away (standalone only).
 - Time (2026-11-20): an empty offset means 0; **Camera clock now** + **Compute offset** works the offset out from what
   the camera shows now.
 

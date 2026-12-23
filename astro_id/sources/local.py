@@ -680,6 +680,28 @@ class LocalSource:
         return self.store.remove_recent(recent_id)
 
     # ------------------------------------------------------------ location ---
+    def remove_site(self, path_prefix: str) -> dict:
+        """#21 (2026-12-22): the folder's saved site removed, never replaced: its ``site`` dropped from the folder's own
+        ``astro-id.toml`` (an older ``astro-id.json`` is read and moved on as every save does). Nothing else changes:
+        its other settings, the photos' own GPS, XMP and per-photo sites, the saved locations list. ``removed`` False
+        and nothing written when the folder has no site. The folder must be granted (403)."""
+        folder = self._allowed(path_prefix)
+        if not folder.is_dir():
+            raise ValueError("a site is removed for a folder")
+        if not self._dir_allowed(folder):
+            raise FacetError("the folder of this photo was not chosen, only the photo; choose the folder", 403)
+        with self._lock:
+            found = cfgmod.find_config(folder)
+            if not (found and "site" in cfgmod.load_config(found)):
+                return {"removed": False, "written": []}
+            try:
+                path = cfgmod.update_config(folder, lambda cfg: cfg.pop("site", None))
+            except OSError:
+                raise FacetError("this folder is read-only, so the site was not removed", 403) from None
+            except ValueError as exc:   # the folder's astro-id.toml has an error: never overwritten
+                raise FacetError(str(exc), 409) from None
+        return {"removed": True, "written": [_key(path)]}
+
     def set_location(self, lat: float, lon: float, *, path_prefix: str | None = None, album_id: int | None = None,
                      overwrite: bool = False, dry_run: bool = False) -> dict:
         """One site for a whole folder or album, never written outside what was chosen. Per changed photo the target

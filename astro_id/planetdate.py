@@ -85,6 +85,7 @@ class DateFit:
     landings: list[str] = field(default_factory=list)  # every landing found, "Body YYYY-MM-DD HH:MM"
     elapsed_s: float = 0.0
     trigger: str = "no_time"  # no_time | set_time_contradicted
+    set_time: datetime | None = None  # #23: the set time the planets overruled (set_time_contradicted), else None
 
     def note(self) -> str:
         if not self.accepted:
@@ -99,7 +100,8 @@ class DateFit:
                 "bodies": list(self.bodies), "xy": [[round(x, 1), round(y, 1)] for x, y in self.xy],
                 "dist_px": [round(d, 1) for d in self.dist_px], "uncertainty_min": self.uncertainty_min,
                 "tol_px": None if self.tol_px is None else round(self.tol_px, 1), "sources": self.sources,
-                "landings": self.landings[:8], "elapsed_s": round(self.elapsed_s, 2), "trigger": self.trigger}
+                "landings": self.landings[:8], "elapsed_s": round(self.elapsed_s, 2), "trigger": self.trigger,
+                "set_time": None if self.set_time is None else self.set_time.isoformat(timespec="minutes")}
 
 
 # ---------------------------------------------------------------- ephemeris
@@ -469,6 +471,7 @@ def run(sol, path, crop, site, t_set: datetime | None, tol_min: float, has_exif_
         rings = {(round(x, 3), round(y, 3)): r for x, y, r in cores}
         fit.radius_px = [rings.get((round(x, 3), round(y, 3)), 0.0) for x, y in fit.xy]
     fit.trigger = "no_time" if t_set is None else "set_time_contradicted"
+    fit.set_time = t_set
     fit.elapsed_s = _time.perf_counter() - t0
     log.info("%s: %s (%.2f s)", getattr(path, "name", path), fit.note(), fit.elapsed_s)
     return fit
