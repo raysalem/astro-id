@@ -65,14 +65,21 @@ def _assert_stopped(sol, seen, why):
 
 # ---------------------------------------------------------------- limits
 def test_time_limit_ends_a_running_astap(fake_astap):
+    """The limit must fall while ASTAP runs. The time to get there is one sample and varies with load (2-21 s on
+    one busy PC, issue #26), so a limit that ran out before ASTAP started is doubled and tried again."""
     seen = fake_astap(SLEEP)
     gray = star_field().astype(np.float32)
-    limit = _time_to_astap(gray, seen) * 1.5 + 1.0       # a slow computer must get to ASTAP before the end
-    seen.runs.clear()
-    t0 = time.monotonic()
-    sol = solve.solve_gray(gray, FRAME, 1, time_limit_s=limit)
+    limit = _time_to_astap(gray, seen) * 1.5 + 1.0
+    for _ in range(4):
+        seen.runs.clear()
+        t0 = time.monotonic()
+        sol = solve.solve_gray(gray, FRAME, 1, time_limit_s=limit)
+        took = time.monotonic() - t0
+        if seen.runs:
+            break
+        limit *= 2                                       # the computer got slower: ASTAP never started
     _assert_stopped(sol, seen, "time limit reached")
-    assert time.monotonic() - t0 < limit + 0.6
+    assert took < limit + 2.0                            # ended by the limit, not by the fake ASTAP's 60 s
 
 
 def _time_to_astap(gray, seen) -> float:

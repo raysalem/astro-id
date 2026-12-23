@@ -2548,6 +2548,10 @@ class _QuietThreadingServer(keeper.QuietServerMixin, ThreadingHTTPServer):
     """ThreadingHTTPServer that drops a client's hang-up quietly (keeper.QuietServerMixin)."""
 
 
+DRAIN_MAX = 1 << 20      # an unread request body up to this size is read before an early answer (issue #25)
+DRAIN_WAIT_S = 2.0       # the most one read of it may wait
+
+
 class _Base(BaseHTTPRequestHandler):
     """Shared transport: JSON helpers, POST body parsing, route dispatch. The standalone handler sets one cookie (the access secret); the add-on handler none."""
 
@@ -2562,7 +2566,39 @@ class _Base(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):   # quiet; secrets may be in the path
         log.debug("serve: " + fmt, *args)
 
+    def parse_request(self):
+        self._unread = None                  # this request's body is not read yet
+        return super().parse_request()
+
+    def _drain(self) -> None:
+        """Read and drop a request body nobody read (an early 403, 404, 405, 415): on Windows, closing a socket
+        that still holds unread bytes resets the connection, and the client can lose the answer (issue #25). Up to
+        :data:`DRAIN_MAX` bytes, at most :data:`DRAIN_WAIT_S` per read; a larger body is left as before."""
+        left = getattr(self, "_unread", None)
+        self._unread = 0
+        if left is None:
+            try:
+                left = int(self.headers.get("Content-Length") or 0)
+            except (AttributeError, TypeError, ValueError):
+                left = 0
+        if not 0 < left <= DRAIN_MAX:
+            return
+        try:
+            old = self.connection.gettimeout()
+            self.connection.settimeout(DRAIN_WAIT_S)
+            try:
+                while left > 0:
+                    chunk = self.rfile.read(min(left, 65536))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+            finally:
+                self.connection.settimeout(old)
+        except OSError:
+            pass
+
     def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
+        self._drain()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -2584,8 +2620,10 @@ class _Base(BaseHTTPRequestHandler):
             self._send(415, b"json only", "text/plain")
             return None
         n = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(n) if n > 0 else b""
+        self._unread = 0
         try:
-            body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            body = json.loads(raw or b"{}") if n else {}
         except ValueError:
             self._json(400, {"error": "bad JSON"})
             return None

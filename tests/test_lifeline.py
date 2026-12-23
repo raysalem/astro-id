@@ -18,6 +18,7 @@ import pytest
 from astro_id.facet import keeper as K
 from astro_id.facet import lifeline as L
 from fake_facet import FakeFacet
+from proc_tree import Tree
 
 REPO = Path(__file__).resolve().parents[1]
 TOKEN = "fct_addon_token_for_tests"
@@ -117,60 +118,6 @@ def test_a_keeper_drops_an_inherited_pid_before_it_watches(monkeypatch, tmp_path
 
 # ------------------------------------------------------------ real processes ---
 
-class _Tree:
-    """The descendants of a process this test started, held by handles.
-
-    Windows keeps the parent PID of a process after that parent has ended and reuses PIDs, so a parent PID alone may
-    point at somebody else's process. A child counts only when it started after its parent did, and a handle pins its
-    identity from there on: nothing else is waited for or ended."""
-
-    def __init__(self, root: subprocess.Popen):
-        import ctypes
-        from ctypes import wintypes
-
-        self.k32 = k = ctypes.WinDLL("kernel32", use_last_error=True)
-        k.OpenProcess.restype = wintypes.HANDLE
-        k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-        k.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
-        k.CloseHandle.argtypes = [wintypes.HANDLE]
-        k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
-        self.h: dict[int, int] = {}
-        table = L._win_process_table()
-        todo = [(root.pid, self._started(int(root._handle)))]
-        while todo:
-            up, since = todo.pop()
-            for pid, (parent, _) in table.items():
-                if parent != up or pid in self.h or pid == root.pid:
-                    continue
-                h = k.OpenProcess(0x00101001, False, pid)   # SYNCHRONIZE | QUERY_LIMITED_INFORMATION | TERMINATE
-                if not h:
-                    continue
-                born = self._started(h)
-                if born is None or born < since:            # older than its "parent": a reused PID
-                    k.CloseHandle(h)
-                    continue
-                self.h[pid] = h
-                todo.append((pid, born))
-
-    def _started(self, handle: int) -> int | None:
-        import ctypes
-        from ctypes import wintypes
-
-        t = [wintypes.FILETIME() for _ in range(4)]
-        if not self.k32.GetProcessTimes(handle, *(ctypes.byref(x) for x in t)):
-            return None
-        return (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
-
-    def alive(self) -> list[int]:
-        return [pid for pid, h in self.h.items() if self.k32.WaitForSingleObject(h, 0) == 0x102]
-
-    def end(self) -> None:
-        for pid in self.alive():
-            self.k32.TerminateProcess(self.h[pid], 1)
-        for h in self.h.values():
-            self.k32.CloseHandle(h)
-
-
 @pytest.mark.skipif(sys.platform != "win32", reason="POSIX: Facet ends the whole process group")
 def test_real_worker_and_launcher_end_with_the_outer_process(tmp_path):
     with FakeFacet([], addon_token=TOKEN) as fake:
@@ -187,7 +134,7 @@ def test_real_worker_and_launcher_end_with_the_outer_process(tmp_path):
             assert re.fullmatch(r"FACET_ADDON_PORT=\d+\n", line), line
             port = int(line.split("=")[1])
             _wait_until_served(port)
-            tree = _Tree(p)
+            tree = Tree(p)
             assert 2 <= len(tree.alive()) <= 4, tree.h                    # keeper, launcher, worker
             p.terminate()
             p.wait(timeout=10)
@@ -198,12 +145,83 @@ def test_real_worker_and_launcher_end_with_the_outer_process(tmp_path):
             with socket.socket() as s:                                    # no SO_REUSEADDR: fails while it is held
                 s.bind(("127.0.0.1", port))
         finally:
-            (tree or _Tree(p)).end()
+            (tree or Tree(p)).end()
             if p.poll() is None:
                 p.kill()
             # a leaked child would hold the pipe open: never wait on it without a limit
             threading.Thread(target=p.stdout.close, daemon=True).start()
             p.wait(timeout=10)
+
+
+# A worker that stays in its start-up for 60 s, as on a very busy PC: `sitecustomize` runs before any of astro-id.
+SLOW_START = "import os, time\nif os.environ.get('ASTRO_ID_WORKER') == '1':\n    time.sleep(60)\n"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows job objects")
+def test_a_worker_still_starting_ends_with_its_keeper_at_once(tmp_path):
+    """Issue #14 H1: a keeper ended before its worker has started its own lifeline. The worker holds the keeper's
+    stdout, so ``communicate`` used to wait until the worker got that far (19 s on a busy PC); the keeper's job ends
+    it with the keeper."""
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "sitecustomize.py").write_text(SLOW_START, encoding="utf-8")
+    with FakeFacet([], addon_token=TOKEN) as fake:
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("FACET_", "ASTRO_ID_"))}
+        env.update(FACET_URL=fake.url, FACET_TOKEN=TOKEN, FACET_ADDON_ID="astro-id", FACET_LAUNCH_SECRET=SECRET,
+                   ASTRO_ID_LEDGER=str(tmp_path / "l.sqlite"), PYTHONPATH=str(tmp_path / "site"))
+        code = "import sys; from astro_id.cli import main; sys.exit(main(sys.argv[1:]))"
+        p = subprocess.Popen([sys.executable, "-c", code, "facet", "serve", "--addon"], cwd=str(REPO), env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        tree = Tree(p)
+        try:
+            assert re.fullmatch(r"FACET_ADDON_PORT=\d+\n", p.stdout.readline())
+            deadline = time.monotonic() + 30
+            while len(tree.scan().alive()) < 3 and time.monotonic() < deadline:   # keeper, launcher, worker
+                time.sleep(0.05)
+            assert len(tree.alive()) >= 3, tree.h
+            p.terminate()
+            p.communicate(timeout=10)                 # before: 60 s, until the worker's start-up was done
+            assert tree.wait_gone(10) == []
+        finally:
+            tree.end()
+            if p.poll() is None:
+                p.kill()
+            threading.Thread(target=p.communicate, daemon=True).start()
+            p.wait(timeout=10)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows job objects")
+def test_tie_ends_a_child_and_its_children_with_the_parent():
+    """A parent ties a child that starts a grandchild; both end as soon as the parent is ended."""
+    sleeper = "import time; time.sleep(60)"
+    child = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {sleeper!r}]); time.sleep(60)"
+    parent = ("import subprocess, sys, time; from astro_id.facet.lifeline import tie; "
+              f"p = subprocess.Popen([sys.executable, '-c', {child!r}]); print(tie(p), flush=True); time.sleep(60)")
+    p = subprocess.Popen([sys.executable, "-c", parent], cwd=str(REPO), stdout=subprocess.PIPE, text=True)
+    tree = Tree(p)
+    try:
+        assert p.stdout.readline().strip() == "True"
+        deadline = time.monotonic() + 30
+        while len(tree.scan().alive()) < 3 and time.monotonic() < deadline:   # base parent, child, grandchild
+            time.sleep(0.05)
+        n = len(tree.alive())
+        assert n >= 3, tree.h
+        p.terminate()
+        p.wait(timeout=10)
+        assert tree.wait_gone(5) == []                # before the tie: 60 s
+    finally:
+        tree.end()
+        if p.poll() is None:
+            p.kill()
+        threading.Thread(target=p.communicate, daemon=True).start()   # a leaked child would hold the pipe
+        p.wait(timeout=10)
+
+
+def test_tie_leaves_anything_but_a_real_popen_alone():
+    class StandIn:                                    # a test's fake: its pid may be someone else's process
+        pid = os.getpid()
+        returncode = None
+        _handle = 1
+    assert L.tie(StandIn()) is False
 
 
 def _wait_until_served(port: int) -> None:

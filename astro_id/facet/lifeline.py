@@ -15,11 +15,18 @@ no longer among them it is already gone. The keeper itself watches uv and Facet,
 trampoline when there is one, else its parent.
 
 On POSIX Facet kills the whole session group (``killpg``); this only polls ``getppid``.
+
+The watch starts only once the worker has imported astro-id and built its server: 2 s on an idle PC, about 19 s
+on a busy one. A keeper ended before then left the worker running that long, holding the keeper's stdout and
+stderr (issue #14, H1). So on Windows the keeper also puts every process it starts into a job object that ends
+them (and what they start) the moment the keeper ends, however it ends (:func:`tie`). The kernel does that; the
+watch above stays as the second line, and is the only one on POSIX.
 """
 from __future__ import annotations
 
 import logging
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -136,6 +143,72 @@ def _watch_posix(on_exit) -> list[int]:
 
     threading.Thread(target=poll, name="astro-lifeline", daemon=True).start()
     return [start]
+
+
+JOB_KILL_ON_CLOSE = 0x2000          # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+_job: int | None = None
+_job_lock = threading.Lock()
+
+
+def _kill_on_close_job() -> int:
+    """This process's job object (created once, never closed): when this process ends, its handle closes and
+    Windows ends every process in the job. Not inheritable, so no child keeps it open."""
+    global _job
+    with _job_lock:
+        if _job is not None:
+            return _job
+        import ctypes
+        from ctypes import wintypes
+
+        class BASIC(ctypes.Structure):        # JOBOBJECT_BASIC_LIMIT_INFORMATION
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class EXTENDED(ctypes.Structure):     # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+            _fields_ = [("BasicLimitInformation", BASIC), ("IoInfo", ctypes.c_uint64 * 6),
+                        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        h = k32.CreateJobObjectW(None, None)
+        if not h:
+            raise ctypes.WinError(ctypes.get_last_error())
+        info = EXTENDED()
+        info.BasicLimitInformation.LimitFlags = JOB_KILL_ON_CLOSE
+        if not k32.SetInformationJobObject(wintypes.HANDLE(h), 9, ctypes.byref(info), ctypes.sizeof(info)):
+            err = ctypes.get_last_error()
+            k32.CloseHandle(wintypes.HANDLE(h))
+            raise ctypes.WinError(err)
+        _job = h
+        return h
+
+
+def tie(p) -> bool:
+    """Windows: put ``p``, a :class:`subprocess.Popen` this process started, into this process's kill-on-close job,
+    so that it and everything it starts end the moment this process ends (issue #14). True when tied. Anything that
+    is not a real Popen (a test's stand-in) is left alone: its ``pid`` may name someone else's process. On POSIX,
+    or when Windows refuses, False; the lifeline watch still ends the child."""
+    if sys.platform != "win32" or not isinstance(p, subprocess.Popen) or p.returncode is not None:
+        return False
+    handle = getattr(p, "_handle", None)       # the process handle Popen holds: pins the identity, no PID lookup
+    if handle is None:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        job = _kill_on_close_job()
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        if not k32.AssignProcessToJobObject(wintypes.HANDLE(job), wintypes.HANDLE(int(handle))):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return True
+    except Exception as exc:   # never stop the add-on from starting
+        log.warning("lifeline: could not tie process %s to this one: %s", p.pid, exc)
+        return False
 
 
 def _default_exit(pid: int) -> None:

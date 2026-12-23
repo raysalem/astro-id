@@ -35,4 +35,5 @@
     `test_photo_input.py` (16-bit and float photos, portrait RAW, size limit), `test_orientation.py` (portrait copies,
     Moon), `test_edit_time.py`, `test_solve_limits.py` (time limit, cancel, start position, bytes, black photos, temp
     path, exit codes), `test_chance_match.py`, `test_catalog_files.py`, `test_offline.py`, `test_cli_minus.py`,
-    `test_lifeline.py` (one test starts real processes, on Windows).
+    `test_lifeline.py` (real processes on Windows: the outer process ended after the worker is up and while it is still
+    starting, and a tied child with its own child; issue #14). The child processes are held by handle in `proc_tree.py`.
