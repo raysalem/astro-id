@@ -783,7 +783,8 @@ function panelPage(stored, narrow) {
   const prevLS = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {value: localStorage, configurable: true, writable: true});
   void prevLS;
-  const src = between("const VIEW_KEYS", "$(\"vInfoOn\").addEventListener") + "\nreturn {viewPref, setPanel, panelOn, setInfo, drawInfo, infoLines, plateAcc, whenText, raDm: raHm, decDm, get vSeq() { return vSeq; }};";
+  const src = between("const VIEW_KEYS", "$(\"vInfoOn\").addEventListener") + "\nreturn {viewPref, setPanel, panelOn, setInfo, drawInfo, infoLines, plateAcc, whenText, raDm: raHm, decDm, get vSeq() { return vSeq; },"
+    + " toggleInfo: typeof toggleInfo === \"function\" ? toggleInfo : null, fold() { infoFolded = !infoFold(); drawInfo(); }};";
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   const shutter = (s) => s >= 1 ? `${+s.toFixed(1)} s` : `1/${Math.round(1 / s)} s`;
   let drawn = 0;
@@ -846,7 +847,7 @@ test("info box: lines from a saved calibration, its debug tiers and the photo; r
   P.setInfo(true);
   assert.equal(els.vInfo.hidden, false); assert.equal(store["astro-id.viewer.info"], "on");
   // on the photo, not in the SVG: Export never draws it
-  assert.match(html, /<svg id="vSvg" aria-hidden="true"><\/svg>\s*<div id="vInfo" class="vinfo" hidden><\/div>/);
+  assert.match(html, /<svg id="vSvg" aria-hidden="true"><\/svg><\/div>\s*<div id="vInfo" class="vinfo" hidden><\/div>/);
   assert.match(html, /<input type="checkbox" id="vInfoOn" checked> <span data-i18n="viewer\.info_on">Info on photo<\/span>/);
 });
 
@@ -870,13 +871,59 @@ test("#29: the info box folds to an Info chip on the photo, folded by default on
   assert.match(html, /pointer-events:none; z-index:1; \}/);
 });
 
+test("#38: I and the Info on photo tick bring a folded box back open; on a phone the page still starts folded", () => {
+  // 0.17.3 owner "the 'I' for info does not work": after the box's own button (#29) folded it, I and the tick only hid
+  // and showed the Info chip; the lines never came back (first bad 00926a6, last good d290b77)
+  const c = {steps: [{stage: "site", data: {site_set: true, lat: 34.71, lon: -118.98}}], center_ra_deg: 1, center_dec_deg: 2};
+  const lines = (els) => (els.vInfo.innerHTML.match(/<div data-info=/g) || []).length;
+  const wide = panelPage({}, false), W = wide.P, we = wide.els;
+  W.drawInfo({focal_mm: 24}, c, null);
+  W.fold(); assert.equal(we.vInfo.className, "vinfo folded", "the box button folded it");
+  assert.equal(typeof W.toggleInfo, "function", "the I key has one function");
+  W.toggleInfo();   // I on the chip: the lines come back, not "off"
+  assert.equal(we.vInfo.className, "vinfo"); assert.equal(we.vInfo.hidden, false); assert.equal(we.vInfoOn.checked, true);
+  assert.ok(lines(wide.els) >= 2);
+  W.toggleInfo(); assert.equal(we.vInfo.hidden, true, "I on the open box hides it"); assert.equal(wide.store["astro-id.viewer.info"], "off");
+  W.toggleInfo(); assert.equal(we.vInfo.hidden, false); assert.equal(we.vInfo.className, "vinfo", "and shows it open again");
+  // the tick: on = the lines, also after a fold
+  W.fold(); W.setInfo(false); W.setInfo(true);
+  assert.equal(we.vInfo.className, "vinfo", "the tick turned on: open, not the chip"); assert.equal(we.vInfo.hidden, false);
+  // a phone: the page's start (keep false) keeps the #29 default fold; I opens it
+  const ph = panelPage({}, true);
+  ph.P.setInfo(true, false); ph.P.drawInfo({focal_mm: 24}, c, null);
+  assert.equal(ph.els.vInfo.className, "vinfo folded", "390 px starts folded (#29)");
+  ph.P.toggleInfo(); assert.equal(ph.els.vInfo.className, "vinfo"); assert.equal(ph.els.vInfo.hidden, false);
+  assert.match(html, /if \(!typing && \(e\.key === "i" \|\| e\.key === "I"\)\) \{ e\.preventDefault\(\); toggleInfo\(\); return; \}/);
+});
+
+test("#38: viewer zoom: about the pointer, clamped to the frame, never below fit; pan stays inside", () => {
+  const Z = new Function(between("const ZMAX", "function setZoom(") + "\nreturn {ZMAX, zClamp, zoomAt, panBy};")();
+  const fit = {s: 1, x: 0, y: 0};
+  const z2 = Z.zoomAt(fit, 2, 100, 50, 800, 500);   // the point under the pointer stays put: (100 - x) / s = 100
+  assert.deepEqual(z2, {s: 2, x: -100, y: -50});
+  assert.deepEqual(Z.zoomAt(z2, 0.25, 400, 250, 800, 500), fit, "never smaller than the fit");
+  assert.equal(Z.zoomAt(fit, 100, 0, 0, 800, 500).s, Z.ZMAX, "at most ZMAX");
+  const corner = Z.zoomAt(fit, 2, 800, 500, 800, 500);
+  assert.deepEqual(corner, {s: 2, x: -800, y: -500}, "the bottom-right corner stays in the frame");
+  assert.deepEqual(Z.panBy(z2, 500, 500, 800, 500), {s: 2, x: 0, y: 0}, "no gap at the top-left");
+  assert.deepEqual(Z.panBy(z2, -5000, -5000, 800, 500), {s: 2, x: -800, y: -500}, "no gap at the bottom-right");
+  assert.deepEqual(Z.panBy(fit, 30, 30, 800, 500), fit, "fitted: nothing to pan");
+  // the page: photo and labels in one layer, the box, arrows and buttons outside it; the controls wired
+  assert.match(html, /<div class="ph" id="vPh"><div class="vz" id="vZoom"><img id="vImg" alt="" draggable="false"><svg id="vSvg" aria-hidden="true"><\/svg><\/div>/);
+  assert.match(html, /id="vZoomIn"[^>]*>\+<\/button>/); assert.match(html, /id="vZoomOut"/); assert.match(html, /id="vZoomFit"/);
+  assert.match(html, /\$\("vPh"\)\.addEventListener\("wheel", [\s\S]*?\{passive: false\}\);/);
+  assert.match(html, /\$\("vPh"\)\.addEventListener\("dblclick"/);
+  assert.match(html, /\.ph\.zoomed \{[^}]*touch-action:none/);
+});
+
 test("viewer keys: P hides the panel, I the info box, also on a tick; never while typing in a text box", () => {
   const src = between("document.addEventListener(\"keydown\", (e) => {\n  if (!viewerOn()", "\nfunction vImage(") ;
   let handler = null, panel = 0, info = 0, moved = 0;
+  const zooms = [];
   const document = {addEventListener: (n, h) => { handler = h; }};
   const els = {help: {hidden: true}, vInfoOn: {checked: true}};
-  new Function("document", "viewerOn", "$", "closeViewer", "go", "setPanel", "panelOn", "setInfo", src)(document, () => true,
-    (id) => els[id], () => {}, () => moved++, () => panel++, () => true, () => info++);
+  new Function("document", "viewerOn", "$", "closeViewer", "go", "setPanel", "panelOn", "toggleInfo", "zoomBy", "zoomReset", "ZSTEP", src)(document, () => true,
+    (id) => els[id], () => {}, () => moved++, () => panel++, () => true, () => info++, (f) => zooms.push(f), () => zooms.push("fit"), 1.5);
   const key = (k, target) => { let stop = 0; handler({key: k, target: target || {tagName: "BODY"}, preventDefault: () => stop++}); return stop; };
   assert.equal(key("p"), 1); assert.equal(panel, 1);
   assert.equal(key("I"), 1); assert.equal(info, 1);
@@ -884,6 +931,13 @@ test("viewer keys: P hides the panel, I the info box, also on a tick; never whil
   key("p", {tagName: "INPUT", type: "text"}); key("i", {tagName: "TEXTAREA"}); key("p", {tagName: "DIV", isContentEditable: true});
   assert.equal(panel, 2); assert.equal(info, 1);
   key("ArrowRight"); assert.equal(moved, 1);
+  // #38: + / = zoom in, - / _ out, 0 fits; never while typing; Ctrl + / - stay the browser's
+  for (const k of ["+", "=", "-", "_", "0"]) assert.equal(key(k), 1, k);
+  assert.deepEqual(zooms, [1.5, 1.5, 1 / 1.5, 1 / 1.5, "fit"]);
+  key("+", {tagName: "INPUT", type: "text"}); key("0", {tagName: "TEXTAREA"});
+  handler({key: "+", ctrlKey: true, target: {tagName: "BODY"}, preventDefault() {}});
+  assert.equal(zooms.length, 5, "typing or Ctrl: no photo zoom");
+  key("+", {tagName: "INPUT", type: "range"}); assert.equal(zooms.length, 6, "on the slider + still zooms");
 });
 
 test("solver notes (0.12.17): the Notes tab holds Solver notes; the header link expands the panel and selects the tab", () => {

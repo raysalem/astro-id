@@ -335,3 +335,9 @@ Removed from all nine bundles: `local.setup_note` (replaced by `finfo.saved_in` 
 - `viewer.solve_one_tip`: new, its tooltip, #35
 - `viewer.solving_one`: new, "Solving this photo…" while a first solve runs, #35
 - `viewer.solved_one`: new, "Solved and saved." after a first solve, #35
+## 0.17.4 viewer zoom (#38)
+- `viewer.zoom_in`: new, tooltip of the zoom-in button, #38
+- `viewer.zoom_out`: new, tooltip of the zoom-out button, #38
+- `viewer.zoom_fit`: new, the Fit button on the photo, #38
+- `viewer.zoom_fit_tip`: new, tooltip of the Fit button, #38
+- `viewer.key_zoom`: new, key hint for + - 0, #38

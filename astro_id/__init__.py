@@ -1,3 +1,3 @@
 """astro-id: plate-solve night-sky photos and name what is in them."""
-__version__ = "0.17.3"
+__version__ = "0.17.4"
 __release__ = "2026-12-23"

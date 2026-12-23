@@ -186,8 +186,17 @@
   body.viewing details.step:not(#sv):not([open]) { display:none; }   /* a "Change in step N" link opens and shows its step */
   .viewer { display:grid; grid-template-columns:minmax(0, 1fr) 250px; gap:10px; align-items:start; }
   .ph { position:relative; background:#111; border-radius:4px; overflow:hidden; min-height:120px; }
-  .ph img { width:100%; display:block; }
+  .ph img { width:100%; display:block; -webkit-user-drag:none; user-select:none; }
   .ph svg { position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; }
+  /* #38 (0.17.4): the photo and its labels scale together in .vz; the frame clips; a page scrolls over a fitted photo
+     (pan-y), a zoomed one takes every touch (pan, pinch) */
+  .ph { touch-action:pan-y; } .ph .vz { position:relative; transform-origin:0 0; }
+  .ph.zoomed { cursor:grab; touch-action:none; } .ph.zoomed.dragging { cursor:grabbing; }
+  .vzbar { position:absolute; right:6px; bottom:6px; display:flex; gap:2px; z-index:1; }
+  .vzbar button { background:rgba(0,0,0,.55); color:#fff; border:0; border-radius:4px; min-width:28px; height:26px; padding:0 6px;
+                  font-size:14px; line-height:26px; }
+  .vzbar button:disabled { opacity:.4; }
+  .vzbar button:focus-visible { outline:2px solid var(--accent, #4a90e2); outline-offset:1px; }
   .ph svg text { paint-order:stroke; stroke:rgba(0,0,0,.85); stroke-width:3px; stroke-linejoin:round;
                  font-family:Arial, system-ui, sans-serif; }
   .ph button.nav { position:absolute; top:50%; transform:translateY(-50%); background:rgba(0,0,0,.5); color:#fff;
@@ -532,8 +541,10 @@
         <button class="secondary" id="vNext" data-i18n="viewer.next">Next &rarr;</button> <button class="link" id="vBack" data-i18n="viewer.back">Back to the list</button></span></div>
     <div class="viewer" id="vGrid">
       <div>
-        <div class="ph" id="vPh"><img id="vImg" alt=""><svg id="vSvg" aria-hidden="true"></svg>
+        <div class="ph" id="vPh"><div class="vz" id="vZoom"><img id="vImg" alt="" draggable="false"><svg id="vSvg" aria-hidden="true"></svg></div>
           <div id="vInfo" class="vinfo" hidden></div>
+          <!-- #38 (0.17.4) owner "i cant zoom": the zoom buttons, outside the zoomed layer so they stay put -->
+          <div class="vzbar" id="vZoomBar"><button type="button" id="vZoomIn" title="Zoom in (+)" aria-label="Zoom in (+)" data-i18n-title="viewer.zoom_in" data-i18n-aria-label="viewer.zoom_in">+</button><button type="button" id="vZoomOut" title="Zoom out (-)" aria-label="Zoom out (-)" data-i18n-title="viewer.zoom_out" data-i18n-aria-label="viewer.zoom_out" disabled>&minus;</button><button type="button" id="vZoomFit" title="Fit the photo (0)" aria-label="Fit the photo (0)" data-i18n-title="viewer.zoom_fit_tip" data-i18n-aria-label="viewer.zoom_fit_tip" data-i18n="viewer.zoom_fit" disabled>Fit</button></div>
           <button class="nav l" id="vL" aria-label="Previous photo" data-i18n-aria-label="viewer.prev_photo">&lsaquo;</button>
           <button class="nav r" id="vR" aria-label="Next photo" data-i18n-aria-label="viewer.next_photo">&rsaquo;</button></div>
         <div id="vNote" class="small muted" role="status"></div>
@@ -611,7 +622,8 @@
         </div>
         <p class="muted small vkeys" style="margin:6px 0 2px"><span class="key">&larr;</span> <span class="key">&rarr;</span> <span data-i18n="viewer.key_next">next photo</span>
           &nbsp;<span class="key">Esc</span> <span data-i18n="viewer.key_back">back to the list</span>
-          &nbsp;<span class="kp"><span class="key">P</span> <span data-i18n="viewer.key_panel">panel</span></span> &nbsp;<span class="kp"><span class="key">I</span> <span data-i18n="viewer.key_info">info</span></span></p>
+          &nbsp;<span class="kp"><span class="key">P</span> <span data-i18n="viewer.key_panel">panel</span></span> &nbsp;<span class="kp"><span class="key">I</span> <span data-i18n="viewer.key_info">info</span></span>
+          &nbsp;<span class="kp"><span class="key">+</span> <span class="key">&minus;</span> <span class="key">0</span> <span data-i18n="viewer.key_zoom">zoom, fit</span></span></p>
         </div>
       </div>
     </div>
@@ -884,7 +896,7 @@ $("langSel").onchange = () => {
 };
 // Must equal serve.py PAGE_VERSION. Facet reads this page from disk on every load but keeps the add-on process
 // running, so after an update the page can be newer than its server: the add-on then restarts itself (B.updatePlan).
-const PAGE_VERSION = "2026-12-23.3";
+const PAGE_VERSION = "2026-12-23.4";
 let serverStale = false;
 let updating = null;   // a Promise while Astro restarts itself on new code: every api() call waits for it
 async function api(path, body) {
@@ -2750,7 +2762,11 @@ document.addEventListener("keydown", (e) => {
   // P and I (0.12.15) work on a tick or a button too, never while typing in a text box
   const typing = /^(SELECT|TEXTAREA)$/.test(tag) || (tag === "INPUT" && !/^(checkbox|radio|range|button)$/.test(e.target.type || "")) || !!(e.target && e.target.isContentEditable);
   if (!typing && (e.key === "p" || e.key === "P")) { e.preventDefault(); setPanel(!panelOn()); return; }   // hide / show the panel
-  if (!typing && (e.key === "i" || e.key === "I")) { e.preventDefault(); setInfo(!$("vInfoOn").checked); return; }   // the info box
+  if (!typing && (e.key === "i" || e.key === "I")) { e.preventDefault(); toggleInfo(); return; }   // the info box (#38: a folded one opens)
+  // #38 (0.17.4): + and - zoom about the centre, 0 fits (Ctrl + / - stay the browser's page zoom: returned above)
+  if (!typing && (e.key === "+" || e.key === "=")) { e.preventDefault(); zoomBy(ZSTEP); return; }
+  if (!typing && (e.key === "-" || e.key === "_")) { e.preventDefault(); zoomBy(1 / ZSTEP); return; }
+  if (!typing && e.key === "0") { e.preventDefault(); zoomReset(); return; }
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(tag)) return;     // the slider and boxes keep their own arrow keys
   if (e.defaultPrevented) return;   // 0.12.17: a tab's arrows move between tabs, not photos
   if (e.key === "ArrowLeft") { e.preventDefault(); go(-1); }
@@ -2760,12 +2776,81 @@ function vImage(path) {   // the photo at viewer size (1600 px on the long side)
   if (vImgs.has(path)) return Promise.resolve(vImgs.get(path));
   return API.blob("api/thumb?size=1600&path=" + encodeURIComponent(path)).then((b) => { const u = URL.createObjectURL(b); vImgs.set(path, u); return u; });
 }
+/* ---- viewer zoom (#38, 0.17.4). Owner 2026-12-23 on 0.17.3 "i cant zoom": the viewer never had one. The photo and
+ * its labels (#vZoom) scale together inside the frame (#vPh, overflow hidden); the info box, the arrows and the zoom
+ * buttons stay put. Wheel over the photo (a trackpad pinch arrives as ctrl+wheel), a two-finger pinch, + - 0, a
+ * double-click and the buttons; drag pans while zoomed. s = 1 is the fit, never smaller; at most ZMAX. A new photo or
+ * a new layout width (panel, window) starts at the fit. */
+const ZMAX = 8, ZSTEP = 1.5;
+let vZ = {s: 1, x: 0, y: 0};   // scale and offset (CSS px of the frame) of the zoomed layer
+function zClamp(z, w, h) {   // no gap at any edge: the layer always covers the w x h frame
+  const s = Math.min(ZMAX, Math.max(1, z.s));
+  return {s, x: Math.min(0, Math.max(w - w * s, z.x)), y: Math.min(0, Math.max(h - h * s, z.y))};
+}
+function zoomAt(z, f, px, py, w, h) {   // scale by f about (px, py) of the frame: that point stays under the pointer
+  const s = Math.min(ZMAX, Math.max(1, z.s * f)), k = s / z.s;
+  return zClamp({s, x: px - (px - z.x) * k, y: py - (py - z.y) * k}, w, h);
+}
+const panBy = (z, dx, dy, w, h) => zClamp({s: z.s, x: z.x + dx, y: z.y + dy}, w, h);
+function setZoom(z) {
+  vZ = z.s <= 1.001 ? {s: 1, x: 0, y: 0} : z;
+  $("vZoom").style.transform = vZ.s === 1 ? "" : `translate(${vZ.x.toFixed(1)}px, ${vZ.y.toFixed(1)}px) scale(${vZ.s.toFixed(4)})`;
+  $("vPh").classList.toggle("zoomed", vZ.s > 1);
+  $("vZoomOut").disabled = $("vZoomFit").disabled = vZ.s === 1; $("vZoomIn").disabled = vZ.s >= ZMAX - 0.001;
+}
+const zSize = () => [$("vZoom").offsetWidth || 1, $("vZoom").offsetHeight || 1];   // layout size: a transform never changes it
+function zoomBy(f, px, py) { if (!viewerOn()) return; const [w, h] = zSize(); setZoom(zoomAt(vZ, f, px ?? w / 2, py ?? h / 2, w, h)); }
+function zoomReset() { if (vZ.s !== 1) setZoom({s: 1, x: 0, y: 0}); }
+const zPoint = (e) => { const r = $("vPh").getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+$("vZoomIn").onclick = () => zoomBy(ZSTEP);
+$("vZoomOut").onclick = () => zoomBy(1 / ZSTEP);
+$("vZoomFit").onclick = () => zoomReset();
+$("vPh").addEventListener("wheel", (e) => {
+  if (!viewerOn()) return;
+  const dy = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
+  if (!dy || (!e.ctrlKey && vZ.s === 1 && dy > 0)) return;   // fitted and rolling down: the page scrolls on
+  e.preventDefault();
+  const [px, py] = zPoint(e);
+  zoomBy(Math.exp(-Math.max(-50, Math.min(50, dy)) * (e.ctrlKey ? 0.01 : 0.004)), px, py);   // a notch ~1.2x, a pinch smooth
+}, {passive: false});
+$("vPh").addEventListener("dblclick", (e) => {
+  if (!viewerOn() || e.target.closest("button")) return;
+  e.preventDefault();
+  if (vZ.s > 1) zoomReset(); else { const [px, py] = zPoint(e); zoomBy(2.5, px, py); }
+});
+const zPtrs = new Map();   // pointers down on the photo: one drags (zoomed), two pinch
+let zLast = null, zDist = 0;
+$("vPh").addEventListener("pointerdown", (e) => {
+  if (!viewerOn() || e.target.closest("button") || (e.pointerType === "mouse" && e.button !== 0)) return;
+  zPtrs.set(e.pointerId, zPoint(e));
+  if (zPtrs.size === 2) { const [a, b] = [...zPtrs.values()]; zDist = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; zLast = null; }
+  else if (zPtrs.size === 1 && vZ.s > 1) { zLast = zPoint(e); $("vPh").classList.add("dragging"); e.preventDefault(); }
+  try { $("vPh").setPointerCapture(e.pointerId); } catch (x) { /* an old browser: the drag ends at the frame's edge */ }
+});
+$("vPh").addEventListener("pointermove", (e) => {
+  if (!zPtrs.has(e.pointerId)) return;
+  const pt = zPoint(e); zPtrs.set(e.pointerId, pt);
+  if (zPtrs.size === 2) {
+    const [a, b] = [...zPtrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+    zoomBy(d / zDist, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); zDist = d;
+  } else if (zLast && vZ.s > 1) {
+    const [w, h] = zSize(); setZoom(panBy(vZ, pt[0] - zLast[0], pt[1] - zLast[1], w, h)); zLast = pt;
+  }
+});
+function zUp(e) {
+  if (!zPtrs.delete(e.pointerId)) return;
+  if (zPtrs.size === 1 && vZ.s > 1) zLast = [...zPtrs.values()][0];   // one finger left after a pinch: it drags on
+  else if (!zPtrs.size) { zLast = null; $("vPh").classList.remove("dragging"); }
+}
+$("vPh").addEventListener("pointerup", zUp);
+$("vPh").addEventListener("pointercancel", zUp);
 function vView() {   // what the viewer and Export draw: groups and score (skyView), stick figures and scores (Export's options)
   return {view: savedView(), lines: $("exLines").checked, scores: $("exScores").checked};
 }
 async function showViewerPhoto() {
   if (!viewerOn()) return;
   const p = photos[vIdx], seq = ++vSeq;
+  zoomReset();   // #38: every photo starts at the fit
   setHash(p.path);
   $("vName").textContent = p.filename || base(p.path);
   $("vPos").textContent = t("viewer.pos", {k: vIdx + 1, n: photos.length});
@@ -2791,6 +2876,7 @@ async function drawLabels(seq) {
   const p = photos[vIdx], img = $("vImg"), svg = $("vSvg");
   const w = Math.round(img.clientWidth || img.width || 0);
   if (!w) return;
+  if (Math.abs(w - vWidth) > 2) zoomReset();   // #38: a new layout width (panel, window): the fit again, the offsets were for the old one
   vWidth = w;
   let d;
   try { d = await api("api/local/view", Object.assign({path: p.path, width: w}, vView())); }
@@ -3180,9 +3266,14 @@ function drawInfo(p, c, D) {
 }
 function setInfo(on, keep) {
   $("vInfoOn").checked = on;
+  // #38 (0.17.4) owner on 0.17.3 "the 'I' for info does not work": once the #29 button folded the box, "on" showed the
+  // chip only. A person turning it on (I, the tick) gets the lines; the page's start (keep false) keeps the width fold.
+  if (on && keep !== false) infoFolded = false;
   if (keep !== false) keepViewPref("info", on);
   drawInfo();
 }
+// I: hidden -> open, folded chip -> open, open -> hidden (it never only flips the chip)
+function toggleInfo() { setInfo(!$("vInfoOn").checked || infoFold()); }
 $("vInfoOn").addEventListener("change", () => setInfo($("vInfoOn").checked));
 $("vInfo").addEventListener("click", (e) => { if (e.target.closest("[data-infofold]")) { infoFolded = !infoFold(); drawInfo(); } });
 /* ---- side panel tabs (0.12.17, plan 2026-12-18-viewer-tabs). Owner 2026-12-18: "missed minimize side bar when

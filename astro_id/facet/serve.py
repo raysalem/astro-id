@@ -85,7 +85,7 @@ EXPORT_KEYS = ("lines", "scores", "legend")   # Export's plain-language options 
 # an add-on process running while the page is read from disk on every load, so after an update the page can be newer
 # than its server. The panel then asks the server to restart itself on the new code (api/restart, keeper.py); only
 # a server too old for that gets the one-line "click Stop, then Open". Bump both together.
-PAGE_VERSION = "2026-12-23.3"
+PAGE_VERSION = "2026-12-23.4"
 # 0.13.0: a local row's site rule (photoinfo.list_site) -> the photo list's gps_source word
 SITE_RULE_SOURCE = {"photo_file": "note", "folder_photo": "note", "xmp": "xmp", "exif_gps": "photo",
                     "folder": "folder-config"}

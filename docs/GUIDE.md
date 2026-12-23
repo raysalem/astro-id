@@ -311,7 +311,12 @@ Every object is listed whatever its confidence; you decide where to cut.
   the site (its name, else latitude and longitude, else "no site set"), the plate (centre RA and Dec, field size),
   the Plate accuracy and the shot settings (focal length, f-number, ISO, exposure). Each line shows only when
   known. The **Info on photo** tick in the side panel (or the **I** key) hides it; the page remembers that too.
+  Its small button folds it to an **Info** chip; I or the tick bring the whole box back.
   Export never draws it.
+- **Zoom.** Roll the mouse wheel over the photo (or pinch on a trackpad or a phone) to zoom in about that point,
+  up to 8x; drag to move around. Double-click zooms in 2.5x, and again back to the whole photo. The **+**, **−** and
+  **Fit** buttons in the photo's bottom-right corner and the **+**, **-** and **0** keys do the same. The labels grow
+  with the photo. A new photo starts whole; at the whole photo, rolling the wheel down scrolls the page and rolling it up zooms in.
 - **Solve again.** In the viewer's header and in the Plate tab: solves only the photo on screen again with the
   folder's current settings (time, site, solve mode), saves it like any solve and redraws its labels, box and notes.
   It waits while the folder is solving.
