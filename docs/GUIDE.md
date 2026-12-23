@@ -315,6 +315,8 @@ Every object is listed whatever its confidence; you decide where to cut.
 - **Solve again.** In the viewer's header and in the Plate tab: solves only the photo on screen again with the
   folder's current settings (time, site, solve mode), saves it like any solve and redraws its labels, box and notes.
   It waits while the folder is solving.
+  On a photo not solved yet it reads **Solve this photo** (and the photo says "Not solved yet"): no labels are
+  missing, there are none yet.
 
 ## 5. Time and place
 

@@ -909,17 +909,19 @@ test("Solve again (0.12.15): one photo through api/solve with the folder's setti
   assert.match(html, /if \(!resolving && resolveSaid !== p\.path\) \{ resolveSaid = null; drawResolve\(""\); \}/);
   const src = between("let resolving = null, resolveSaid = null;", "$(\"vResolve\").onclick") + "\nreturn {resolveOne, resolveEnded, drawResolve, get resolving() { return resolving; }};";
   const els = {};
-  const $ = (id) => (els[id] = els[id] || {disabled: false, hidden: false, innerHTML: "", textContent: "", style: {}});
+  const $ = (id) => (els[id] = els[id] || {disabled: false, hidden: false, innerHTML: "", textContent: "", style: {}, dataset: {}});
   const calls = [], rowState = new Map();
+  // #35: the photo on screen was solved before (its row), so the words say "again"
+  const photos = [{path: "/n/07.jpg"}], rowInfo = () => ({status: "solved", saved: true});
   let polled = 0, shown = 0;
   const esc = (s) => String(s ?? "");
   const env = {after: 5, nDone: 0, nTotal: 0, solveOrder: [], finished: null};
   const R = new Function("$", "esc", "viewerOn", "vPath", "opts", "currentRule", "api", "saveSetup", "saveTimer", "startRows", "showProgress",
-    "solvePoller", "rowState", "showViewerPhoto", "env",
+    "solvePoller", "rowState", "showViewerPhoto", "env", "photos", "vIdx", "rowInfo",
     "let after, nDone, nTotal, solveOrder, finished;\n" + src)($, esc, () => true, () => "/n/07.jpg",
     () => ({paths: ["/n/02.jpg", "/n/07.jpg"], offset: "+00m", solve_mode: "full"}), () => ({rule: 1}),
     async (path, body) => { calls.push([path, body]); return {started: 1}; }, async () => {}, 0, (p) => calls.push(["rows", p]), () => {},
-    {start: () => polled++}, rowState, () => shown++, env);
+    {start: () => polled++}, rowState, () => shown++, env, photos, 0, rowInfo);
   return R.resolveOne().then(() => {
     const [path, body] = calls.find((c) => c[0] === "api/solve");
     assert.equal(path, "api/solve");

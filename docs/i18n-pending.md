@@ -261,7 +261,7 @@ Removed from all nine bundles: `local.setup_note` (replaced by `finfo.saved_in` 
 - `setup.new_album`: changed, steps renumbered (1 Folder info, 2 Plate solve, ...) or time and place now optional
 - `setup.new_folder`: changed, steps renumbered (1 Folder info, 2 Plate solve, ...) or time and place now optional
 - `step1.title`: changed, steps renumbered (1 Folder info, 2 Plate solve, ...) or time and place now optional
-- `viewer.no_labels`: changed, steps renumbered (1 Folder info, 2 Plate solve, ...) or time and place now optional
+- `viewer.no_labels`: changed, steps renumbered (1 Folder info, 2 Plate solve, ...) or time and place now optional; #35 "Not solved yet, so no sky labels: Solve this photo, or plate solve the folder"
 - `loc.no_gps`: changed, time and place are optional (0.13.0); 0.15.2 drops the "(optional ...)" the heading already says (B-P27)
 - `loc.needed`: changed, time and place are optional (0.13.0); 0.15.2 drops "optional:" (B-P27)
 - `setup.new_local`: changed, time and place are optional (0.13.0)
@@ -330,3 +330,8 @@ Removed from all nine bundles: `local.setup_note` (replaced by `finfo.saved_in` 
 - `viewer.info_unfold`: new, tooltip of the folded info chip, #29
 - `bridge.stale_local`: changed, astro-id down: "this page picks it up by itself" (no refresh), #30
 - `bridge.stale_locked_local`: new, the old "then refresh this page" words, only for a page markStale locked, #30
+## fix-viewer-labels (#35; `viewer.no_labels` changed again, listed above)
+- `viewer.solve_one`: new, the viewer button "Solve this photo" on a photo never solved, #35
+- `viewer.solve_one_tip`: new, its tooltip, #35
+- `viewer.solving_one`: new, "Solving this photo…" while a first solve runs, #35
+- `viewer.solved_one`: new, "Solved and saved." after a first solve, #35
