@@ -189,10 +189,10 @@ Good to know:
 - **Speed.** Step 2 offers Full resolution (default, most accurate), Fast (a half-size copy; in tests 3 of 6 large
   photos no longer solved) and Coarse-to-fine. A folder is solved about 4 photos at a time on a PC with 16 or more
   logical cores.
-- **Undo what Astro saved...** (step 2) removes Astro's tags and labels for the folder. Your photo files are never
-  changed.
+- **Undo what Astro saved...** (step 2) removes Astro's tags and labels for the folder, also those an earlier run
+  (another computer, an older version) left in the `.astro-id.json` files. Your photo files are never changed.
 - **One tab.** The page works from one browser tab at a time. Refresh (F5) always works, also after astro-id was
-  restarted.
+  restarted. After a restart the page asks for F5 before it solves or saves anything in a folder you chose in it.
 - **The version** shows in the header as `astro-id-X.Y.Z-sha`: the version, then the git commit (`+` means
   uncommitted code). Hover it for the release date.
 

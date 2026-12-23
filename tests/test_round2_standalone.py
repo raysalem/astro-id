@@ -672,3 +672,67 @@ def test_B_L2_the_sky_source_is_the_annotation_source():
     from astro_id.sources.local import SKY_SOURCE
 
     assert SKY_SOURCE == ANNOTATION_SOURCE
+
+
+def test_issue_31_after_a_restart_a_write_on_a_folder_no_longer_open_is_refused_before_it_starts(tree, tmp_path,  # noqa: F811
+                                                                                                 monkeypatch):
+    """GitHub #31 (0.17.1 GUI check): astro-id restarted while the page stayed open, no F5, then "Solve the N photos
+    left": the photos solved but 14 of 18 ended "not saved". The folder had been chosen in the page, and a restart
+    keeps only the command-line folders: the engine read the files, every save was refused ("not in Facet (or not
+    visible)"). A write naming a photo astro-id no longer has open is now refused before anything starts, with
+    words asking for F5; after F5 (the folder loaded again) the same solve saves every photo."""
+    night = tmp_path / "night"
+    for n in ("s1.jpg", "s2.jpg", "s3.jpg"):
+        _img(night / n)
+
+    def stop(s, a):
+        s.shutdown(); s.server_close(); a.ctx.close(); a.ledger.close(); src(a).store.close()
+    server, url, app = _start([])                                   # astro-id serve: the page chooses the folder
+    fake_session(monkeypatch)
+    try:
+        ps = [p["path"] for p in load(url, night)["photos"]]
+        _req(url + "api/solve", {"paths": ps[:1]}); wait_idle(url)  # one photo solved and saved, then a Stop
+    finally:
+        stop(server, app)
+    server2, url2, app2 = _start([])                                # the restart: the page keeps its rows (no F5)
+    try:
+        for route, body in (("api/save-config", {"paths": ps[1:], "offset": "+00m"}), ("api/solve", {"paths": ps[1:]})):
+            code, doc = _err(url2 + route, body)
+            assert code == 409 and doc.get("reload") is True, (route, code, doc)
+            assert "F5" in doc["error"] and "nothing was started or changed" in doc["error"], doc
+        assert not app2.job.running and app2.job.events == []        # no solve started: no "solved, not saved" rows
+        assert not sidecar_path(night / "s2.jpg").exists()
+        ps2 = [p["path"] for p in load(url2, night)["photos"]]       # F5: the page loads the folder again
+        _req(url2 + "api/solve", {"paths": ps2[1:]})
+        rows = [e for e in wait_idle(url2)["events"] if e["event"] == "row"]
+        assert sorted((Path(e["row"]["path"]).name, e["saved"]) for e in rows) == \
+            [("s1.jpg", True), ("s2.jpg", True), ("s3.jpg", True)], rows
+    finally:
+        stop(server2, app2)
+
+
+def test_issue_32_undo_removes_the_tags_an_earlier_run_wrote_and_says_so(night, monkeypatch):
+    """GitHub #32 (0.17.1 GUI check): a folder whose sidecars an earlier run wrote (another ledger, another computer,
+    an older version). Undo said it removed the tags and labels of every photo; after a reload the photos kept their
+    tags, only the sky labels were gone. The ledger knew only the tags this run planned. On a local folder the
+    sidecar is astro-id's own file (ANNOTATIONS.md): Undo removes every tag and the labels in it, and counts them."""
+    url, app, root = night
+    folder = root / "astro"
+    for n in ("s1.jpg", "s2.jpg", "s3.jpg"):
+        sidecar_path(folder / n).write_text(json.dumps(dict(LABELS, tags=["orion", "taurus", "plate-solved"])),
+                                            encoding="utf-8")
+    fake_session(monkeypatch)                     # this run names Orion only: taurus is the earlier run's
+    d = load(url, folder)
+    ps = [p["path"] for p in d["photos"]]
+    _req(url + "api/solve", {"paths": ps[:2]}); wait_idle(url)   # s3 is never solved here: no ledger row at all
+    dry = _req(url + "api/undo", {"paths": ps, "dry_run": True})
+    assert (dry["photos"], dry["object_tags"], dry["status_tags"], dry["sky_labels"]) == (3, 6, 3, 3), dry
+    out = _req(url + "api/undo", {"paths": ps})
+    assert (out["photos"], out["object_tags"], out["status_tags"], out["sky_labels"]) == (3, 6, 3, 3), out
+    assert out["not_removed"]["total"] == 0
+    for n in ("s1.jpg", "s2.jpg", "s3.jpg"):
+        assert not sidecar_path(folder / n).exists(), n             # nothing of astro-id's is left beside the photo
+    again = load(url, folder)                                        # the reload the page does
+    assert all(p.get("sky") is None for p in again["photos"])
+    assert app.ledger.rows(app.ctx.library) == []
+    assert _req(url + "api/undo", {"paths": ps, "dry_run": True})["photos"] == 0   # a second undo finds nothing

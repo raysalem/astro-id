@@ -279,6 +279,14 @@ class LocalSource:
     def _in_roots(self, p: Path) -> bool:
         return any(p == r or _inside(p, r) for r in list(self.roots))
 
+    def granted(self, text: str) -> bool:
+        """Whether ``text`` lies inside a granted folder (or is a granted photo), so reads and writes of it are
+        allowed. An invalid path is not granted. #31: a restart keeps only the command-line folders."""
+        try:
+            return self._in_roots(_resolve(text))
+        except ValueError:
+            return False
+
     def _dir_allowed(self, d: Path) -> bool:
         """``d`` is a granted folder or inside one (a file root does not grant its parent folder)."""
         return any(r.is_dir() and (d == r or _inside(d, r)) for r in list(self.roots))
