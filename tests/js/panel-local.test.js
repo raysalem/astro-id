@@ -1226,6 +1226,7 @@ test("#18 R2-12: astro-id down mid-solve: step 3 stops saying Solving and hides 
   k.solveDown(false);
   assert.equal(el.stopBtn.hidden, false); assert.equal(el.solveinfo.textContent, ""); assert.equal(shown, 1); assert.equal(k.was, false);
   assert.equal(el.solve.textContent, "Solving...");
+  assert.match(html, /body\.local #solveNow \{ word-break:normal; overflow-wrap:anywhere; \}/, "the sentence wraps at spaces on a phone");
   const poll = between("async function poll() {", "for (const ev of d.events)");
   assert.ok(poll.indexOf("if (solveWasDown) solveDown(false);") > poll.indexOf("if (sent !== after) return true;"), "an answer clears it");
   // Plate solve pressed while astro-id is down: nothing started, and nothing says "Trying again"

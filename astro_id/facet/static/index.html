@@ -138,7 +138,8 @@
   body.local .loadbar:has(#localBox[hidden]) .loadedline { border-bottom-color:transparent; }   /* no empty divider under a folded load bar; same height, so nothing moves */
   body.local.native #recentList button, body.local.native #albList button[data-alb="load"] { pointer-events:none; opacity:.5; }
   body.local.loading details.step, body.local.loading #loaded { opacity:.45; pointer-events:none; }
-  body.local.undoing #rows tbody { opacity:.45; }   /* R2-17: the rows wait while Undo removes their labels */
+  body.local.undoing #rows tbody { opacity:.45; }
+  body.local #solveNow { word-break:normal; overflow-wrap:anywhere; }   /* standalone: a sentence, never a file name (GUI run: "Photos f/inished" at 390) */   /* R2-17: the rows wait while Undo removes their labels */
   tr.skel > td { padding:3px 4px; } .skelrow { height:44px; border-radius:4px; background:var(--line); opacity:.4; }
   /* standalone round 2 (2026-12-05): one folder, one workspace (3. Plate solve holds the results), a photo viewer.
      Facet mode never shows these: #s4 and the Facet result table stay as they were there. */
