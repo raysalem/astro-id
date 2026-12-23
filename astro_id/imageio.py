@@ -4,6 +4,7 @@ Every size and pixel here is the picture as stored: no EXIF or RAW rotation is a
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -277,6 +278,35 @@ def load_gray(path: Path, reduce: int = 1, crop: tuple[int, int, int, int] | Non
         return a
     with open_image(path) as im:
         return gray_pixels(im, reduce)
+
+
+def load_linear(path: Path, max_edge: int | None = None) -> tuple[np.ndarray, tuple[int, int], int]:
+    """A RAW file as (uint16 RGB in linear light, (width, height) of the photo, how much smaller the pixels are): the
+    frame of the camera's JPEG, averaged down until the long edge fits ``max_edge``. Raises for a file it cannot read,
+    also one that is not completely written."""
+    import rawpy
+
+    with rawpy.imread(str(path)) as raw:
+        s = raw.sizes
+        w, h = s.crop_width, s.crop_height
+        if not (0 < w <= s.iwidth and 0 < h <= s.iheight):
+            w, h = s.iwidth, s.iheight
+        left, top = (s.iwidth - w) // 2, (s.iheight - h) // 2          # centred, see raw_crop_for
+        rows = raw.raw_image_visible
+        if np.array_equal(rows[-1], rows[-2]):                         # LibRaw fills a cut file up and says nothing
+            raise ValueError("the end of the file is missing")
+        reduce = max(1, math.ceil(max(w, h) / max_edge)) if max_edge else 1
+        k = 1 if reduce % 2 or left % 2 or top % 2 else 2              # half size only where it hits the same pixels
+        # adjust_maximum_thr=0: LibRaw else scales each photo by its own brightest pixel, up to a third more
+        rgb = raw.postprocess(use_camera_wb=True, no_auto_bright=True, output_bps=16, gamma=(1, 1), user_flip=0,
+                              half_size=k == 2, adjust_maximum_thr=0.0)
+    step, nh, nw = reduce // k, h // reduce, w // reduce
+    rgb = rgb[top // k:, left // k:][:nh * step, :nw * step]
+    if rgb.shape != (nh * step, nw * step, 3):
+        raise ValueError(f"unexpected RAW pixels {rgb.shape} for a {w} x {h} photo")
+    if step > 1:
+        rgb = (rgb.reshape(nh, step, nw, step, 3).mean(axis=(1, 3), dtype=np.float32) + 0.5).astype(np.uint16)
+    return rgb, (w, h), reduce
 
 
 def load_rgb_preview(path: Path, width: int = 3000) -> Image.Image:

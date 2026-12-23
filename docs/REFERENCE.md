@@ -519,6 +519,11 @@ never over an existing file, and prints which photos it left out and why (out of
 Programs use `astro_id.combine.PhotoStack`: photos go in one at a time, the picture can be shown after each, and a person can
 overrule each verdict. The result is at most 4800 px long; larger photos are halved. Photos are read, never changed.
 
+RAW files work too and give real linear light with more depth. In a folder that has both, the JPEGs are used; `--raw` takes
+the RAW files instead (they are also used when there is nothing else). The two kinds are never mixed in one picture. The sky
+coordinates are solved from the JPEG next to the RAW file when there is one of the same size, else from the RAW file. The
+`.fits` file says in a comment which kind it was made from. A RAW file that is not completely written is left out.
+
 ## Looking for dust on the sensor
 `python -m astro_id.dust FOLDER_OR_PHOTOS` lists dark round spots that stay at the same place in photos of different parts
 of the sky. It needs at least 3 different views, for example the photos of a telescope alignment; photos of one view count

@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import math
 from threading import Event
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -30,7 +31,7 @@ def moved(xy, dx=0.0, dy=0.0, turn=0.0, bend=0.0):
     return u + (W / 2, H / 2) + (dx, dy) + u / (W / 2) * r2 * bend
 
 
-def picture(seed=0, sigma=1.4, sky=40.0, slope=0.0, noise=3.0, stars=STARS, flux=FLUX, trail=None, **move):
+def picture(seed=0, sigma=1.4, sky=40.0, slope=0.0, noise=3.0, stars=STARS, flux=FLUX, trail=None, eight_bit=True, **move):
     img = np.zeros((H, W), np.float32)
     for (x, y), f in zip(moved(stars, **move), flux):
         n = int(5 * sigma) + 1
@@ -42,7 +43,8 @@ def picture(seed=0, sigma=1.4, sky=40.0, slope=0.0, noise=3.0, stars=STARS, flux
     if trail is not None:
         img[trail:trail + 3] += 90
     img += sky + slope * np.linspace(-1, 1, W) + np.random.default_rng(seed).normal(0, noise, (H, W))
-    return np.repeat(np.clip(img, 0, 255).astype(np.uint8)[..., None], 3, axis=2)
+    img = np.clip(img, 0, 255)
+    return np.repeat((img.astype(np.uint8) if eight_bit else img)[..., None], 3, axis=2)
 
 
 @pytest.fixture
@@ -406,3 +408,158 @@ def test_false_detections_on_dark_ground_do_not_refuse_a_strip_of_sky(save):
 ])
 def test_which_ninths_have_stars(counts, filled):
     assert len(combine._filled(np.repeat(np.arange(9), counts))) == filled
+
+
+# ---- RAW ------------------------------------------------------------------------------------------------------------
+
+EDGE_X, EDGE_Y = 32, 20      # decoded pixels around the camera's JPEG frame
+
+
+def linear16(srgb):
+    v = np.asarray(srgb, float) / 255
+    return np.round(65535 * np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)).astype(np.uint16)
+
+
+class FakeRaw:
+    """rawpy as LibRaw behaves: the decoded area is larger than the JPEG frame, half size is the mean of 2 x 2."""
+    def __init__(self, path):
+        with open(path, "rb") as f:
+            self.rgb = np.load(f)
+        h, w = self.rgb.shape[:2]
+        self.sizes = SimpleNamespace(iwidth=w, iheight=h, crop_width=w - 2 * EDGE_X, crop_height=h - 2 * EDGE_Y, flip=6)
+        self.raw_image_visible = self.rgb[..., 1]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def postprocess(self, half_size, **kw):
+        assert kw == dict(use_camera_wb=True, no_auto_bright=True, output_bps=16, gamma=(1, 1), user_flip=0,
+                          adjust_maximum_thr=0.0)
+        h, w = self.rgb.shape[:2]
+        return self.rgb.reshape(h // 2, 2, w // 2, 2, 3).mean(axis=(1, 3)).astype(np.uint16) if half_size else self.rgb
+
+
+@pytest.fixture
+def raw(tmp_path, monkeypatch):
+    import rawpy
+
+    monkeypatch.setattr(rawpy, "imread", FakeRaw)
+
+    def raw(name, light=None, **how):
+        light = linear16(picture(eight_bit=False, **how)) if light is None else light
+        area = np.random.default_rng(1).integers(0, 9000, (light.shape[0] + 2 * EDGE_Y, light.shape[1] + 2 * EDGE_X, 3), np.uint16)
+        area[EDGE_Y:-EDGE_Y, EDGE_X:-EDGE_X] = light
+        path = tmp_path / f"{name}.arw"
+        with open(path, "wb") as f:
+            np.save(f, area)
+        return path
+    return raw
+
+
+def test_raw_photos_line_up_and_the_file_says_it_is_raw(raw, save, tmp_path):
+    s = stacked([raw(n, seed=n, dx=9 * n, dy=-5 * n, turn=0.12 * n) for n in range(5)])
+    assert s.used == 5, s.verdicts()
+    s.finish()
+    inner = np.s_[100:-100, 100:-100]
+    truth = linear16(picture(noise=0.0, eight_bit=False))[inner] / 65535
+    bright = ndi.maximum_filter(truth[..., 0], 5) > 0.05
+    assert np.corrcoef(s.linear()[inner][bright][:, 0], truth[bright][:, 0])[0, 1] > 0.97
+    comment = str(fits.getheader(s.save(tmp_path / "o", "raw")[1])["COMMENT"])
+    assert "RAW" in comment and "JPEG" not in comment
+    assert "JPEG" in str(fits.getheader(stacked([save(0)]).save(tmp_path / "o", "jpeg")[1])["COMMENT"])
+
+
+@pytest.mark.parametrize("edge", [4800, 800, 500])        # as it is, halved, a third (which half size cannot give)
+def test_raw_has_the_pixels_of_its_jpeg_twin(raw, tmp_path, monkeypatch, edge):
+    monkeypatch.setattr(combine, "MAX_EDGE", edge)
+    rows = 996                                            # divides by 2 and 3: a JPEG is else squeezed by under a pixel
+    Image.fromarray(picture()[:rows]).save(tmp_path / "x.png")
+    a, b = combine._Photo(raw("x", linear16(picture(eight_bit=False)[:rows]))), combine._Photo(tmp_path / "x.png")
+    (rgb, gray, reduce), (rgb8, gray8, reduce8) = PhotoStack()._read(a), PhotoStack()._read(b)
+    assert a.size == b.size == (W, rows) and reduce == reduce8 and rgb.shape == rgb8.shape and rgb.dtype == np.uint16
+    (xy, _), (xy8, _) = PhotoStack._stars(gray), PhotoStack._stars(gray8)
+    d, i = combine.cKDTree(xy8).query(xy[:100], distance_upper_bound=1.0)
+    assert np.isfinite(d).mean() > 0.9
+    assert np.abs(np.median(xy[:100][np.isfinite(d)] - xy8[i[np.isfinite(d)]], axis=0)).max() < 0.05
+
+
+def test_raw_light_is_proportional_and_keeps_steps_that_eight_bits_lose(raw):
+    rng = np.random.default_rng(3)
+    base = linear16(picture(noise=0.0, eight_bit=False)).astype(float)
+    step = np.zeros_like(base)
+    step[400:600, 600:900] = 65535 * 0.0007               # sky 40 -> 41 in 8 bits is 0.0009
+    assert np.diff(combine._LINEAR[40:42])[0] > 0.0007
+    s = stacked([raw(n, np.clip(base + step + rng.normal(0, 60, base.shape), 0, 65535).astype(np.uint16)) for n in range(4)])
+    assert s.used == 4, s.verdicts()
+    np.testing.assert_allclose(s.linear()[400:600, 600:900].mean() - base[400:600, 600:900].mean() / 65535, 0.0007, atol=5e-5)
+    ramp = np.linspace(0, 65535, 1000).astype(np.uint16)
+    np.testing.assert_allclose(combine._light(ramp), ramp / 65535, atol=1e-6)
+
+
+def test_gray_of_raw_is_the_usual_scale():
+    v = np.arange(256)
+    np.testing.assert_allclose(combine._ENCODED[linear16(v)], v, atol=0.05)
+    np.testing.assert_array_equal(combine._light(v.astype(np.uint8)), combine._LINEAR)
+
+
+def test_a_photo_that_is_not_raw_is_read_as_before(save):
+    rgb, gray, reduce = PhotoStack()._read(combine._Photo(save("x")))
+    assert rgb.dtype == np.uint8 and reduce == 1
+    np.testing.assert_array_equal(rgb, picture())
+    np.testing.assert_array_equal(gray, np.asarray(Image.fromarray(picture()).convert("L"), np.float32))
+
+
+def test_raw_and_jpeg_are_not_mixed(raw, save):
+    for paths in ([raw(0), save(1, seed=1), raw(2, seed=2)], [save(3), raw(4, seed=1), save(5, seed=2)]):
+        v = stacked(paths).verdicts()
+        assert [v[n].used for n in range(3)] == [True, False, True] and not v[1].usable and "RAW" in v[1].reason
+
+
+def test_a_damaged_or_half_written_raw_is_left_out(raw, tmp_path):
+    broken = tmp_path / "broken.arw"
+    broken.write_bytes(b"not a photo")
+    light = linear16(picture(eight_bit=False))
+    half = raw("half", light)
+    with open(half, "rb") as f:
+        area = np.load(f)
+    area[700:] = area[699]                                # LibRaw repeats the last row it got
+    with open(half, "wb") as f:
+        np.save(f, area)
+    v = stacked([raw(0), broken, half]).verdicts()
+    assert [v[n].used for n in range(3)] == [True, False, False]
+    assert all("could not be read" in v[n].reason and not v[n].usable for n in (1, 2))
+
+
+def test_a_solution_of_another_picture_size_is_not_used(raw):
+    small = plate()
+    small.width, small.height = W // 2, H // 2
+    assert stacked([raw(0)], solve=lambda *a: small).reference_solution is None
+    assert stacked([raw(0)], solve=lambda *a: plate()).reference_solution is not None
+
+
+def test_command_line_takes_each_photo_once(raw, tmp_path, monkeypatch, capsys):
+    from astro_id import core
+
+    asked = []
+    monkeypatch.setattr(core, "plate_solve", lambda image, **kw: asked.append(image) or Solution(False))
+    folder = tmp_path / "in"
+    folder.mkdir()
+    for n in range(2):
+        raw(n, seed=n, dx=3 * n).replace(folder / f"{n}.arw")
+        Image.fromarray(picture(seed=n, dx=3 * n)).save(folder / f"{n}.jpg", quality=95)
+
+    def run(*more):
+        asked.clear()
+        assert combine.main([str(folder), "--out", str(tmp_path / "o"), *more]) == 0
+        return capsys.readouterr().out
+    out = run()
+    assert "2 of 2 photos used" in out and "2 RAW files not used" in out and "0.jpg" in out and "0.arw" not in out
+    out = run("--raw")
+    assert "2 of 2 photos used" in out and "1.arw" in out and "2 of 2  1.jpg" not in out
+    assert {p.name.lower() for p in asked} == {"0.jpg"}                 # solved from the twin
+    for n in range(2):
+        (folder / f"{n}.jpg").unlink()
+    assert "2 of 2 photos used" in run() and asked[0].shape == (H, W)     # RAW files only: solved from the RAW itself

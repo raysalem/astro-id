@@ -16,8 +16,9 @@ The parts that exist are used, not written again: star detection (``core.stars``
   a cubic polynomial is fitted. That follows field rotation, the wide-angle projection and lens distortion, which no
   shift-and-rotate can (26 px off in the corners at 24 mm after 1 degree of drift). ``solve`` is asked for the reference
   photo, and for a photo whose stars could not be matched.
-- **Add up:** in linear light (sRGB undone), sky level and slope matched to the reference, weighted by 1 / noise^2. Memory
-  does not grow with the number of photos; a photo can be taken out again.
+- **Add up:** in linear light (a RAW file has it; from a JPEG, sRGB is undone; not both kinds in one stack), sky
+  level and slope matched to the reference, weighted by 1 / noise^2. Memory does not grow with the number of photos; a
+  photo can be taken out again.
 - **finish():** a pixel of a photo that is ``CLIP`` sigma away from the mean of all the *other* photos is left out.
   Where two trails cross in a small stack both can stay.
 
@@ -43,6 +44,7 @@ from .core.image import eight_bit, open_image
 from .core.solve import safe_world2pix
 from .core.stars import detect, fwhm_estimate
 from .cull import cull_session
+from .imageio import RAW_EXT, load_linear
 from .quality import GRADE_B, measure_arrays
 from .stack import register
 
@@ -69,6 +71,8 @@ CLIP = 4.0
 CLIP_MIN_PHOTOS = 4      # with fewer there is nothing to compare a pixel with
 CELL = 96                # px, for the sky level and slope
 _LINEAR = np.where((_v := np.arange(256) / 255.0) <= 0.04045, _v / 12.92, ((_v + 0.055) / 1.055) ** 2.4).astype(np.float32)
+_ENCODED = (255 * np.where((_v := np.arange(65536) / 65535.0) <= 0.0031308, 12.92 * _v,
+                           1.055 * _v ** (1 / 2.4) - 0.055)).astype(np.float32)      # linear 16-bit -> sRGB 0-255
 _WORKERS = min(8, os.cpu_count() or 1)
 
 
@@ -97,6 +101,10 @@ class _Photo:
     usable: bool = True
     stuck: bool = False                  # in the sum, and its file is gone
     solves: int = 0
+
+    @property
+    def raw(self) -> bool:
+        return self.path.suffix.lower() in RAW_EXT
 
 
 def _ninths(xy: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
@@ -210,7 +218,11 @@ class PhotoStack:
     # ---- one photo ----------------------------------------------------------------------------------------------
 
     def _read(self, p: _Photo) -> tuple[np.ndarray, np.ndarray, int]:
-        """(RGB uint8 at stack scale, the same in gray as float, how much smaller than the photo)."""
+        """(RGB at stack scale, uint8 sRGB or from RAW uint16 linear; its sRGB gray as float, 0-255; how much smaller
+        than the photo)."""
+        if p.raw:
+            rgb, p.size, reduce = load_linear(p.path, MAX_EDGE)
+            return rgb, _ENCODED[rgb] @ np.float32([0.299, 0.587, 0.114]), reduce      # the weights of convert("L")
         with open_image(p.path) as im:
             w, h = p.size = im.size
             reduce = max(1, math.ceil(max(w, h) / MAX_EDGE))
@@ -254,7 +266,7 @@ class PhotoStack:
         self._sum = np.zeros((*self._shape, 3), np.float32)
         self._weight = np.zeros(self._shape, np.float32)
         self._square = np.zeros(self._shape, np.float32)
-        linear = _LINEAR[rgb]
+        linear = _light(rgb)
         self._ref_sky = _cells(linear)
         p.sky, p.weight = np.zeros((3, 3), np.float32), 1.0
         self._ref_noise = _noise(linear)
@@ -276,7 +288,12 @@ class PhotoStack:
             return None
         sol = self._solve(p.path, cancel)
         p.solves += not _stopped(cancel)
-        return sol if sol is not None and sol.solved else None
+        if sol is None or not sol.solved:
+            return None
+        if sol.width and (sol.width, sol.height) != p.size:        # made from a smaller JPEG of this RAW
+            log.warning("%s: its solution is for another picture size", p.path.name)
+            return None
+        return sol
 
     def _solve_may_help(self, p: _Photo) -> bool:
         ref = self._photos[self.reference]
@@ -286,6 +303,11 @@ class PhotoStack:
     def _line_up(self, key: int, rgb: np.ndarray, cancel) -> None:
         p, ref = self._photos[key], self._photos[self.reference]
         p.problem = ""
+        if p.raw != ref.raw:
+            p.usable = False
+            p.problem = ("This is a RAW file and the first photo is not" if p.raw else
+                         "The first photo is a RAW file and this one is not") + ": they cannot be mixed in one picture."
+            return
         if p.size != ref.size:
             p.usable = False
             p.problem = f"Another picture size ({p.size[0]} x {p.size[1]}) than the first photo."
@@ -307,7 +329,7 @@ class PhotoStack:
         if p.sky is None:
             p.problem, p.coef, p.usable = "It hardly overlaps with the first photo.", None, False
             return
-        p.weight = float(np.clip((self._ref_noise / max(_noise(_LINEAR[rgb]), 1e-6)) ** 2, 0.1, 10.0))
+        p.weight = float(np.clip((self._ref_noise / max(_noise(_light(rgb)), 1e-6)) ** 2, 0.1, 10.0))
 
     def _norm(self, xy: np.ndarray) -> np.ndarray:
         """The polynomial's terms at reference px ``xy``, lowest first."""
@@ -401,7 +423,7 @@ class PhotoStack:
 
     def _warp(self, p: _Photo, rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(the photo in linear light on the reference's pixels, where it has any)."""
-        linear = _LINEAR[rgb]
+        linear = _light(rgb)
         h, w = self._shape
         if not p.coef.any():
             return linear, np.ones((h, w), bool)
@@ -564,7 +586,9 @@ class PhotoStack:
         if self.reference_solution is not None:
             head.update(_header(self.reference_solution.wcs, self._reduce))
         head["NCOMBINE"] = (self.used, "photos used")
-        head["COMMENT"] = "Mean of JPEG photos with sRGB undone: close to linear, the camera's tone curve remains."
+        head["COMMENT"] = ("Mean of RAW photos: linear light, with the camera's white balance and sRGB colours."
+                           if self._photos[self.reference].raw else
+                           "Mean of JPEG photos with sRGB undone: close to linear, the camera's tone curve remains.")
         fit = io.BytesIO()
         fits.PrimaryHDU(np.moveaxis(light, 2, 0), head).writeto(fit)
         jpeg = io.BytesIO()
@@ -586,6 +610,11 @@ class PhotoStack:
 
 def _stopped(cancel) -> bool:
     return cancel is not None and cancel.is_set()
+
+
+def _light(rgb: np.ndarray) -> np.ndarray:
+    """Pixels from ``_read`` -> linear light, 0-1."""
+    return _LINEAR[rgb] if rgb.dtype == np.uint8 else rgb.astype(np.float32) / 65535
 
 
 def _sharp(p: _Photo) -> bool:
@@ -708,18 +737,33 @@ def main(argv=None) -> int:
 
     from . import catalogs  # noqa: F401 - lets this command fetch a missing catalogue; the class itself never downloads
     from .core import plate_solve
+    from .imageio import collect, raw_crop_for, read_exif
 
     ap = argparse.ArgumentParser(prog="python -m astro_id.combine", description="Combine photos of one field into one.")
-    ap.add_argument("photos", nargs="+", type=Path, help="photos in the order they were taken, or a folder of JPEGs")
+    ap.add_argument("photos", nargs="+", type=Path, help="photos in the order they were taken, or a folder of them")
     ap.add_argument("--out", type=Path, required=True, help="folder for the picture and the FITS file")
     ap.add_argument("--name", default="stack")
     ap.add_argument("--no-solve", action="store_true", help="line up by the star pattern only; no sky coordinates")
+    ap.add_argument("--raw", action="store_true", help="use the RAW files (default: the JPEGs, or RAW files if there "
+                                                       "is nothing else); the sky coordinates come from the JPEG twins")
     args = ap.parse_args(argv)
-    paths = [q for p in args.photos for q in (sorted(f for f in p.iterdir() if f.suffix.lower() in (".jpg", ".jpeg"))
-                                              if p.is_dir() else [p])]
+    files = [q for p in args.photos for q in (sorted(f for f in p.iterdir() if f.suffix.lower() in
+                                                     {".jpg", ".jpeg"} | RAW_EXT) if p.is_dir() else [p])]
+    raws, others = ([f for f in files if (f.suffix.lower() in RAW_EXT) == kind] for kind in (True, False))
+    paths = raws if args.raw or not others else others
+    if len(paths) < len(files):
+        print(f"{len(files) - len(paths)} {'other' if args.raw else 'RAW'} files not used"
+              + ("" if args.raw else " (--raw uses them instead)"))
 
     def solve(path, cancel):
-        s = plate_solve(path, mode="coarse_fine", time_limit_s=60, cancel=cancel)
+        photo, focal = path, {}
+        if path.suffix.lower() in RAW_EXT:
+            photo = collect(path)[0]                       # the JPEG twin, or the RAW file itself
+            ex = read_exif(photo)
+            if photo == path or raw_crop_for(path, ex.width, ex.height) is None:
+                photo = load_linear(path)[0].mean(axis=2, dtype=np.float32) / 256
+                focal = {"focal_mm": ex.focal_mm, "focal35_mm": ex.focal35_mm}
+        s = plate_solve(photo, mode="coarse_fine", time_limit_s=60, cancel=cancel, **focal)
         return s if s.solved and s.grade in ("A", "B") else None
     stack = PhotoStack(None if args.no_solve else solve)
     for n, path in enumerate(paths):
