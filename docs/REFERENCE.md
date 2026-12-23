@@ -519,6 +519,14 @@ never over an existing file, and prints which photos it left out and why (out of
 Programs use `astro_id.combine.PhotoStack`: photos go in one at a time, the picture can be shown after each, and a person can
 overrule each verdict. The result is at most 4800 px long; larger photos are halved. Photos are read, never changed.
 
+## Looking for dust on the sensor
+`python -m astro_id.dust FOLDER_OR_PHOTOS` lists dark round spots that stay at the same place in photos of different parts
+of the sky. It needs at least 3 different views, for example the photos of a telescope alignment; photos of one view count
+as one, also when the stars have drifted. With fewer than 10 stars, or many hot pixels, it may ask for more views. Three photos full of leaves can give a false spot: take more, with open sky. `--map FILE.jpg` saves the first photo that was used, with the spots circled, never over an existing file, `--json` prints the report as JSON. Photos are read,
+never changed. It cannot tell dust on the sensor from dirt at the back of the lens (try another lens), and dirt on the front
+of the lens does not show as spots. "No spots found" is no proof of a clean sensor: small or faint spots show better at a
+small aperture. Programs use `astro_id.dust.DustCheck`: `add(photo)` for each photo, then `report()`.
+
 ## Stacking sequences
 
 By default (`stack_mode: all`, owner 2026-12-16) every photo is solved on its own. With `--stack-mode representative`:
