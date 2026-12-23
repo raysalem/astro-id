@@ -1,0 +1,192 @@
+"""PhotoStack on made-up star fields: lining up, averaging, culling, trails, output."""
+from __future__ import annotations
+
+import io
+import math
+from threading import Event
+
+import numpy as np
+import pytest
+from astropy.io import fits
+from astropy.wcs import WCS
+from PIL import Image
+from scipy import ndimage as ndi
+
+from astro_id import combine
+from astro_id.combine import PhotoStack
+from astro_id.core.solve import Solution
+
+W, H = 1500, 1000
+RNG = np.random.default_rng(8)
+STARS = np.c_[RNG.uniform(-150, W + 150, 520), RNG.uniform(-150, H + 150, 520)]
+FLUX = 60 * 10 ** RNG.uniform(0, 1.0, 520)
+
+
+def moved(xy, dx=0.0, dy=0.0, turn=0.0, bend=0.0):
+    """Drift, field rotation, and a cubic bend that grows to ``bend`` px at the edge, as a wide lens makes."""
+    a, u = math.radians(turn), (xy - (W / 2, H / 2))
+    u = u @ np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]])
+    r2 = (u ** 2).sum(axis=1, keepdims=True) / (W / 2) ** 2
+    return u + (W / 2, H / 2) + (dx, dy) + u / (W / 2) * r2 * bend
+
+
+def picture(seed=0, sigma=1.4, sky=40.0, slope=0.0, noise=3.0, stars=STARS, flux=FLUX, trail=None, **move):
+    img = np.zeros((H, W), np.float32)
+    for (x, y), f in zip(moved(stars, **move), flux):
+        n = int(5 * sigma) + 1
+        x0, y0 = int(x) - n, int(y) - n
+        if x0 < 0 or y0 < 0 or x0 + 2 * n >= W or y0 + 2 * n >= H:
+            continue
+        yy, xx = np.mgrid[y0:y0 + 2 * n, x0:x0 + 2 * n]
+        img[y0:y0 + 2 * n, x0:x0 + 2 * n] += f * (1.4 / sigma) ** 2 * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / 2 / sigma ** 2)
+    if trail is not None:
+        img[trail:trail + 3] += 90
+    img += sky + slope * np.linspace(-1, 1, W) + np.random.default_rng(seed).normal(0, noise, (H, W))
+    return np.repeat(np.clip(img, 0, 255).astype(np.uint8)[..., None], 3, axis=2)
+
+
+@pytest.fixture
+def save(tmp_path):
+    def save(name, **how):
+        path = tmp_path / f"{name}.png"
+        Image.fromarray(picture(**how)).save(path, compress_level=1)
+        return path
+    return save
+
+
+def stacked(paths, **kw):
+    s = PhotoStack(**kw)
+    for n, p in enumerate(paths):
+        s.add(n, p)
+    return s
+
+
+def test_drift_rotation_and_lens_bend_are_followed_and_noise_falls(save):
+    s = stacked([save(n, seed=n, dx=9 * n, dy=-5 * n, turn=0.12 * n, bend=1.5 * n) for n in range(6)])
+    assert [v.used for v in s.verdicts().values()] == [True] * 6
+    one, all_ = combine._LINEAR[picture(seed=0)], s.linear()
+    inner = np.s_[100:-100, 100:-100]
+    assert combine._noise(all_[inner]) < 0.6 * combine._noise(one[inner])
+    truth = combine._LINEAR[picture(noise=0.0)]
+    bright = ndi.maximum_filter(truth[..., 0], 5)[inner] > 0.05     # the stars are where the reference has them
+    assert np.corrcoef(all_[inner][bright][:, 0], truth[inner][bright][:, 0])[0, 1] > 0.97
+
+
+def test_blurred_trailed_clouded_and_foreign_photos_are_left_out_with_a_reason(save, tmp_path):
+    broken = tmp_path / "broken.jpg"
+    broken.write_bytes(b"not a photo")
+    other = np.random.default_rng(99).uniform((0, 0), (W, H), STARS.shape)
+    paths = [save(n, seed=n, dx=4 * n) for n in range(4)]
+    paths += [save("blurred", sigma=5.0), broken, save("cloud", stars=STARS[:60], flux=FLUX[:60]), save("elsewhere", stars=other)]
+    v = stacked(paths).verdicts()
+    assert [v[n].used for n in range(8)] == [True] * 4 + [False] * 4
+    assert "Out of focus" in v[4].reason and "could not be read" in v[5].reason
+    assert "Too few stars" in v[6].reason and "lined up" in v[7].reason
+
+
+def test_a_choice_wins_over_the_rules_and_can_be_taken_back(save):
+    s = stacked([save(n, seed=n) for n in range(3)] + [save("blurred", sigma=3.0)])
+    assert not s.verdicts()[3].used
+    before = s.linear()
+    s.choose(3, True)
+    assert s.verdicts()[3].used and s.used == 4 and "by choice" in s.verdicts()[3].reason
+    s.choose(3, None)
+    s.choose(0, False)
+    s.choose(0, None)
+    assert s.used == 3
+    np.testing.assert_allclose(s.linear(), before, atol=2e-5)
+
+
+def test_finish_removes_a_trail_and_leaves_the_stars(save):
+    s = stacked([save(n, seed=n, dx=3 * n, trail=400 if n == 2 else None) for n in range(6)])
+    rows, rest = np.s_[399:404, 50:-50], np.s_[300:380, 50:-50]
+    assert s.linear()[rows].mean() > 1.3 * np.median(s.linear()[rest])
+    peak = s.linear().max()
+    s.finish()
+    assert np.median(s.linear()[rows]) < 1.05 * np.median(s.linear()[rest])
+    assert s.linear().max() > 0.95 * peak
+
+
+def test_sky_level_and_slope_follow_the_reference(save):
+    s = stacked([save(0), save(1, seed=1, sky=70, slope=12), save(2, seed=2, sky=55, slope=-10)])
+    assert s.used == 3
+    ref = combine._cells(combine._LINEAR[picture()])
+    assert np.abs(combine._cells(s.linear()) - ref).max() < 0.15 * ref.mean()
+
+
+def test_the_reference_is_the_first_sound_photo_and_earlier_ones_join(save):
+    s = PhotoStack()
+    s.add(0, save("blurred", sigma=6.0))
+    assert s.reference is None and s.picture() is None and s.linear() is None and not s.verdicts()[0].used
+    s.add(1, save(1))
+    assert s.reference == 1 and s.used == 1
+
+
+def test_without_a_sound_photo_finish_still_makes_a_picture(save):
+    s = stacked([save(n, seed=n, stars=STARS[:140], flux=FLUX[:140] * 3, sigma=2.2 + n / 5) for n in range(2)])
+    s.finish()
+    assert s.reference is not None and s.picture()
+
+
+def plate(dx=0.0, dy=0.0):
+    w = WCS(naxis=2)
+    w.wcs.ctype, w.wcs.crval, w.wcs.crpix = ["RA---TAN", "DEC--TAN"], [57, 24], [W / 2 + 1 + dx, H / 2 + 1 + dy]
+    w.wcs.cd = np.array([[-0.01, 0], [0, 0.01]])
+    return Solution(solved=True, wcs=w, width=W, height=H)
+
+
+def test_a_big_jump_is_lined_up_by_the_plates_and_only_then_solved(save):
+    asked = []
+
+    def solve(path, cancel):
+        asked.append(path.stem)
+        return plate(520, 90) if path.stem == "far" else plate()
+    paths = [save("first"), save("near", seed=1, dx=6), save("far", seed=2, dx=520, dy=90)]
+    s = stacked(paths, solve=solve)
+    assert asked == ["first", "far"] and s.verdicts()[2].used
+    assert s.reference_solution is s.solution(0) and s.solution(1) is None
+
+
+def test_saved_files_keep_the_sky_coordinates_and_replace_nothing(save, tmp_path):
+    s = stacked([save(0), save(1, seed=1, dx=5)], solve=lambda *a: plate())
+    first, again = s.save(tmp_path / "out", "M45"), s.save(tmp_path / "out", "M45")
+    assert [p.name for p in first + again] == ["M45.jpg", "M45.fits", "M45-1.jpg", "M45-1.fits"]
+    head, data = fits.getheader(first[1]), fits.getdata(first[1])
+    assert data.shape == (3, H, W) and data.dtype.kind == "f" and head["NCOMBINE"] == 2
+    np.testing.assert_allclose(WCS(head, naxis=2).all_pix2world([[10, 20]], 0), plate().wcs.all_pix2world([[10, 20]], 0))
+    assert Image.open(first[0]).size == (W, H)
+    assert Image.open(io.BytesIO(s.picture())).size == (W // 2, H // 2)
+
+
+def test_a_smaller_picture_has_the_same_sky():
+    from astropy.wcs import Sip
+
+    sol = plate().wcs
+    a, b = np.zeros((4, 4)), np.zeros((4, 4))
+    a[2, 0], b[0, 3] = 2e-6, 3e-9
+    sol.sip = Sip(a, b, None, None, sol.wcs.crpix)
+    sol.wcs.ctype = ["RA---TAN-SIP", "DEC--TAN-SIP"]
+    half = WCS(combine._header(sol, 2))
+    full = np.array([[3.0, 9.0], [1401.0, 803.0]])
+    np.testing.assert_allclose(half.all_pix2world((full + 0.5) / 2 - 0.5, 0), sol.all_pix2world(full, 0), atol=1e-9)
+
+
+def test_cancel_stops_early_and_what_is_there_can_be_saved(save, tmp_path):
+    s, stop = stacked([save(n, seed=n) for n in range(4)]), Event()
+    stop.set()
+    s.add(4, save(4), stop)
+    s.finish(stop)
+    assert s.used == 4 and len(s.save(tmp_path, "part")) == 2
+
+
+def test_another_picture_size_is_left_out(save, tmp_path):
+    small = tmp_path / "small.png"
+    Image.fromarray(picture()[:800]).save(small)
+    assert "Another picture size" in stacked([save(0), small]).verdicts()[1].reason
+
+
+def test_command_line(save, tmp_path, capsys):
+    paths = [str(save(n, seed=n, dx=3 * n)) for n in range(2)]
+    assert combine.main([*paths, "--out", str(tmp_path / "o"), "--name", "x", "--no-solve"]) == 0
+    assert (tmp_path / "o" / "x.jpg").exists() and "2 of 2 photos used" in capsys.readouterr().out
+    assert combine.main([str(tmp_path / "missing.jpg"), "--out", str(tmp_path), "--no-solve"]) == 1

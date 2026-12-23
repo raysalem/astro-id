@@ -17,7 +17,7 @@ Do not push to shared branches, merge, or open PRs unless the owner says so.
 ## Brief
 astro-id plate-solves night-sky photos and names what is in them: constellations, Messier/NGC/IC objects, named stars, Sun, Moon and planets, each with a 0-100 confidence. `astro-id moon` names the maria, craters, ranges and Apollo sites on a Moon close-up.
 It is for photographers who shoot the sky on a tripod and want to know what they caught, with or without the Facet photo library.
-It runs ASTAP on each photo, refits the frame, and identifies objects against reference catalogs. It is not a telescope controller, a stacker or a star-chart app. It is not a photo organizer (Facet is); it works on one folder at a time.
+It runs ASTAP on each photo, refits the frame, and identifies objects against reference catalogs. It is not a telescope controller or a star-chart app. `astro_id/combine.py` stacks photos for other programs that ask it to; the app itself has no stacking step. It is not a photo organizer (Facet is); it works on one folder at a time.
 
 | Part | Folder | Job |
 |---|---|---|

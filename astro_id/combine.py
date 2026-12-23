@@ -1,0 +1,625 @@
+"""Combine many photos of one field into one: cull, line up, average, take satellites and planes out.
+
+:class:`PhotoStack` takes photos one at a time, so a program can show the picture while it grows::
+
+    stack = PhotoStack(solve=lambda path, cancel: core.plate_solve(path, cancel=cancel))     # solve is optional
+    for n, path in enumerate(files):
+        stack.add(n, path)
+        show(stack.picture(), stack.verdicts())
+    stack.finish()                        # reads the photos again and leaves out what only one of them shows
+    stack.save(folder, "M45")             # M45.jpg to look at, M45.fits with linear light
+
+The parts that exist are used, not written again: star detection (``core.stars``), the shift vote and first fit
+(``stack.register``), photo quality (``quality``), cull rules (``cull``). New here is the pixel work:
+
+- **Line up:** the stars of a photo are matched to the reference photo's, starting from where the previous photo was, and
+  a cubic polynomial is fitted. That follows field rotation, the wide-angle projection and lens distortion, which no
+  shift-and-rotate can (26 px off in the corners at 24 mm after 1 degree of drift). ``solve`` is asked for the reference
+  photo, and for a photo whose stars could not be matched.
+- **Add up:** in linear light (sRGB undone), sky level and slope matched to the reference, weighted by 1 / noise^2. Memory
+  does not grow with the number of photos; a photo can be taken out again.
+- **finish():** a pixel of a photo that is ``CLIP`` sigma away from the mean of all the *other* photos is left out.
+  Where two trails cross in a small stack both can stay.
+
+The framing is the reference photo's: the first sharp one (``_sharp``). Not thread-safe: one thread at a time.
+"""
+from __future__ import annotations
+
+import io
+import logging
+import math
+import os
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+from scipy import ndimage as ndi
+from scipy.interpolate import RectBivariateSpline
+from scipy.spatial import cKDTree
+
+from .core.image import eight_bit, open_image
+from .core.solve import safe_world2pix
+from .core.stars import detect, fwhm_estimate
+from .cull import cull_session
+from .quality import GRADE_B, measure_arrays
+from .stack import register
+
+log = logging.getLogger("astro_id")
+
+MAX_EDGE = 4800          # the stack's long edge; a larger photo is halved (61 MP: 9504 -> 4752 px)
+GRID = 64                # px between the points where the mapping is worked out; a spline fills in the rest
+BRIGHT = 200             # stars that vote for the shift
+FIRST_SHIFT, WIDE_SHIFT = 0.03, 0.15     # searched around the previous photo's place, as a share of the diagonal
+MIN_PAIRS, QUADRATIC_PAIRS, CUBIC_PAIRS = 15, 40, 150
+MAX_RMS = 1.0            # stack px: a looser fit would blur the stars
+MIN_SHARED = 0.4         # share of the reference's bright stars inside the photo that must be found in it
+REFERENCE_STARS = 40     # a reference has this many or more; how many a good photo shows depends on lens and sky
+CLIP = 4.0
+CLIP_MIN_PHOTOS = 4      # with fewer there is nothing to compare a pixel with
+CELL = 96                # px, for the sky level and slope
+_LINEAR = np.where((_v := np.arange(256) / 255.0) <= 0.04045, _v / 12.92, ((_v + 0.055) / 1.055) ** 2.4).astype(np.float32)
+_WORKERS = min(8, os.cpu_count() or 1)
+
+
+@dataclass(frozen=True)
+class Verdict:
+    used: bool
+    reason: str = ""             # why not, or why it is used although the rules say no; "" when all is well
+    quality: dict | None = None  # quality.measure_arrays of the middle of the photo
+
+
+@dataclass
+class _Photo:
+    path: Path
+    size: tuple[int, int] = (0, 0)
+    quality: dict | None = None
+    xy: np.ndarray | None = None         # stars, stack px, brightest first
+    psf: float = 2.0
+    problem: str = ""                    # cannot be used at all
+    coef: np.ndarray | None = None       # reference px -> this photo's px
+    sky: np.ndarray | None = None        # (3 colours, 3): level and slopes to take off
+    weight: float = 0.0
+    choice: bool | None = None
+    solution: object | None = None
+    added: bool = field(default=False)
+
+
+def _terms(n_pairs: int) -> int:
+    return 10 if n_pairs >= CUBIC_PAIRS else 6 if n_pairs >= QUADRATIC_PAIRS else 3
+
+
+class PhotoStack:
+    def __init__(self, solve=None, rule: dict | None = None):
+        """``solve(path, cancel)`` gives a solved ``core.Solution`` or None. ``rule``: a cull rule (``cull.py``)."""
+        self._solve, self._rule = solve, rule
+        self._photos: dict[int, _Photo] = {}
+        self.reference: int | None = None
+        self._reduce = 1
+        self._shape = (0, 0)                     # rows, columns of the stack
+        self._last: np.ndarray | None = None     # the mapping of the photo lined up last
+        self._ref_sky: np.ndarray | None = None  # sky of the reference per cell
+        self._sum = self._weight = self._square = None
+        self._clean: tuple[np.ndarray, np.ndarray] | None = None     # finish(): sum and weight without outliers
+
+    # ---- photos in, verdicts out ------------------------------------------------------------------------------
+
+    def add(self, key: int, path: Path, cancel=None) -> None:
+        """Measure the photo and use it if it is good. A bad or unreadable photo gets a verdict, never an error."""
+        p = self._photos[key] = _Photo(Path(path))
+        self._clean = None
+        try:
+            rgb, gray, reduce = self._read(p)
+            with ThreadPoolExecutor(2) as pool:                    # the slow half: 1.5 and 5 s on a laptop
+                quality = pool.submit(self._quality, gray, reduce)
+                stars = pool.submit(self._stars, gray)
+                p.quality, (p.xy, p.psf) = quality.result(), stars.result()
+        except Exception as exc:  # noqa: BLE001 - any broken file
+            log.warning("%s: not readable (%s)", p.path.name, exc)
+            p.problem = "The photo could not be read."
+            return
+        if _stopped(cancel):
+            return
+        if self.reference is None:
+            if _sharp(p):
+                self._start(key, rgb, reduce, cancel)
+        else:
+            self._line_up(p, rgb, reduce, cancel)
+        self._update(cancel, {key: rgb})
+
+    def choose(self, key: int, use: bool | None) -> None:
+        """A person's choice for one photo; None: the rules decide again."""
+        self._photos[key].choice = use
+        self._clean = None
+        self._update(None, {})
+
+    def verdicts(self) -> dict[int, Verdict]:
+        rules = self._rules()
+        return {key: self._verdict(key, p, rules) for key, p in self._photos.items()}
+
+    def solution(self, key: int):
+        return self._photos[key].solution if key in self._photos else None
+
+    @property
+    def reference_solution(self):
+        return None if self.reference is None else self._photos[self.reference].solution
+
+    @property
+    def used(self) -> int:
+        return sum(p.added for p in self._photos.values())
+
+    def _rules(self) -> dict[int, dict]:
+        """The cull verdicts, each photo against all of them: they can change while photos arrive."""
+        return cull_session({k: p.quality for k, p in self._photos.items() if p.quality}, self._rule)["frames"]
+
+    def _verdict(self, key: int, p: _Photo, rules: dict) -> Verdict:
+        bad = " ".join(_plain(c) for c in rules[key]["checks"]) if key in rules else ""
+        if p.problem:
+            return Verdict(False, bad or p.problem, p.quality)     # "out of focus" says more than "no stars matched"
+        if p.coef is None:
+            return Verdict(False, bad or "Waiting for the first good photo.", p.quality)
+        if p.choice is None:
+            return Verdict(not bad, bad, p.quality)
+        return Verdict(p.choice, (f"Used by choice. {bad}".strip() if bad else "") if p.choice else "Left out by choice.",
+                       p.quality)
+
+    # ---- one photo ----------------------------------------------------------------------------------------------
+
+    def _read(self, p: _Photo) -> tuple[np.ndarray, np.ndarray, int]:
+        """(RGB uint8 at stack scale, the same in gray as float, how much smaller than the photo)."""
+        with open_image(p.path) as im:
+            w, h = p.size = im.size
+            reduce = max(1, math.ceil(max(w, h) / MAX_EDGE))
+            size = (w // reduce, h // reduce)
+            if reduce > 1 and im.format == "JPEG":
+                im.draft("RGB", size)
+            im = eight_bit(im)
+            im = (im.convert("L") if im.mode == "F" else im).convert("RGB")
+            if im.size != size:
+                im = im.resize(size, Image.BOX)
+            return np.asarray(im), np.asarray(im.convert("L"), dtype=np.float32), reduce
+
+    @staticmethod
+    def _quality(gray: np.ndarray, reduce: int) -> dict:
+        """Of the middle half: a quarter of the time, and corner stars say more about the lens than about focus."""
+        h, w = gray.shape
+        return measure_arrays(gray[h // 4:h - h // 4, w // 4:w - w // 4], None, None, 255.0, reduce=reduce)
+
+    @staticmethod
+    def _stars(gray: np.ndarray) -> tuple[np.ndarray, float]:
+        det = detect(gray, sigma=5.0, smooth=1.0, cell=max(32, gray.shape[1] // 75))
+        return np.c_[det.x, det.y][det.order_by_brightness()], max(2.0, fwhm_estimate(det)) if len(det) else 2.0
+
+    def _start(self, key: int, rgb: np.ndarray, reduce: int, cancel) -> None:
+        """This photo is the reference; the ones that waited are lined up with it."""
+        p = self._photos[key]
+        self.reference, self._reduce, self._shape = key, reduce, rgb.shape[:2]
+        p.coef = self._last = _identity(self._norm(np.zeros((1, 2))).shape[1])
+        p.solution = self._ask(p, cancel)
+        self._sum = np.zeros((*self._shape, 3), np.float32)
+        self._weight = np.zeros(self._shape, np.float32)
+        self._square = np.zeros(self._shape, np.float32)
+        linear = _LINEAR[rgb]
+        self._ref_sky = _cells(linear)
+        p.sky, p.weight = np.zeros((3, 3), np.float32), 1.0
+        self._ref_noise = _noise(linear)
+        for other in self._photos.values():
+            if other is not p and other.xy is not None and not _stopped(cancel):
+                self._line_up(other, self._read(other)[0], reduce, cancel)
+
+    def _ask(self, p: _Photo, cancel):
+        if self._solve is None or _stopped(cancel):
+            return None
+        sol = self._solve(p.path, cancel)
+        return sol if sol is not None and sol.solved else None
+
+    def _line_up(self, p: _Photo, rgb: np.ndarray, reduce: int, cancel) -> None:
+        ref = self._photos[self.reference]
+        if p.size != ref.size:
+            p.problem = f"Another picture size ({p.size[0]} x {p.size[1]}) than the first photo."
+            return
+        coef = self._by_stars(ref, p)
+        if coef is None:
+            p.solution = self._ask(p, cancel)
+            if _stopped(cancel):
+                return
+            coef = self._by_solution(ref, p)
+        if coef is None:
+            p.problem = "It could not be lined up with the first photo: too few of the same stars."
+            return
+        p.coef = self._last = coef
+        warped, inside = self._warp(p, rgb)
+        p.sky = self._sky_difference(warped, inside)
+        if p.sky is None:
+            p.problem, p.coef = "It hardly overlaps with the first photo.", None
+            return
+        p.weight = float(np.clip((self._ref_noise / max(_noise(_LINEAR[rgb]), 1e-6)) ** 2, 0.1, 10.0))
+
+    def _norm(self, xy: np.ndarray) -> np.ndarray:
+        """The polynomial's terms at reference px ``xy``, lowest first."""
+        h, w = self._shape
+        x, y = (xy[:, 0] - w / 2) / (w / 2), (xy[:, 1] - h / 2) / (w / 2)
+        return np.stack([np.ones_like(x), x, y, x * x, x * y, y * y, x ** 3, x * x * y, x * y * y, y ** 3], axis=1)
+
+    def _at(self, coef: np.ndarray, xy: np.ndarray) -> np.ndarray:
+        """Reference px -> the photo's px: a shift from the same place, so a small one keeps its precision."""
+        return xy + self._norm(xy) @ coef
+
+    def _by_stars(self, ref: _Photo, p: _Photo) -> np.ndarray | None:
+        if len(ref.xy) < MIN_PAIRS or len(p.xy) < MIN_PAIRS:
+            return None
+        h, w = self._shape
+        for share in (FIRST_SHIFT, WIDE_SHIFT):
+            for start in (self._last, np.zeros_like(self._last)):
+                there = self._at(start, ref.xy)
+                m = register(there, there[:BRIGHT], p.xy, p.xy[:BRIGHT], w, h, max(ref.psf, p.psf), share * math.hypot(w, h))
+                if m is None:
+                    continue
+                guess = np.stack(m.apply(there[:, 0], there[:, 1]), axis=1)
+                coef = self._fit(ref, p, guess)
+                if coef is not None:
+                    return coef
+        return None
+
+    def _by_solution(self, ref: _Photo, p: _Photo) -> np.ndarray | None:
+        """Both plates say where a reference star is on this photo; the stars found there make it exact."""
+        if ref.solution is None or p.solution is None:
+            return None
+        k = self._reduce
+        full = (ref.xy + 0.5) * k - 0.5
+        ra, dec = ref.solution.wcs.all_pix2world(full[:, 0], full[:, 1], 0)
+        x, y = safe_world2pix(p.solution.wcs, ra, dec, *p.size)
+        guess = (np.stack([x, y], axis=1) + 0.5) / k - 0.5
+        return self._fit(ref, p, guess)
+
+    def _fit(self, ref: _Photo, p: _Photo, guess: np.ndarray) -> np.ndarray | None:
+        """The polynomial through the star pairs near ``guess``, or None if they do not prove the match."""
+        h, w = self._shape
+        tree, basis = cKDTree(p.xy), self._norm(ref.xy)
+        coef = np.zeros((basis.shape[1], 2))
+        for radius in (6.0, 3.0, 2.0, 2.0):
+            known = np.isfinite(guess).all(axis=1)
+            d, i = tree.query(np.where(known[:, None], guess, -1e6), distance_upper_bound=radius)
+            ok = np.isfinite(d)
+            if ok.sum() < MIN_PAIRS:
+                return None
+            n = _terms(int(ok.sum()))
+            coef[:] = 0
+            coef[:n] = np.linalg.lstsq(basis[ok, :n], p.xy[i[ok]] - ref.xy[ok], rcond=None)[0]
+            guess = ref.xy + basis @ coef
+        rms = float(np.sqrt(np.mean(np.sum((guess[ok] - p.xy[i[ok]]) ** 2, axis=1))))
+        first = guess[:BRIGHT]
+        visible = ((first > 8) & (first < (w - 8, h - 8))).all(axis=1)
+        found = np.isfinite(tree.query(first[visible], distance_upper_bound=3.0)[0]) if visible.any() else np.zeros(1)
+        spread = {(int(3 * x / w), int(3 * y / h)) for x, y in ref.xy[ok]}
+        log.info("%s: %d stars matched, %.2f px, %.0f%% of the bright ones", p.path.name, ok.sum(), rms, 100 * found.mean())
+        return coef if rms <= MAX_RMS and found.mean() >= MIN_SHARED and len(spread) >= 3 else None
+
+    # ---- pixels -------------------------------------------------------------------------------------------------
+
+    def _warp(self, p: _Photo, rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(the photo in linear light on the reference's pixels, where it has any)."""
+        linear = _LINEAR[rgb]
+        h, w = self._shape
+        if not p.coef.any():
+            return linear, np.ones((h, w), bool)
+        gy, gx = (np.unique(np.r_[np.arange(0, n, GRID), n - 1]).astype(float) for n in (h, w))
+        xx, yy = np.meshgrid(gx, gy)
+        there = self._at(p.coef, np.c_[xx.ravel(), yy.ravel()]).reshape(*xx.shape, 2)
+        fx, fy = (RectBivariateSpline(gy, gx, there[..., i], s=0) for i in (0, 1))
+        out, inside = np.zeros_like(linear), np.zeros((h, w), bool)
+        columns = np.arange(w)
+
+        def part(rows: range) -> None:
+            r = np.arange(rows.start, rows.stop)
+            x, y = fx(r, columns).astype(np.float32), fy(r, columns).astype(np.float32)
+            inside[rows.start:rows.stop] = (x >= 0) & (x <= w - 1) & (y >= 0) & (y <= h - 1)
+            for c in range(3):
+                ndi.map_coordinates(linear[..., c], [y, x], output=out[rows.start:rows.stop, :, c], order=1, mode="nearest")
+        self._parts(part)
+        out[~inside] = 0
+        return out, inside
+
+    def _parts(self, work) -> None:
+        h, step = self._shape[0], max(1, math.ceil(self._shape[0] / _WORKERS))
+        with ThreadPoolExecutor(_WORKERS) as pool:
+            list(pool.map(work, [range(y, min(y + step, h)) for y in range(0, h, step)]))
+
+    def _sky_difference(self, warped: np.ndarray, inside: np.ndarray) -> np.ndarray | None:
+        """Level and slope by which this photo's sky is brighter than the reference's, per colour."""
+        cells = _cells(warped) - self._ref_sky
+        whole = _cells(inside[..., None].astype(np.float32), np.min)[..., 0] > 0
+        if whole.sum() < 12:
+            return None
+        gy, gx = np.nonzero(whole)
+        basis = np.c_[np.ones(len(gx)), _unit(gx, whole.shape[1]), _unit(gy, whole.shape[0])]
+        return np.stack([_robust_fit(basis, cells[whole][:, c]) for c in range(3)]).astype(np.float32)
+
+    def _pixels(self, p: _Photo, rgb: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
+        """The photo as it goes into the sum, and where."""
+        warped, inside = self._warp(p, self._read(p)[0] if rgb is None else rgb)
+        if p.sky.any():
+            h, w = self._shape
+            u, v = _unit(np.arange(w) / CELL - 0.5, w // CELL), _unit(np.arange(h) / CELL - 0.5, h // CELL)
+            for c in range(3):
+                level, across, down = p.sky[c]
+                warped[..., c] -= ((level + across * u)[None, :] + (down * v)[:, None]).astype(np.float32)
+            warped[~inside] = 0
+        return warped, inside
+
+    def _update(self, cancel, have: dict[int, np.ndarray]) -> None:
+        """Put photos in or take them out until the sum holds exactly the used ones."""
+        if self.reference is None:
+            return
+        rules = self._rules()
+        for key, p in self._photos.items():
+            want = self._verdict(key, p, rules).used
+            if want == p.added:
+                continue
+            if _stopped(cancel):
+                return
+            pixels, inside = self._pixels(p, have.get(key))
+            w = p.weight if want else -p.weight
+
+            def part(rows: range) -> None:
+                s = slice(rows.start, rows.stop)
+                gray = pixels[s].mean(axis=2)
+                self._sum[s] += w * pixels[s]
+                self._square[s] += w * gray * gray
+                self._weight[s] += w * inside[s]
+            self._parts(part)
+            p.added = want
+        if not self.used:                                  # rounding leaves crumbs behind
+            for a in (self._sum, self._square, self._weight):
+                a[:] = 0
+
+    def finish(self, cancel=None) -> None:
+        """Leave out what only one photo shows. Without a sound photo the least blurred one becomes the reference."""
+        if self.reference is None:
+            ready = {k: p for k, p in self._photos.items() if p.quality and p.quality["fwhm_px"] and len(p.xy) >= MIN_PAIRS}
+            if not ready:
+                return
+            key = min(ready, key=lambda k: ready[k].quality["fwhm_px"])
+            rgb, _, reduce = self._read(ready[key])
+            self._start(key, rgb, reduce, cancel)
+        self._update(cancel, {})
+        photos = [p for p in self._photos.values() if p.added]
+        if len(photos) < CLIP_MIN_PHOTOS or _stopped(cancel):
+            return
+        total, weight = np.zeros_like(self._sum), np.zeros_like(self._weight)
+        for p in photos:
+            if _stopped(cancel):
+                return
+            pixels, inside = self._pixels(p, None)
+            floor = (0.5 * self._ref_noise) ** 2 / p.weight
+            keep = np.zeros(self._shape, bool)
+
+            def judge(rows: range) -> None:
+                s = slice(rows.start, rows.stop)
+                gray, w = pixels[s].mean(axis=2), p.weight
+                rest = self._weight[s] - w                 # everything but this photo
+                enough = rest > (CLIP_MIN_PHOTOS - 1.5) * w * 0.5
+                rest = np.where(enough, rest, 1.0)
+                mean = (self._sum[s].mean(axis=2) - w * gray) / rest
+                spread = np.maximum((self._square[s] - w * gray * gray) / rest - mean * mean, floor)
+                keep[s] = ~enough | ((gray - mean) ** 2 <= CLIP ** 2 * spread)
+            self._parts(judge)
+            keep = ~ndi.binary_dilation(~keep) & inside    # the soft edge of a trail goes too
+
+            def part(rows: range) -> None:
+                s = slice(rows.start, rows.stop)
+                total[s] += p.weight * pixels[s] * keep[s][..., None]
+                weight[s] += p.weight * keep[s]
+            self._parts(part)
+        empty = weight <= 0                                # every photo disagreed: the plain mean is all there is
+        total[empty], weight[empty] = self._sum[empty], self._weight[empty]
+        self._clean = total, weight
+
+    # ---- the picture ----------------------------------------------------------------------------------------------
+
+    def linear(self, step: int = 1) -> np.ndarray | None:
+        """The mean, linear light (0-1), black where there is nothing. ``step``: averaged over step x step pixels."""
+        if not self.used:
+            return None
+        total, weight = self._clean or (self._sum, self._weight)
+        if step > 1:
+            h, w = (n // step * step for n in self._shape)
+            total = total[:h, :w].reshape(h // step, step, w // step, step, 3).sum(axis=(1, 3))
+            weight = weight[:h, :w].reshape(h // step, step, w // step, step).sum(axis=(1, 3))
+        return total / np.where(weight > 0, weight, np.inf)[..., None]
+
+    def picture(self) -> bytes | None:
+        """A JPEG to look at: sky glow taken off, faint light raised. Half size until ``finish()`` has cleaned it."""
+        light = self.linear(1 if self._clean else 2)
+        if light is None:
+            return None
+        out = io.BytesIO()
+        Image.fromarray(stretch(light)).save(out, "JPEG", quality=92)
+        return out.getvalue()
+
+    def save(self, folder: Path, stem: str) -> list[Path]:
+        """``stem``.jpg and ``stem``.fits (float32, colour x rows x columns, with the sky coordinates when solved), under
+        a new name if there is one already."""
+        from astropy.io import fits
+
+        light = self.linear()
+        if light is None:
+            return []
+        head = fits.Header()
+        if self.reference_solution is not None:
+            head.update(_header(self.reference_solution.wcs, self._reduce))
+        head["NCOMBINE"] = (self.used, "photos used")
+        head["COMMENT"] = "Mean of JPEG photos with sRGB undone: close to linear, the camera's tone curve remains."
+        fit = io.BytesIO()
+        fits.PrimaryHDU(np.moveaxis(light, 2, 0), head).writeto(fit)
+        jpeg = io.BytesIO()
+        Image.fromarray(stretch(light)).save(jpeg, "JPEG", quality=95)
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        for n in range(1000):
+            paths = [folder / f"{stem}{f'-{n}' if n else ''}{ext}" for ext in (".jpg", ".fits")]
+            if any(q.exists() for q in paths):
+                continue
+            for q, data in zip(paths, (jpeg, fit)):
+                with open(q, "xb") as f:
+                    f.write(data.getbuffer())
+            return paths
+        raise OSError(f"no free name for {stem} in {folder}")
+
+
+# ---- helpers ------------------------------------------------------------------------------------------------------
+
+def _stopped(cancel) -> bool:
+    return cancel is not None and cancel.is_set()
+
+
+def _sharp(p: _Photo) -> bool:
+    """Focused and untrailed by the limits of quality grade B, whose star count would refuse a sparse field."""
+    q = p.quality
+    return (len(p.xy) >= REFERENCE_STARS and q["fwhm_px"] is not None and q["fwhm_px"] <= GRADE_B["fwhm_px"]
+            and (q["elongation"] or 1.0) <= GRADE_B["elongation"])
+
+
+def _identity(terms: int) -> np.ndarray:
+    return np.zeros((terms, 2))
+
+
+def _plain(check: dict) -> str:
+    """A cull check in words for the person at the camera; the cull's own text speaks of keeping frames for stacking."""
+    value, limit = check["value"], check["threshold"]
+    if check["check"] == "focus":
+        return f"Out of focus: its stars are {value:.1f} px wide, the limit is {limit:.1f} px."
+    if check["check"] == "trailing":
+        return f"Blurred by movement: its stars are {value:.1f} times as long as wide."
+    if check["check"] == "stars":
+        return f"Too few stars ({value}): cloud, or something in front of the lens?"
+    return check["reason"][:1].upper() + check["reason"][1:] + "."
+
+
+def _unit(v, n: int) -> np.ndarray:
+    """Cell number -> -1 to 1."""
+    return 2.0 * np.asarray(v, float) / max(n - 1, 1) - 1.0
+
+
+def _cells(a: np.ndarray, how=np.median) -> np.ndarray:
+    """One value per CELL x CELL square and colour, from every third pixel."""
+    h, w = a.shape[0] // CELL, a.shape[1] // CELL
+    a = a[:h * CELL, :w * CELL].reshape(h, CELL, w, CELL, -1)[:, ::3, :, ::3]
+    return how(a, axis=(1, 3))
+
+
+def _noise(linear: np.ndarray) -> float:
+    """Pixel noise of the gray sky: the scatter of neighbour differences, which a slope or a nebula does not raise."""
+    g = linear[::2].mean(axis=2)
+    d = g[:, 2::4] - g[:, :-2:4]
+    return float(1.4826 * np.median(np.abs(d - np.median(d))) / math.sqrt(2)) or 1e-6
+
+
+def _robust_fit(basis: np.ndarray, v: np.ndarray, rounds: int = 4) -> np.ndarray:
+    ok = np.isfinite(v)
+    for _ in range(rounds):
+        coef = np.linalg.lstsq(basis[ok], v[ok], rcond=None)[0]
+        off = v - basis @ coef
+        sigma = 1.4826 * np.median(np.abs(off[ok])) + 1e-7
+        ok = np.isfinite(v) & (np.abs(off) <= 3 * sigma)
+    return coef
+
+
+def stretch(light: np.ndarray, sky: float = 0.13) -> np.ndarray:
+    """Linear light -> 8-bit picture: a smooth (second order) sky glow taken off per colour, then an asinh curve that
+    puts the sky at ``sky`` of full brightness and keeps star colours."""
+    h, w = light.shape[:2]
+    empty = ~light.any(axis=2)
+    gh, gw = min(24, h // 8), min(36, w // 8)
+    ys, xs = np.linspace(0, h, gh + 1).astype(int), np.linspace(0, w, gw + 1).astype(int)
+    u, v = np.meshgrid(_unit(np.arange(gw), gw), _unit(np.arange(gh), gh))
+
+    def basis(u, v):
+        return np.stack([np.ones_like(u), u, v, u * u, u * v, v * v], axis=-1)
+    flat = np.empty_like(light)
+    x, y = _unit((np.arange(w) + 0.5) * gw / w - 0.5, gw), _unit((np.arange(h) + 0.5) * gh / h - 0.5, gh)
+    with np.errstate(all="ignore"):
+        for c in range(3):
+            tiles = np.full((gh, gw), np.nan)
+            for i in range(gh):
+                for j in range(gw):
+                    cut = np.s_[ys[i]:ys[i + 1]:3, xs[j]:xs[j + 1]:3]
+                    if not empty[cut].any():
+                        tiles[i, j] = np.median(light[cut][..., c])
+            if np.isfinite(tiles).sum() >= 12:
+                k = _robust_fit(basis(u, v).reshape(-1, 6), tiles.ravel())
+                glow = (k[0] + k[1] * x + k[3] * x * x)[None, :] + (k[2] * y + k[5] * y * y)[:, None] + k[4] * np.outer(y, x)
+            else:
+                glow = np.median(light[..., c])
+            flat[..., c] = light[..., c] - glow
+    sample = flat[::3, ::3][~empty[::3, ::3]]
+    noise = 1.4826 * float(np.median(np.abs(sample))) + 1e-7
+    white = max(float(np.percentile(sample, 99.95)), 20 * noise)
+    flat = np.clip((flat + 3 * noise) / (white + 3 * noise), 0, None)
+    level = 3 * noise / (white + 3 * noise)
+    low, high = 1e-3, 1e6                                  # the curve's strength, found by halving
+    for _ in range(50):
+        a = math.sqrt(low * high)
+        low, high = (a, high) if math.asinh(a * level) / math.asinh(a) < sky else (low, a)
+    peak = flat.max(axis=2)
+    gain = np.arcsinh(a * peak) / math.asinh(a) / np.maximum(peak, 1e-9)
+    out = np.clip(flat * gain[..., None], 0, 1)
+    out[empty] = 0
+    return (out * 255 + 0.5).astype(np.uint8)
+
+
+def _header(wcs, k: int):
+    """The photo's TAN-SIP plate for a picture ``k`` times smaller."""
+    w = wcs.deepcopy()
+    w.wcs.crpix = (w.wcs.crpix - 0.5) / k + 0.5
+    if w.wcs.has_cd():
+        w.wcs.cd = w.wcs.cd * k
+    else:
+        w.wcs.cdelt = w.wcs.cdelt * k
+    if wcs.sip is not None:
+        from astropy.wcs import Sip
+
+        def smaller(m):
+            if m is None:
+                return None
+            p, q = np.indices(m.shape)
+            return m * float(k) ** (p + q - 1)
+        w.sip = Sip(smaller(wcs.sip.a), smaller(wcs.sip.b), smaller(wcs.sip.ap), smaller(wcs.sip.bp), w.wcs.crpix)
+    return w.to_header(relax=True)
+
+def main(argv=None) -> int:
+    """``python -m astro_id.combine FOLDER_OR_PHOTOS --out FOLDER``"""
+    import argparse
+
+    from . import catalogs  # noqa: F401 - lets this command fetch a missing catalogue; the class itself never downloads
+    from .core import plate_solve
+
+    ap = argparse.ArgumentParser(prog="python -m astro_id.combine", description="Combine photos of one field into one.")
+    ap.add_argument("photos", nargs="+", type=Path, help="photos in the order they were taken, or a folder of JPEGs")
+    ap.add_argument("--out", type=Path, required=True, help="folder for the picture and the FITS file")
+    ap.add_argument("--name", default="stack")
+    ap.add_argument("--no-solve", action="store_true", help="line up by the star pattern only; no sky coordinates")
+    args = ap.parse_args(argv)
+    paths = [q for p in args.photos for q in (sorted(f for f in p.iterdir() if f.suffix.lower() in (".jpg", ".jpeg"))
+                                              if p.is_dir() else [p])]
+
+    def solve(path, cancel):
+        s = plate_solve(path, mode="coarse_fine", time_limit_s=60, cancel=cancel)
+        return s if s.solved and s.grade in ("A", "B") else None
+    stack = PhotoStack(None if args.no_solve else solve)
+    for n, path in enumerate(paths):
+        stack.add(n, path)
+        print(f"{n + 1} of {len(paths)}  {path.name}", flush=True)
+    stack.finish()
+    for n, v in stack.verdicts().items():
+        if not v.used:
+            print(f"left out: {paths[n].name}: {v.reason}")
+    print(f"{stack.used} of {len(paths)} photos used")
+    files = stack.save(args.out, args.name)
+    print(*files, sep="\n")
+    return 0 if files else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

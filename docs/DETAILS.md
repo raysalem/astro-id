@@ -151,7 +151,7 @@ change the table in the same commit and say why.
 | setup | `capture`, `config`, `folderfile`, `photoinfo`, `site`, `timeutil` | core, base, photo | time, zone, site and settings per folder and photo |
 | engine | `catalogs`, `export`, `glow`, `nova`, `overlay`, `parallel`, `pipeline`, `planetdate`, `quality`, `solve`, `stack`, `steps` | core, base, photo, setup | one photo in, its result out; downloads and the astrometry.net upload |
 | moon | `moon`, `moon_catalog` | core, base, photo, setup, engine | `astro-id moon` |
-| session | `batch`, `cull`, `session` | core, base, photo, setup, engine | many photos: options, runs, reports, cull |
+| session | `batch`, `combine`, `cull`, `session` | core, base, photo, setup, engine | many photos: options, runs, reports, cull, one picture from many |
 | check | `requirements` | core | what this computer needs (one exception: it asks a Facet through `facet.client`) |
 | sources | `sources.*` | core, base, photo, setup | the photo-source protocol and local folders |
 | facet | `facet.*` | core, base, photo, setup, engine, session, check, sources | the panel server and the Facet add-on |

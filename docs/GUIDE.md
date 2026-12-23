@@ -43,7 +43,7 @@ macOS; only the paths differ.
   [Facet](https://github.com/ncoevoet/facet) photo library.
 - A separate command, `astro-id moon`, names the maria, craters, ranges and Apollo sites on a close-up of the Moon.
 
-It is not a telescope controller, a stacker, a star-chart app or a photo organizer.
+It is not a telescope controller, a star-chart app or a photo organizer. A simple stacker for JPEGs of one field is included (`python -m astro_id.combine --help`).
 
 ## 2. Requirements and one-time setup
 

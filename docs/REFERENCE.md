@@ -512,6 +512,13 @@ that subsumes it (`member_of`) and a `taggable` flag computed from the tag polic
 
 Asterisms are defined in `astro_id/core/tagpolicy.py` as lists of Hipparcos ids, written for this project.
 
+## Combining photos into one
+`python -m astro_id.combine FOLDER --out FOLDER --name M45` makes one picture from many photos of the same field, also from
+a camera that does not follow the sky. It writes a `.jpg` to look at and a `.fits` with linear light and sky coordinates,
+never over an existing file, and prints which photos it left out and why (out of focus, blurred by movement, few stars).
+Programs use `astro_id.combine.PhotoStack`: photos go in one at a time, the picture can be shown after each, and a person can
+overrule each verdict. The result is at most 4800 px long; larger photos are halved. Photos are read, never changed.
+
 ## Stacking sequences
 
 By default (`stack_mode: all`, owner 2026-12-16) every photo is solved on its own. With `--stack-mode representative`:
