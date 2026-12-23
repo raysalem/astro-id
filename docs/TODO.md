@@ -32,6 +32,7 @@ Backlog, one line each. Status as of 2026-11-15 (main = 8c8ee5c, the Moon releas
 - [ ] Moon: a real camera photo at 250+ px with EXIF time and site; eclipse and thin-crescent handling; run `moon` from `label`/`solve` when a solve fails on a large disc. The first version is done (`astro-id moon`); the full list is under "What is left" in [the Moon plan](archive/plans/2026-11-15-moon-features.md). · opened 2026-11-15
 
 ## Facet add-on
+- [ ] Facet frozen (owner 2026-12-23: "stop facet development and focus on astro id and rig"). Work against facet-1.33.1-8209a066c, contract PLUGIN_BOUNDARY v0.6.12. Blocked on a Facet change: clearing a folder site in Facet mode (#21; batch_gps cannot clear a position). Never read photos.thumbnail directly (upstream 1.34.0 moves thumbnails). - opened 2026-12-23
 - [ ] Panel results are lost on a full page reload; restore the last solve from the server's job state (the held photo set already restores).
 - [ ] (for Facet session) Gate 3 recheck of B-P15 on a test copy: Plate solve, Save setup and Save location without the NAS guard's `api/save-config` answer and `overlay_dir`; the photo folder listing is unchanged and the setup and report appear under the ledger folder's `folders/`. · opened 2026-12-05
 - [ ] CLI `astro-id facet undo` still uses the older `remove_all`; call `sync.undo`.
