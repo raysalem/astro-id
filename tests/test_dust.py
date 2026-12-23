@@ -142,3 +142,79 @@ def test_the_command_reads_a_folder(tmp_path, capsys):
     with pytest.raises(SystemExit):
         dust.main([str(tmp_path), "--map", str(tmp_path / "1.jpg")])
     assert (tmp_path / "1.jpg").read_bytes() == before
+
+
+def trees(seed: int, spots=(), leaves=400, top=0.5) -> Image.Image:
+    """A view with trees in the lower half: solid below a wavy line, loose leaves above it; every seed elsewhere."""
+    light = np.asarray(view(seed, spots=list(spots), leaves=0).convert("L"), np.float64)
+    rng = np.random.default_rng(1000 + seed)
+    y, x = np.mgrid[0:H, 0:W]
+    light = light * np.where(y > H * (top + 0.25 + 0.08 * np.sin(x / W * rng.uniform(3, 8) + rng.uniform(0, 6))), 0.25, 1)
+    for _ in range(leaves):
+        lx, ly, r, d = rng.uniform(0, W), rng.uniform(H * top, H), rng.uniform(6, 22), rng.uniform(0.1, 0.5)
+        part = np.s_[int(max(0, ly - r - 1)):int(min(H, ly + r + 2)), int(max(0, lx - r - 1)):int(min(W, lx + r + 2))]
+        light[part] *= 1 - d * np.clip((r - np.hypot(x[part] - lx, y[part] - ly)) / 5, 0, 1)
+    return Image.fromarray(np.uint8(np.clip(light, 0, 255))).convert("RGB")
+
+
+def corners(photo: Image.Image) -> Image.Image:
+    """Hard dark corners, as through a telescope adapter: the same in every photo."""
+    light = np.asarray(photo.convert("L")).copy()
+    y, x = np.mgrid[0:H, 0:W]
+    light[np.hypot(x - W / 2, y - H / 2) > 0.55 * W] = 6
+    return Image.fromarray(light).convert("RGB")
+
+
+def roof(photo: Image.Image) -> Image.Image:
+    """The same dark roof along the bottom of every photo."""
+    light = np.asarray(photo.convert("L")).copy()
+    light[int(0.85 * H):] = 10
+    return Image.fromarray(light).convert("RGB")
+
+
+def run_new(photos):
+    check = dust.DustCheck()
+    assert [check.add(p, new_view=True) for p in photos] == [""] * len(photos)
+    return check.report()
+
+
+@pytest.mark.parametrize("first", [0, 100, 200])
+def test_trees_in_the_lower_half_are_not_claimed_as_dust(first):
+    report = run_new([trees(first + n) for n in range(5)])
+    assert report.enough and report.views == 5 and report.spots == ()
+    if report.unsure:
+        assert all(s.y > 0.45 for s in report.unsure) and "uncertain" in report.text
+
+
+def test_dust_in_open_sky_above_trees_is_found():
+    report = run_new([trees(n, spots=SPOTS) for n in range(5)])
+    at = sorted((round(s.x * W), round(s.y * H)) for s in report.spots)
+    assert [(a, b) for a, b in at if b < H / 2] and all(min(np.hypot(a - c, b - d) for c, d in SPOTS) < 10 for a, b in at)
+    assert "dust on the sensor" in report.text
+
+
+def test_hard_dark_corners_do_not_make_every_direction_one_view():
+    report = run([corners(view(n)) for n in range(4)])
+    assert report.views == 4 and len(report.spots) == 3
+
+
+def test_the_caller_can_say_that_a_view_is_new():
+    photos = [roof(view(n)) for n in range(4)]
+    assert run(photos).views == 1                  # the roof is at the same place: it looks like one view
+    report = run_new(photos)
+    assert report.views == 4 and len(report.spots) == 2           # the spot just above the roof is not claimed
+    assert len(report.unsure) == 1 and np.hypot(report.unsure[0].x * W - 640, report.unsure[0].y * H - 560) < 5
+    assert "uncertain" in report.text
+
+
+def test_the_caller_can_say_that_a_photo_shows_the_last_view():
+    check = dust.DustCheck()
+    for n in range(3):
+        assert check.add(view(n), new_view=True) == "" and check.add(view(n, noise=1), new_view=False) == ""
+    assert (check.report().views, check.report().photos) == (3, 6)
+
+
+def test_dust_in_the_top_left_corner_of_open_sky_is_claimed():
+    report = run([view(n, spots=[(80, 80)], leaves=0) for n in range(4)])
+    assert len(report.spots) == 1 and np.hypot(report.spots[0].x * W - 80, report.spots[0].y * H - 80) < 5
+    assert report.unsure == () and "uncertain" not in report.text
