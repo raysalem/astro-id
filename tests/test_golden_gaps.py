@@ -1,4 +1,4 @@
-"""Engine fixes for the golden-harness gaps (plan docs/plans/2026-12-15-golden-gaps.md, B-G2 to B-G6). Synthetic only."""
+"""Engine fixes for the golden-harness gaps (plan docs/archive/plans/2026-12-15-golden-gaps.md, B-G2 to B-G6). Synthetic only."""
 from __future__ import annotations
 
 from types import SimpleNamespace

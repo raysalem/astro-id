@@ -1,4 +1,4 @@
-"""Find a photo's date from the planets it shows (owner 2026-12-15, plan docs/plans/2026-12-15-planet-date.md).
+"""Find a photo's date from the planets it shows (owner 2026-12-15, plan docs/archive/plans/2026-12-15-planet-date.md).
 
 A solved photo with no time of its own (no EXIF DateTimeOriginal) used the PC clock, so on a narrow field the planets
 it shows were computed degrees away and nothing was named ("02 has no annotations at all"). The plate solve fixes

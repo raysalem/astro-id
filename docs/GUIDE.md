@@ -770,7 +770,7 @@ The full factor table: [Confidence scale](REFERENCE.md#confidence-scale).
 - **The Moon command** is a first version and is not in the Facet panel yet.
 - **Facet add-on support** needs a Facet build with add-ons (experimental, [section 7](#7-bigger-libraries-facet-experimental)).
 
-Known open issues are tracked in [ISSUES.md](ISSUES.md). One a user can meet: when a re-solve fails on a photo,
+Known open issues are tracked in [ISSUES.md](archive/ISSUES.md). One a user can meet: when a re-solve fails on a photo,
 its label file keeps the earlier solve's labels, so the viewer can still draw them while step 2 says "not solved".
 
 ## 13. Open source

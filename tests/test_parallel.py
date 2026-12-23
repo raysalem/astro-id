@@ -1,4 +1,4 @@
-"""Several photos at once (docs/plans/2026-12-15-parallel-solve.md)."""
+"""Several photos at once (docs/archive/plans/2026-12-15-parallel-solve.md)."""
 import os
 import shutil
 from pathlib import Path
