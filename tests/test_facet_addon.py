@@ -26,6 +26,7 @@ from astro_id.facet.mcp_client import McpFacetClient
 from astro_id.facet.ledger import Ledger
 from fake_facet import FakeFacet
 from conftest import read_cfg
+from proc_tree import Tree
 
 ROOT = "//nas/Photos/night"
 P1, P2, P3 = f"{ROOT}/A1.JPG", f"{ROOT}/A2.JPG", f"{ROOT}/A3.JPG"
@@ -196,6 +197,25 @@ def test_launch_secret_gate_on_everything_else(addon):
     assert req("PUT", "/ui/api/state", {})[0] == 405
 
 
+def test_early_refusals_read_the_body_so_windows_does_not_reset_the_connection(addon):
+    """Issue #25: a 403/404/405 sent before the request body was read, then a close with those bytes unread, is a
+    reset on Windows, and the client can lose the answer. The body is read first; 256 KB does not fit in one read."""
+    _, _, port = addon
+    big = json.dumps({"kind": "selection", "paths": ["x" * 256 * 1024]}).encode()
+    cases = [("POST", "/ui/api/scope", False, 403), ("POST", "/ui/", True, 404), ("PUT", "/ui/api/state", True, 405)]
+    for _ in range(10):
+        for method, path, launch, want in cases:
+            h = {"Content-Type": "application/json", **({"X-Facet-Launch": SECRET} if launch else {})}
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                c.request(method, path, body=big, headers=h)
+                r = c.getresponse()
+                r.read()
+                assert r.status == want, (method, path)
+            finally:
+                c.close()
+
+
 def test_path_refusal(addon):
     req, _, _ = addon
     for bad in ("/ui/../ui/", "/ui/%2e%2e/ui/", "/ui/%2E%2E/api/state", "/ui//api/state", "/ui/%5capi/state",
@@ -293,6 +313,7 @@ def test_port_line_in_a_real_process(fake, tmp_path):
     code = "import sys; from astro_id.cli import main; sys.exit(main(sys.argv[1:]))"
     p = subprocess.Popen([sys.executable, "-c", code, "facet", "serve", "--addon"], cwd=str(REPO), env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    tree = None
     try:
         line = p.stdout.readline()
         assert re.fullmatch(r"FACET_ADDON_PORT=\d+\n", line), line
@@ -307,9 +328,15 @@ def test_port_line_in_a_real_process(fake, tmp_path):
             except OSError:
                 time.sleep(0.05)
         assert doc["ack"] == hmac.new(SECRET.encode(), b"xyz", sha256).hexdigest()
+        tree = Tree(p) if sys.platform == "win32" else None
     finally:
         p.terminate()
         out, err = p.communicate(timeout=10)
+    if tree is not None:                              # issue #14: keeper, launcher and worker all end with it
+        try:
+            assert tree.wait_gone(5) == []
+        finally:
+            tree.end()
     assert out == ""                                  # nothing else ever goes to stdout
     assert "FACET_ADDON_PORT" not in err
 

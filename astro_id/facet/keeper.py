@@ -13,6 +13,8 @@ So in add-on mode the process Facet started is a small **keeper** (stdlib only, 
 2. It starts a worker (``sys.executable -c ... facet serve --addon`` with ``ASTRO_ID_WORKER=1``) and hands it the
    same socket: on Windows ``socket.share(pid)`` bytes on the worker's stdin, on POSIX an inherited fd. The worker
    serves exactly as before (same port, same launch secret, same Facet token), so Facet's proxy never sees a change.
+   On Windows every process the keeper starts (worker, probe) goes into a job object that ends it the moment
+   the keeper ends (``lifeline.tie``, issue #14).
 3. When the panel asks for an update (``POST api/restart``) the worker writes its session state to the handoff file
    (``ASTRO_ID_HANDOFF``) and exits with :data:`RESTART_EXIT`. The keeper keeps the socket open, so requests that
    arrive meanwhile wait in the listen backlog, and starts a new worker, which imports the code now on disk and
@@ -61,7 +63,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .lifeline import KEEPER_PID_ENV
+from .lifeline import KEEPER_PID_ENV, tie
 
 log = logging.getLogger("astro_id.facet")
 
@@ -306,6 +308,7 @@ def probe(argv: list[str], env: dict, timeout: float = PROBE_TIMEOUT, cmd: list[
     result: dict = {"ok": False, "reason": "did not start", "stamp": None}
     try:
         p = popen(cmd or worker_argv(argv), env=e, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errf)
+        tie(p)                                  # ends with this process, even before its own lifeline (issue #14)
         got: list[bytes] = []
         ev = threading.Event()
 
@@ -422,6 +425,7 @@ def spawn_worker(sock: socket.socket, argv: list[str], env: dict, popen=subproce
     if sys.platform == "win32":
         env[SOCKET_ENV] = "stdin"
         p = popen(worker_argv(argv), env=env, stdin=subprocess.PIPE)
+        tie(p)                                  # ends with this process, even before its own lifeline (issue #14)
         try:
             p.stdin.write(base64.b64encode(sock.share(p.pid)) + b"\n")
             p.stdin.close()

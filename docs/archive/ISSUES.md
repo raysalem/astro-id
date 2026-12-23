@@ -50,7 +50,7 @@ Bug records. Entries named B-E (engine), B-P (panel) and B-G (gaps the golden ha
 | B-E3 | Quality grades twilight frames C ("1 stars, HFD None") although they plate-solve at grade A | fixed (one open frame) | |
 | B-E4 | Web copies without a usable focal length, processed frames and narrow fields do not solve | fixed | |
 | B-E5 | Galaxies on narrow (telephoto) fields score 0 although the photo shows them | fixed | |
-| B-T1 | Add-on tests time out on shutdown and leave worker processes running | open | |
+| B-T1 | Add-on tests time out on shutdown and leave worker processes running | fixed after 0.15.2 (H2 as B-E23, H1 by a job object) | [#14](https://github.com/raysalem/astro-id/issues/14) |
 | B-G1 | Golden harness: "Orion Nebula" matched the Orion figure ("misplaced 630 px") | fixed | |
 | B-G2 | Bright nebulae, galaxies and the Pleiades on wide fields scored as invisible (M42 9, Rosette 1, M8 0, M20 0, M31 37, M45 55) | fixed | |
 | B-G3 | Constellations mostly in the frame scored low (Taurus 31 on a Hyades-Pleiades frame) | fixed (Scorpius, Sagittarius on the Milky Way frame still under 50) | |
@@ -385,7 +385,7 @@ Owner: "look at image 06, how is Aldebaran confidence 92, something does not mak
 6. Review of other scenarios (golden copy and the two examples, before -> after): grade-C frames rise (06 Aldebaran, Taurus 92 -> 100, five Pleiades stars 75 -> 100; 07 matched stars and M8, M20 74-75 -> 100; 01/02 planets 79 -> 100 without a site). Predicted-only objects on grade-A frames drop from high to 79 (04 M42 82 -> 79, Double Cluster 97-98 -> 79, gold 03/04 M45 99-100 -> 79): astro-id has no cluster detection, so an open cluster is only predicted. Open follow-up: a star-cluster detection test (a local overdensity of matched stars was tried and failed on M45, whose catalogue radius 75' is far larger than its core; left out).
 7. Verify: full pytest, the four node suites, check_docs and the golden harness (results in the plan).
 
-## B-T1 Add-on tests time out on shutdown and leave worker processes running (2026-11-19, OPEN)
+## B-T1 Add-on tests time out on shutdown and leave worker processes running (2026-11-19, FIXED after 0.15.2; record continued in GitHub #14)
 **Brief.** `tests/test_self_update.py::test_real_restart_keeps_port_secret_and_session` (and three other tests that start `facet serve --addon`) fail now and then with `TimeoutExpired` in `p.communicate(timeout=15)` after `p.terminate()`. Each failure leaves the add-on worker running; 52 such processes from several worktrees had used up the PC's commit memory (OpenBLAS "memory allocation failed"), which then made more runs fail.
 **Details.**
 1. Triage: test teardown, not product code: the restart itself works (err.log shows the new worker and the restored session).
@@ -793,7 +793,7 @@ Twelve bugs from GitHub. The three requests (#4, #5, #6) are in [FEATURES](../FE
 3. Document: here and in the GitHub issue.
 4. Hypotheses: H1 only the direct parent is watched without uv, and that is the worker's own launcher (yes); H2 the watch does not work at all (no: it works under uv).
 5. Test: Real processes: the outer one is ended, the rest must follow.
-6. Review: This explains one way B-T1 leaves processes behind (its H2). B-T1 stays open: its timeout under load is not shown to be gone.
+6. Review: This explains one way B-T1 leaves processes behind (its H2). B-T1 stays open: its timeout under load is not shown to be gone. 2026-12-23: the timeout (H1) is fixed too, by a kill-on-close job object (GitHub #14).
 7. Verify: The keeper gives its PID to every process it starts, and they end with it. `tests/test_lifeline.py`.
 
 ## B-P25 to B-P31: panel polish from the 0.13.0 GUI run (2026-12-22, FIXED for 0.15.2 on branch `panel-polish`, plan docs/plans/2026-12-22-panel-polish.md)
