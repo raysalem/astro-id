@@ -192,6 +192,20 @@ def test_use_this_folder_grants_and_loads(srv):
     assert src(app).root_keys().count(key(lib)) == 1        # a folder inside a granted one adds nothing
 
 
+def test_19_a_relative_typed_path_asks_for_the_full_path(srv, monkeypatch):
+    """#19 (R2-14 rest): a relative path was looked up in the folder astro-id runs from and that path was printed."""
+    url, app, (lib, *_r) = srv
+    monkeypatch.chdir(lib.parent)                        # a folder of that name exists where the program runs
+    roots = list(src(app).root_keys())
+    for typed in (lib.name, "./" + lib.name, lib.name + "/sub"):
+        code, doc = _err(url + "api/pick/use", {"path": typed, "load": True})
+        assert code == 400, typed
+        assert "full path" in json.dumps(doc), doc
+        assert key(lib.parent) not in json.dumps(doc)     # the program's own folder is never shown
+    assert src(app).root_keys() == roots                  # nothing granted
+    assert _req(url + "api/pick/use", {"path": str(lib), "load": True})["loaded"]["label"] == lib.name
+
+
 def test_local_routes_are_404_for_a_facet_source(tmp_path):
     from astro_id.facet import serve as SV
     from astro_id.facet.client import FacetClient

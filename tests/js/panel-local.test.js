@@ -696,11 +696,14 @@ test("T04 (round 2): Compute offset with the box still at this computer's time a
 test("address decision 2026-12-05: F5 memory is kept by the server (api/local/at), the address stays the bare port", async () => {
   const src = between("let atNow = null;", "function atMemo") + between("function atMemo()", 'state.at) || "";') + 'state.at) || "";\n}\n' + between("function setHash(path)", "function openViewer");
   const calls = [], urls = [];
-  const mk = (hash, nav, at) => new Function("B", "heldPrefix", "api", "location", "history", "performance", "state", src + "\nreturn {setHash, atMemo};")(
+  const mk = (hash, nav, at, back) => new Function("B", "heldPrefix", "api", "location", "history", "performance", "state", "TAB_BACK", src + "\nreturn {setHash, atMemo};")(
     {photoHash: (p, d) => `#folder=${d}` + (p ? `&photo=${p}` : "")}, () => "D:/x", async (p, b) => { calls.push([p, b]); return {ok: true}; },
-    {hash, pathname: "/", search: ""}, {replaceState: (a, b, u) => urls.push(u)}, {getEntriesByType: () => [{type: nav}]}, {at});
+    {hash, pathname: "/", search: ""}, {replaceState: (a, b, u) => urls.push(u)}, {getEntriesByType: () => [{type: nav}]}, {at}, !!back);
   assert.equal(mk("", "navigate", "#folder=D:/x").atMemo(), "", "a fresh open never reopens by itself");
   assert.equal(mk("", "reload", "#folder=D:/x").atMemo(), "#folder=D:/x", "F5 (also after a restart) uses the server's memory");
+  // #18 R2-11: F5 on the browser's error page (astro-id was down) counts as "navigate"; the tab's name says it is F5
+  assert.equal(mk("", "navigate", "#folder=D:/x", true).atMemo(), "#folder=D:/x", "R2-11: the same tab after the error page");
+  assert.match(html, /const TAB_BACK = !NONCE && \/\^astro-id-tab-\/\.test\(window\.name\);\nconst TAB = /, "read before this load names the tab");
   const f = mk("#folder=old", "navigate", "");
   assert.equal(f.atMemo(), "#folder=old", "an older page's address is still read");
   f.setHash("D:/x/a.jpg");
@@ -711,7 +714,7 @@ test("address decision 2026-12-05: F5 memory is kept by the server (api/local/at
 
 test("D01 / n-lifecycle (round 2): while astro-id is not answering, the solve poll says so in standalone words and keeps asking", () => {
   const src = between("async function poll() {", "if (sent !== after)");
-  assert.match(src, /if \(LOCAL && e\.stale\) \{ \$\("solveinfo"\)\.textContent = tx\(B\.STALE_LOCAL\); return true; \}/);
+  assert.match(src, /if \(LOCAL && e\.stale\) \{ \$\("solveinfo"\)\.textContent = tx\(B\.STALE_LOCAL\); solveDown\(true\); return true; \}/);
   assert.ok(src.indexOf("LOCAL && e.stale") < src.indexOf('$("st3").textContent = t("solve.error_badge")'), "before the poll gives up");
 });
 
@@ -1155,4 +1158,120 @@ test("B-P35 (0.15.2): on a phone a long step status wraps to a second line inste
   assert.match(html, /@media \(max-width: 560px\) \{ details\.step > summary \{ flex-wrap:wrap; \} details\.step > summary \.st \{ white-space:normal; max-width:100%; flex:1 1 14em; \} \}/);
   // the wide rule (one line, cut with an ellipsis) stays for wider windows
   assert.match(html, /details\.step > summary \.st \{ font-weight:400;[^}]*white-space:nowrap; max-width:60%; \}/);
+});
+
+// ---- fix-ui-cosmetic: #18 (R2-11, R2-12, R2-13, R2-17), #19 (R2-14 rest), #24 (layout at 390 and after a solve)
+test("#19 (R2-14 rest): a photo with no camera time that did not solve has no stray dot in the viewer header", () => {
+  const line = /\$\("vMeta"\)\.textContent = (\[shotHm\(p\), st && [^\n]*?\.join\(" · "\));/.exec(html);
+  assert.ok(line, "the header is built as a list joined by dots");
+  const run = (hm, failed) => new Function("shotHm", "p", "st", "t", `return ${line[1]};`)(
+    () => hm, {}, {state: "done", row: {status: failed ? "failed" : "solved"}}, (k) => en[k]);
+  assert.equal(run("", true), "not solved", "no time: no leading ' · '");
+  assert.equal(run("21:04", true), "21:04 · not solved");
+  assert.equal(run("21:04", false), "21:04");
+  assert.equal(run("", false), "");
+});
+
+test("#19 (R2-14 rest): a folder of RAW files only says RAW in the Time badge and greys the JPG / RAW choice", () => {
+  // the page's RAW list is the engine's (astro_id/imageio.py RAW_EXT)
+  const py = fs.readFileSync(path.join(__dirname, "..", "..", "astro_id", "imageio.py"), "utf8");
+  const exts = /RAW_EXT = \{([^}]*)\}/.exec(py)[1].match(/"\.([a-z0-9]+)"/g).map((x) => x.slice(2, -1));
+  for (const e of exts) assert.equal(B.isRawFile(`D:/n/a.${e.toUpperCase()}`), true, e);
+  for (const e of ["jpg", "jpeg", "tif", "png", "xmp", "arw.json"]) assert.equal(B.isRawFile(`D:/n/a.${e}`), false, e);
+  const src = between("function drawTime(f)", "/* Auto: only");
+  const draw = (photos) => {
+    const el = {}, $ = (id) => (el[id] = el[id] || {hidden: false, textContent: "", className: "", title: "", value: id === "tol" ? "15" : ""});
+    new Function("$", "B", "photos", "let timeFit = null, timeSet = false, LOCAL = true, goodOffset = null; const srcValue = () => \"jpg\", flushSetup = () => {};\n"
+      + src + "\ndrawTime();")($, B, photos);
+    return el.st2.textContent;
+  };
+  assert.equal(draw([{path: "D:/n/a.ARW"}, {path: "D:/n/b.nef"}]), "camera clock right ±15 min · RAW");
+  assert.equal(draw([{path: "D:/n/a.ARW"}, {path: "D:/n/b.JPG"}]), "camera clock right ±15 min · JPG", "a JPG among them: the choice counts");
+  const p = loadPanel();
+  p.page.loaded({photos: [{path: "D:/n/a.ARW", gps: [null, null]}, {path: "D:/n/b.cr3", gps: [null, null]}], folders: {}});
+  assert.equal(p.el.rawinfo.textContent, "only RAW files here: they are solved from RAW");
+  p.page.loaded({photos: [{path: "D:/n/a.JPG", gps: [null, null]}], folders: {}});
+  assert.equal(p.el.rawinfo.textContent, "");
+  assert.match(html, /for \(const v of \["jpg", "raw"\]\) \{ const r = document\.querySelector\(`input\[name="src"\]\[value="\$\{v\}"\]`\); if \(r\) r\.disabled = rawOnly; \}/);
+});
+
+test("#24: no empty band in Plate solve after a solve; long site names, zones and the place hint fit their boxes", () => {
+  const ended = between("function solveEnded(d) {", "\n}");
+  assert.match(ended, /\$\("progBox"\)\.hidden = true;/, "the progress bar goes when the run ends");
+  assert.doesNotMatch(ended, /visibility = "hidden"/, "it no longer keeps its 40 px");
+  assert.match(html, /label\.fill \{ flex:1 1 16em; min-width:0; max-width:34em; \} label\.fill > input \{ flex:1 1 6em; min-width:0; \}/);
+  assert.match(html, /@media \(max-width: 560px\) \{ label\.fill \{ flex-basis:100%; max-width:none; margin-right:0; \} \}/);
+  assert.match(html, /<label class="fill"><span data-i18n="step1\.site_name">Site name<\/span> <input type="text" id="locName"/);
+  assert.match(html, /<label class="fill" title="The zone the camera clock was set to/);
+  assert.match(html, /<input type="text" id="pZone" size="20"/);
+  assert.ok(en["step1.loc_placeholder"].length <= 40, "the place hint fits the box beside Preview at 390 px");
+  assert.ok(html.includes(`placeholder="${en["step1.loc_placeholder"]}"`), "the page's first paint has the same words");
+});
+
+test("#18 R2-12: astro-id down mid-solve: step 3 stops saying Solving and hides Stop; the first answer puts the run back", () => {
+  const src = between("let solveWasDown = false;", "\nasync function poll()");
+  const el = {}, $ = (id) => (el[id] = el[id] || {hidden: false, textContent: ""});
+  let shown = 0;
+  const k = new Function("$", "t", "showProgress", src + "\nreturn {solveDown, get was() { return solveWasDown; }};")($, (x) => en[x], () => { shown++; });
+  el.solveinfo = {textContent: "astro-id is not answering"};
+  k.solveDown(true);
+  assert.equal(el.stopBtn.hidden, true);
+  assert.equal(el.st3.textContent, "astro-id not answering");
+  assert.doesNotMatch(el.solveNow.textContent, /^Solving/);
+  assert.equal(el.solve.textContent, "Waiting...", "the button does not say Solving either");
+  assert.equal(k.was, true);
+  k.solveDown(false);
+  assert.equal(el.stopBtn.hidden, false); assert.equal(el.solveinfo.textContent, ""); assert.equal(shown, 1); assert.equal(k.was, false);
+  assert.equal(el.solve.textContent, "Solving...");
+  const poll = between("async function poll() {", "for (const ev of d.events)");
+  assert.ok(poll.indexOf("if (solveWasDown) solveDown(false);") > poll.indexOf("if (sent !== after) return true;"), "an answer clears it");
+  // Plate solve pressed while astro-id is down: nothing started, and nothing says "Trying again"
+  assert.match(html, /const down = LOCAL && \(e\.transient \|\| e\.stale\);\n\s*\$\("solveinfo"\)\.innerHTML = `<span class="err">\$\{esc\(down \? t\("solve\.not_started"\) : tx\(e\.message\)\)\}<\/span>`;/);
+  assert.doesNotMatch(en["solve.not_started"], /trying again/i);
+});
+
+test("#18 R2-12: a thumbnail that failed while astro-id was down is asked for again when it answers", () => {
+  const src = between("function retryThumbs() {", "\nfunction queueThumb");
+  const img = (alt, src_) => ({alt, dataset: {thumb: "D:/x/" + alt + (src_ || "")}, getAttribute: () => src_ || null});
+  const imgs = [img("-"), img("-", "blob:1"), img("")];
+  const queued = [];
+  new Function("document", "queueThumb", src + "\nretryThumbs();")({querySelectorAll: (sel) => { assert.equal(sel, 'img.th[data-thumb][alt="-"]'); return imgs.filter((i) => i.alt === "-"); }},
+    (i, p) => queued.push(p));
+  assert.deepEqual(queued, ["D:/x/-"], "only the failed one without a picture");
+  assert.equal(imgs[0].alt, "");
+  assert.match(between("function clearDown() {", "\n}"), /retryThumbs\(\);/);
+});
+
+test("#18 R2-13: the typed-path error is scrolled into view (a long Previous runs list put it under the screen edge)", () => {
+  assert.match(between("async function localLoad(", "\n}"), /if \(msg\.innerHTML && msg\.scrollIntoView\) msg\.scrollIntoView\(\{block: "nearest"\}\);/);
+  assert.match(between('$("typedGo").onclick', "\n};"), /\$\("typedMsg"\)\.scrollIntoView\(\{block: "nearest"\}\)/);
+});
+
+test("#18 R2-17: Undo on many photos counts as it goes, greys the rows, and keeps what was done when a batch fails", async () => {
+  const src = between("const UNDO_BATCH = 4;", "async function undoConfirm()");
+  const run = async (paths, failAt) => {
+    const el = {saveinfo: {textContent: ""}}, said = [], sent = [];
+    const $ = (id) => el[id];
+    const api = async (p, b) => {
+      said.push(el.saveinfo.textContent); sent.push(b.paths);
+      if (failAt != null && sent.length === failAt) throw new Error("astro-id is not answering");
+      return {photos: b.paths.length, object_tags: 2 * b.paths.length, status_tags: 0, sky_labels: b.paths.length, errors: 0, recorded: b.paths.length,
+              not_removed: {yours: 0, failed: 0, total: 0}, why: {}, reports: b.paths.map((x) => ({path: x, changed: true, not_removed: []}))};
+    };
+    const k = new Function("LOCAL", "api", "$", "t", src + "\nreturn {undoRun, undoMerge};")(true, api, $, (key, v) => en[key].replace("{k}", v.k).replace("{n}", v.n));
+    return {d: await k.undoRun(paths), said, sent};
+  };
+  const ps = Array.from({length: 10}, (_, i) => `D:/x/${i}.jpg`);
+  const a = await run(ps);
+  assert.deepEqual(a.sent.map((x) => x.length), [4, 4, 2]);
+  assert.deepEqual(a.said, ["Removing what Astro saved: 0 of 10 photos done...", "Removing what Astro saved: 4 of 10 photos done...",
+                            "Removing what Astro saved: 8 of 10 photos done..."]);
+  assert.equal(a.d.photos, 10); assert.equal(a.d.object_tags, 20); assert.equal(a.d.sky_labels, 10); assert.equal(a.d.reports.length, 10);
+  assert.equal(a.d.not_removed.total, 0);
+  const b = await run(ps, 2);
+  assert.equal(b.d.photos, 4); assert.deepEqual(b.d.asked, ps.slice(0, 4)); assert.equal(b.d.batch_error, "astro-id is not answering");
+  const one = await run(ps.slice(0, 3));
+  assert.deepEqual(one.sent.length, 1, "a few photos: one call, as before");
+  assert.match(html, /body\.local\.undoing #rows tbody \{ opacity:\.45; \}/);
+  assert.match(between("async function undoConfirm()", "\n}"), /if \(LOCAL\) document\.body\.classList\.add\("undoing"\);[\s\S]*finally \{ if \(LOCAL\) document\.body\.classList\.remove\("undoing"\);/);
 });

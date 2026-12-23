@@ -589,6 +589,10 @@
     if (!m) return null;
     try { return decodeURIComponent(m[1]) || null; } catch (e) { return null; }
   }
+  /* #19 (R2-14 rest): a camera RAW file by its extension, the same list as the engine's RAW_EXT (astro_id/imageio.py;
+     tests/js/bridge.test.js keeps them equal). A folder of RAW files only is solved from RAW whatever "Solve from" says. */
+  const RAW_FILE = /\.(arw|cr2|cr3|nef|dng|orf|rw2|raf|pef|srw|nrw|3fr|iiq)$/i;
+  function isRawFile(path) { return RAW_FILE.test(String(path || "")); }
   function folderFromHash(hash) {
     const m = /(?:^#|&)folder=([^&]*)/.exec(String(hash || ""));
     if (!m) return null;
@@ -638,7 +642,7 @@
     return {cameras: cameras, nights: Object.keys(nights).length};
   }
 
-  return {V: V, MAP_SITES: MAP_SITES, folderMix: folderMix, readNonce: readNonce, offsetFromClocks: offsetFromClocks, formatOffsetMin: formatOffsetMin, cameraMinutes: cameraMinutes, wallText: wallText, offsetFromReal: offsetFromReal, realFromOffset: realFromOffset, zeroOffset: zeroOffset, offsetMinutes: offsetMinutes, photoFromHash: photoFromHash, folderFromHash: folderFromHash, photoHash: photoHash, medianGps: medianGps, constEq: constEq, sanitizeContext: sanitizeContext, themeOf: themeOf, localeOf: localeOf, albumWhat: albumWhat, healLoad: healLoad, UNNAMED_ALBUM: UNNAMED_ALBUM,
+  return {V: V, MAP_SITES: MAP_SITES, folderMix: folderMix, readNonce: readNonce, offsetFromClocks: offsetFromClocks, formatOffsetMin: formatOffsetMin, cameraMinutes: cameraMinutes, wallText: wallText, offsetFromReal: offsetFromReal, realFromOffset: realFromOffset, zeroOffset: zeroOffset, offsetMinutes: offsetMinutes, photoFromHash: photoFromHash, folderFromHash: folderFromHash, isRawFile: isRawFile, photoHash: photoHash, medianGps: medianGps, constEq: constEq, sanitizeContext: sanitizeContext, themeOf: themeOf, localeOf: localeOf, albumWhat: albumWhat, healLoad: healLoad, UNNAMED_ALBUM: UNNAMED_ALBUM,
           scopeRequest: scopeRequest, scopeKey: scopeKey, createBridge: createBridge, makeApi: makeApi,
           sanitizeView: sanitizeView, compareVersions: compareVersions, makePoller: makePoller, STALE: STALE, STALE_LOCAL: STALE_LOCAL, HICCUP: HICCUP, folderOfPath: folderOfPath, facetTarget: facetTarget, albumOf: albumOf,
           nextLastAlbum: nextLastAlbum, loadState: loadState, restoredLoad: restoredLoad, updatePlan: updatePlan, restartRefused: restartRefused,

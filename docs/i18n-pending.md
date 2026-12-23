@@ -303,3 +303,13 @@ Removed from all nine bundles: `local.setup_note` (replaced by `finfo.saved_in` 
 - `pinfo.ahead_row`: new, viewer Time / Location row name after Set or Clear (B-P31)
 - `pinfo.ahead`: new, the rows are from the last solve until Solve again (B-P31)
 - `loc.site_most`: new, step 1 badge: the site and how many photos use it, when some have their own GPS (B-P36)
+
+## fix-ui-cosmetic (#18, #19, #24)
+- `step1.loc_placeholder`: changed, shorter so it fits the box at 390 px (#24)
+- `photos.raw_only`: new, "Solve from" note in a folder of RAW files only (#19)
+- `solve.waiting_server`: new, step 3 line while astro-id does not answer during a solve (#18 R2-12)
+- `solve.down_badge`: new, step 3 status while astro-id does not answer (#18 R2-12)
+- `solve.waiting`: new, the Plate solve button while astro-id does not answer (#18 R2-12)
+- `solve.not_started`: new, Plate solve pressed while astro-id is down (#18 R2-12)
+- `undo.removing_n`: new, Undo progress count (#18 R2-17)
+- `undo.stopped_at`: new, Undo stopped part way by an error (#18 R2-17)

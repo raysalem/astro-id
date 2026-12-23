@@ -94,6 +94,8 @@ SITE_RULE_SOURCE = {"photo_file": "note", "folder_photo": "note", "xmp": "xmp", 
 DEFAULT_MIN_CONFIDENCE = 65
 PACKAGE = Path(__file__).resolve().parents[1]    # the astro_id package: its .py files are what a restart reloads
 UPDATING = "Astro is updating: try again in a moment"
+RELATIVE_PATH = ("Type the full path of the folder, starting with its drive letter (for example D:\\photos\\night one) "
+                 "or with \\\\server\\share")
 BUSY_WORDS = {"solve": "a plate solve is running: try again when it ends",
               "export": "an export is running: try again when it ends",
               "save": "a save to Facet is running: try again when it ends",
@@ -2471,6 +2473,11 @@ class App:
         path = b.get("path")
         if not isinstance(path, str) or not path.strip():
             raise ValueError("path required")
+        # #19 (R2-14 rest): a relative path would be looked up in the folder astro-id was started from, which the
+        # person cannot see from the page: ask for the full path instead
+        from ..sources.local import normalize_path
+        if not Path(normalize_path(path.strip())).is_absolute():
+            raise ValueError(RELATIVE_PATH)
         p = Path(self._norm_key(path))
         if p.is_file() and p.suffix.lower() not in IMAGE_EXT:
             raise ValueError("choose a folder or a photo")
