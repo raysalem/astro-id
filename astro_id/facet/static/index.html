@@ -884,7 +884,7 @@ $("langSel").onchange = () => {
 };
 // Must equal serve.py PAGE_VERSION. Facet reads this page from disk on every load but keeps the add-on process
 // running, so after an update the page can be newer than its server: the add-on then restarts itself (B.updatePlan).
-const PAGE_VERSION = "2026-12-23.2";
+const PAGE_VERSION = "2026-12-23.3";
 let serverStale = false;
 let updating = null;   // a Promise while Astro restarts itself on new code: every api() call waits for it
 async function api(path, body) {
@@ -2796,6 +2796,8 @@ async function drawLabels(seq) {
   try { d = await api("api/local/view", Object.assign({path: p.path, width: w}, vView())); }
   catch (e) { if (seq === vSeq) $("vNote").innerHTML = `<span class="err">${esc(plain(e))}</span>`; return; }
   if (seq !== vSeq) return;
+  vTried = d.labels || d.calibration ? p.path : null;   // #35: the server has a result for it (labels or solver notes)
+  drawResolve();
   const L = d.labels;
   if (!L) {
     svg.innerHTML = "";
@@ -3496,7 +3498,7 @@ async function savePhotoInfo(body) {   // api/photo-info, then the photo's row a
         // gui-tester 0.13.2 recheck: after Clear the line said "Saved in <photo>.astro-id.toml" over a removed file
         : cleared ? t("pinfo.cleared") : t("pinfo.saved", {file: String(r.file || "").split("/").pop()});
       $("pSaved").innerHTML = `<span class="ok">&check;</span> ${esc(said)} `
-        + `<button type="button" class="link pResolve">${esc(t("viewer.resolve"))}</button>`;
+        + `<button type="button" class="link pResolve">${esc(t(RESOLVE_WORDS[resolveWord(photos[vIdx])][0]))}</button>`;   // #35
       $("pSaved").querySelector(".pResolve").onclick = () => resolveOne();
       showViewerPhoto();
     }
@@ -3535,20 +3537,37 @@ $("vDebugBtn").onclick = () => {
  * photo with the folder's current settings; the server saves it like any solve and adds it to the folder's run
  * (_merge_earlier_run), the row event redraws the viewer (labels, box, notes) and the step 3 row. */
 let resolving = null, resolveSaid = null;   // the photo being solved again; the photo the result line is about
+/* GitHub #35 (owner, 0.17.2): "I see Solve again but I don't see annotation when I open the photo": a photo never
+ * solved said Solve again, read as solved with its labels missing. Solve this photo until it has a result (a row of
+ * this run, saved labels, or the server's labels or solver notes for it: vTried, set by drawLabels); the word of a
+ * running solve is the one it started with (resolveFirst), so it does not flip while that photo solves. */
+let vTried = null, resolveFirst = false;
+const RESOLVE_WORDS = {again: ["viewer.resolve", "viewer.resolve_tip"], first: ["viewer.solve_one", "viewer.solve_one_tip"]};
+function resolveWord(p) {
+  if (!p) return "again";
+  if (resolving === p.path) return resolveFirst ? "first" : "again";
+  const i = rowInfo(p);
+  return (i && !i.wait) || vTried === p.path ? "again" : "first";
+}
 function drawResolve(msg) {
   const busy = $("solve").disabled || !!resolving;
   $("vResolve").disabled = $("vCalResolve").disabled = busy;
   $("vResolve").hidden = !viewerOn();
+  const [w, tip] = RESOLVE_WORDS[resolveWord(photos[vIdx])];
+  for (const b of [$("vResolve"), $("vCalResolve")]) { b.dataset.i18n = w; b.textContent = t(w); }
+  $("vResolve").dataset.i18nTitle = tip; $("vResolve").title = t(tip);
   if (msg !== undefined) $("vResolveSt").innerHTML = msg;
 }
 async function resolveOne() {
   if (!viewerOn() || $("solve").disabled || resolving) return;
   const path = vPath();
   const body = {...opts(), cull: currentRule(), paths: [path]};
-  resolving = path;
+  const first = resolveWord(photos[vIdx]) === "first";   // #35: a first solve is not "again"
+  resolving = path; resolveFirst = first;
   $("pSaved").textContent = "";   // gui-tester 2026-12-20: the "Saved in ... Solve again" line ends with the solve
-  drawResolve(`<span class="spin" aria-hidden="true"></span> ${esc(t("viewer.resolving"))}`);
-  $("vNote").textContent = t("viewer.resolving");
+  const doing = t(first ? "viewer.solving_one" : "viewer.resolving");
+  drawResolve(`<span class="spin" aria-hidden="true"></span> ${esc(doing)}`);
+  $("vNote").textContent = doing;
   try {
     clearTimeout(saveTimer); await saveSetup();
     await api("api/solve", body);
@@ -3557,12 +3576,12 @@ async function resolveOne() {
     $("progBox").hidden = false; $("progBox").style.visibility = "";
     startRows([path]); showProgress(); solvePoller.start();
   } catch (e) {
-    resolving = null;
+    resolving = null; resolveFirst = false;
     drawResolve(`<span class="err">${esc(tx(e.message))}</span>`); $("vNote").textContent = "";
   }
 }
 function resolveEnded(d) {   // solveEnded: the one photo's result line beside the button
-  const path = resolving; resolving = null;
+  const path = resolving, first = resolveFirst; resolving = null; resolveFirst = false;
   if (!path) return;
   const st = rowState.get(path), row = st && st.state === "done" ? st.row : null;   // this run's row, or lost
   const msg = d.error ? `<span class="err">${esc(tx(d.error))}</span>`
@@ -3570,7 +3589,7 @@ function resolveEnded(d) {   // solveEnded: the one photo's result line beside t
     : row.status === "failed" ? `<span class="err">${esc(t("viewer.resolve_failed"))}</span>`
     // #20: no count here: the viewer's meta line is the one count ("N names at S+", the viewer's own cut); the
     // save cut's count (row.sky.names) is another number at another threshold and read as a contradiction
-    : st.saved ? `<span class="ok">&check;</span> ${esc(t("viewer.resolved"))}`
+    : st.saved ? `<span class="ok">&check;</span> ${esc(t(first ? "viewer.solved_one" : "viewer.resolved"))}`
     : `<span class="err">${esc(t("viewer.resolve_not_saved"))}</span>`;
   resolveSaid = path;
   drawResolve(msg);

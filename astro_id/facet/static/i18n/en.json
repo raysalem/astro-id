@@ -576,7 +576,7 @@
  "viewer.solving": "Solving: its labels appear when it is saved.",
  "viewer.failed": "This photo did not solve, so it has no sky labels. Solver notes say why.",
  "viewer.nothing_named": "Solved, but nothing in it could be named. Solver notes say why.",
- "viewer.no_labels": "No sky labels saved for this photo yet: plate solve the folder (step 2).",
+ "viewer.no_labels": "Not solved yet, so no sky labels: Solve this photo, or plate solve the folder (step 2).",
  "viewer.names_at": {
   "one": "{n} name shown at confidence ≥ {score}",
   "other": "{n} names shown at confidence ≥ {score}"
@@ -844,6 +844,10 @@
  "viewer.resolve_failed": "Did not solve: the solver notes say why.",
  "viewer.resolve_not_saved": "Solved, but its labels could not be saved.",
  "viewer.resolve_lost": "The solve ended without a result for this photo.",
+ "viewer.solve_one": "Solve this photo",
+ "viewer.solve_one_tip": "solve only this photo (it has not been solved yet) with the folder's current settings (time, site, solve mode)",
+ "viewer.solving_one": "Solving this photo…",
+ "viewer.solved_one": "Solved and saved.",
  "info.plate_acc": "Plate accuracy",
  "info.plate_line": "Plate accuracy {acc}",
  "info.acc_good": "good",

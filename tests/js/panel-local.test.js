@@ -1041,9 +1041,10 @@ test("0.13.3 (gui-tester recheck of 0.13.2): Clear in the Time or Location tab s
   const el = {};
   const $ = (id) => (el[id] = el[id] || {innerHTML: "", textContent: "", querySelector: () => ({})});
   const answers = [];
-  const mk = new Function("$", "esc", "api", "vPath", "photos", "showViewerPhoto", "resolveOne",
+  const mk = new Function("$", "esc", "api", "vPath", "photos", "showViewerPhoto", "resolveOne", "vIdx", "resolveWord", "RESOLVE_WORDS",
     src + "\nreturn {savePhotoInfo};");
-  const k = mk($, esc, async () => answers.shift(), () => "D:/n/a.jpg", [{path: "D:/n/a.jpg"}], () => {}, () => {});
+  const k = mk($, esc, async () => answers.shift(), () => "D:/n/a.jpg", [{path: "D:/n/a.jpg"}], () => {}, () => {}, 0,
+    () => "again", {again: ["viewer.resolve", "viewer.resolve_tip"]});
   answers.push({file: "D:/n/a.jpg.astro-id.toml", info: {time: "2026-01-01T22:00:00"}});
   await k.savePhotoInfo({time: "2026-01-01T22:00:00"});
   assert.match(el.pSaved.innerHTML, /Saved in a\.jpg\.astro-id\.toml\. Solve again to use it/);
@@ -1424,4 +1425,40 @@ test("#28 (review 2): a click on Saved site fills the site it names (the scope's
   $("locText").value = ""; $("lastSite").onclick();
   assert.equal(el.locText.value, "3, 4", "before: Field A's 1, 2");
   assert.equal(el.locName.value, "Field B"); assert.equal(checked, 1);
+});
+
+// GitHub #35 (owner, 0.17.2): "I see Solve again but I don't see annotation when I open the photo": the viewer said
+// Solve again on a photo never solved (no labels to draw), read as a solved photo whose labels went missing
+function resolvePanel(info, tried) {
+  const src = between("let resolving = null, resolveSaid = null;", "async function resolveOne()");
+  const el = {};
+  const $ = (id) => (el[id] = el[id] || {hidden: true, disabled: false, textContent: "", innerHTML: "", title: "", dataset: {}});
+  $("solve");
+  const photos = [{path: "D:/n/a.jpg"}];
+  const k = new Function("$", "viewerOn", "rowInfo", "photos", "vIdx", src + "\nreturn {drawResolve, resolveWord, set(p) { vTried = p; }};")(
+    $, () => true, () => info, photos, 0);
+  if (tried) k.set("D:/n/a.jpg");
+  k.drawResolve();
+  return el;
+}
+test("#35: the viewer offers Solve this photo on a photo never solved, Solve again once it has a result", () => {
+  let el = resolvePanel(null, false);
+  assert.equal(el.vResolve.textContent, "Solve this photo");
+  assert.equal(el.vCalResolve.textContent, "Solve this photo");
+  assert.equal(el.vResolve.dataset.i18n, "viewer.solve_one", "a language change keeps the word");
+  assert.equal(el.vResolve.title, en["viewer.solve_one_tip"]);
+  assert.doesNotMatch(el.vResolve.title, /again/);
+  for (const [info, tried] of [[{status: "solved", saved: true}, false], [{status: "failed"}, false], [null, true], [{wait: true}, true]]) {
+    el = resolvePanel(info, tried);
+    assert.equal(el.vResolve.textContent, "Solve again", JSON.stringify(info));
+    assert.equal(el.vResolve.dataset.i18n, "viewer.resolve");
+  }
+  // the empty-photo note says it is not solved; the run's words follow the button
+  assert.match(en["viewer.no_labels"], /^Not solved yet/);
+  assert.equal(en["viewer.solving_one"], "Solving this photo…");
+  assert.equal(en["viewer.solved_one"], "Solved and saved.");
+  // drawLabels learns from the server whether the photo has a result (labels or solver notes) and redraws the button
+  const dl = between("async function drawLabels(seq) {", "/* 0.7.0 owner");
+  assert.match(dl, /vTried = d\.labels \|\| d\.calibration \? p\.path : null;/);
+  assert.match(html, /const first = resolveWord\(photos\[vIdx\]\) === "first";/);
 });
