@@ -896,7 +896,7 @@ $("langSel").onchange = () => {
 };
 // Must equal serve.py PAGE_VERSION. Facet reads this page from disk on every load but keeps the add-on process
 // running, so after an update the page can be newer than its server: the add-on then restarts itself (B.updatePlan).
-const PAGE_VERSION = "2026-12-23.5";
+const PAGE_VERSION = "2026-12-23.6";
 let serverStale = false;
 let updating = null;   // a Promise while Astro restarts itself on new code: every api() call waits for it
 async function api(path, body) {
@@ -2694,6 +2694,10 @@ function solveEnded(d) {   // standalone: the run is over (done, stopped or fail
  * where they are seen). Same groups, slider, stick figures and scores as Export, which draws what is shown here.
  * Arrow keys move, Esc goes back to the list; the photo is kept in the URL hash, so F5 opens it again. */
 let vIdx = -1, vSeq = 0, vWidth = 0, vGroupsDef = null;
+// 1.0.0 gui-tester: the photo load has its own number. A label redraw (P, the slider, a resize) takes a new vSeq;
+// had the photo load checked vSeq it gave up and the old photo stayed under the new one's labels. vImgBusy: the
+// image of photos[vIdx] is still loading, so a redraw waits for it (showViewerPhoto draws once it is in).
+let vPhotoSeq = 0, vImgBusy = false;
 const viewerOn = () => LOCAL && !$("sv").hidden && vIdx >= 0;
 const vPath = () => (photos[vIdx] || {}).path;
 const vImgs = new Map();
@@ -2716,6 +2720,7 @@ function closeViewer(quiet) {
   const was = viewerOn() ? vPath() : null;
   $("sv").hidden = true; vIdx = -1; ++vSeq;
   document.body.classList.remove("viewing");
+  ++vPhotoSeq; vImgBusy = false;   // a photo still loading is dropped, and no redraw waits for it
   if (quiet !== true) {
     setHash("");
     openOnly(3); drawRows();
@@ -2860,19 +2865,25 @@ async function showViewerPhoto() {
   $("vMeta").title = ""; $("vMeta").textContent = shotHm(p); if (!resolving && resolveSaid !== p.path) $("vNote").textContent = "";
   if (!resolving && resolveSaid !== p.path) { resolveSaid = null; drawResolve(""); }   // a Solve again result stays while its photo is shown
   drawPhotoInfo(p, null, null);   // the shot settings at once; the rest when the labels come
-  const img = $("vImg");
+  const img = $("vImg"), ps = ++vPhotoSeq;
+  vImgBusy = true;
   try {
     const u = await vImage(p.path);
-    if (seq !== vSeq) return;
+    if (ps !== vPhotoSeq) return;
     if (img.getAttribute("src") !== u) {
       $("vSvg").innerHTML = "";
       await new Promise((res) => { img.onload = img.onerror = res; img.src = u; });
-      if (seq !== vSeq) return;
+      if (ps !== vPhotoSeq) return;
     }
-  } catch (e) { if (seq === vSeq) $("vNote").innerHTML = `<span class="err">${esc(plain(e))}</span>`; return; }
-  await drawLabels(seq);
+  } catch (e) {
+    if (ps === vPhotoSeq) { vImgBusy = false; $("vNote").innerHTML = `<span class="err">${esc(plain(e))}</span>`; }
+    return;
+  }
+  vImgBusy = false;
+  await drawLabels(seq === vSeq ? seq : ++vSeq);   // a redraw asked while the image loaded waited for it: draw now
 }
 async function drawLabels(seq) {
+  if (vImgBusy) return;   // the photo is still loading: showViewerPhoto draws when it is in
   const p = photos[vIdx], img = $("vImg"), svg = $("vSvg");
   const w = Math.round(img.clientWidth || img.width || 0);
   if (!w) return;
@@ -3668,7 +3679,9 @@ async function resolveOne() {
     startRows([path]); showProgress(); solvePoller.start();
   } catch (e) {
     resolving = null; resolveFirst = false;
-    drawResolve(`<span class="err">${esc(tx(e.message))}</span>`); $("vNote").textContent = "";
+    // 1.0.0 gui-tester: a refusal (a restarted server, 409) is said under the photo too, not only in the Plate tab
+    const msg = `<span class="err">${esc(tx(e.message))}</span>`;
+    resolveSaid = path; drawResolve(msg); if (viewerOn() && vPath() === path) $("vNote").innerHTML = msg;
   }
 }
 function resolveEnded(d) {   // solveEnded: the one photo's result line beside the button
