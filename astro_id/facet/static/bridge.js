@@ -590,7 +590,7 @@
     try { return decodeURIComponent(m[1]) || null; } catch (e) { return null; }
   }
   /* #19 (R2-14 rest): a camera RAW file by its extension, the same list as the engine's RAW_EXT (astro_id/imageio.py;
-     tests/js/bridge.test.js keeps them equal). A folder of RAW files only is solved from RAW whatever "Solve from" says. */
+     a test in tests/js/panel-local.test.js keeps them equal). A folder of RAW files only is solved from RAW whatever "Solve from" says. */
   const RAW_FILE = /\.(arw|cr2|cr3|nef|dng|orf|rw2|raf|pef|srw|nrw|3fr|iiq)$/i;
   function isRawFile(path) { return RAW_FILE.test(String(path || "")); }
   function folderFromHash(hash) {

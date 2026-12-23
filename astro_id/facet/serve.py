@@ -94,8 +94,8 @@ SITE_RULE_SOURCE = {"photo_file": "note", "folder_photo": "note", "xmp": "xmp", 
 DEFAULT_MIN_CONFIDENCE = 65
 PACKAGE = Path(__file__).resolve().parents[1]    # the astro_id package: its .py files are what a restart reloads
 UPDATING = "Astro is updating: try again in a moment"
-RELATIVE_PATH = ("Type the full path of the folder, starting with its drive letter (for example D:\\photos\\night one) "
-                 "or with \\\\server\\share")
+RELATIVE_PATH = ("Type the full path of the folder, starting with its drive letter (for example D:\\photos\\night one), "
+                 "with \\\\server\\share, or with / on Linux and macOS")
 BUSY_WORDS = {"solve": "a plate solve is running: try again when it ends",
               "export": "an export is running: try again when it ends",
               "save": "a save to Facet is running: try again when it ends",

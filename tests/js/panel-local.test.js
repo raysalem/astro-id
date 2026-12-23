@@ -1192,7 +1192,10 @@ test("#19 (R2-14 rest): a folder of RAW files only says RAW in the Time badge an
   assert.equal(p.el.rawinfo.textContent, "only RAW files here: they are solved from RAW");
   p.page.loaded({photos: [{path: "D:/n/a.JPG", gps: [null, null]}], folders: {}});
   assert.equal(p.el.rawinfo.textContent, "");
-  assert.match(html, /for \(const v of \["jpg", "raw"\]\) \{ const r = document\.querySelector\(`input\[name="src"\]\[value="\$\{v\}"\]`\); if \(r\) r\.disabled = rawOnly; \}/);
+  p.page.loaded({photos: [{path: "D:/n/a.ARW", gps: [null, null]}], folders: {}});
+  p.page.loaded({photos: [], folders: {}});
+  assert.equal(p.el.rawinfo.textContent, "", "an empty folder after a RAW-only one: no stale note");
+  assert.match(html, /for \(const v of \["jpg", "raw"\]\) \{ const r = document\.querySelector\(`input\[name="src"\]\[value="\$\{v\}"\]`\); if \(r\) r\.disabled = rawOnly; \}\n  if \(!photos\.length\) \{/);
 });
 
 test("#24: no empty band in Plate solve after a solve; long site names, zones and the place hint fit their boxes", () => {

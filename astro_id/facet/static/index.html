@@ -1682,7 +1682,11 @@ function loaded(d) {
   $("loadinfo").textContent = "";
   $("loaded").hidden = false;
   if (!LOCAL) $("loadedName").textContent = t("setup.about", {label: tx(loadedLabel), photos: t("count.photos", {n: photos.length})});
+  // #19: a RAW-only folder greys the JPG / RAW choice; every load sets it again (an empty folder too)
+  const rawOnly = LOCAL && photos.length > 0 && photos.every((p) => B.isRawFile(p.path));
+  for (const v of ["jpg", "raw"]) { const r = document.querySelector(`input[name="src"][value="${v}"]`); if (r) r.disabled = rawOnly; }
   if (!photos.length) {
+    $("rawinfo").textContent = "";
     // finding H02: a parent with no photos of its own names its subfolders (the setup line), one click each
     const subs = LOCAL ? (d.subfolders || []) : [];
     if (LOCAL) { setupCtx = {f: null, fcfg: null, what: "folder", before: 0, subs, exportFolder: !!d.export_folder}; drawSetupLine(false); }
@@ -1692,9 +1696,7 @@ function loaded(d) {
   }
   $("showAll").hidden = !(bridge && bridge.active);
   const nRaw = photos.filter((p) => p.raw_companion).length;
-  // #19 (R2-14 rest): a folder of RAW files only is solved from RAW, whatever the choice says: grey it and say so
-  const rawOnly = LOCAL && photos.every((p) => B.isRawFile(p.path));
-  for (const v of ["jpg", "raw"]) { const r = document.querySelector(`input[name="src"][value="${v}"]`); if (r) r.disabled = rawOnly; }
+  // #19 (R2-14 rest): a folder of RAW files only is solved from RAW, whatever the choice says: greyed above, said here
   $("rawinfo").textContent = rawOnly ? t("photos.raw_only") : d.raw_companion_field ? t("photos.raw_n", {k: nRaw, n: photos.length}) : "";
   $("photosSum").textContent = t("photos.title_n", {n: photos.length});
   // An album's own setup first, else its folders' astro-id.json.

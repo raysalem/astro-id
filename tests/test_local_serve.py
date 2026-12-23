@@ -200,7 +200,7 @@ def test_19_a_relative_typed_path_asks_for_the_full_path(srv, monkeypatch):
     for typed in (lib.name, "./" + lib.name, lib.name + "/sub"):
         code, doc = _err(url + "api/pick/use", {"path": typed, "load": True})
         assert code == 400, typed
-        assert "full path" in json.dumps(doc), doc
+        assert "full path" in json.dumps(doc) and "/ on Linux" in json.dumps(doc), doc
         assert key(lib.parent) not in json.dumps(doc)     # the program's own folder is never shown
     assert src(app).root_keys() == roots                  # nothing granted
     assert _req(url + "api/pick/use", {"path": str(lib), "load": True})["loaded"]["label"] == lib.name
