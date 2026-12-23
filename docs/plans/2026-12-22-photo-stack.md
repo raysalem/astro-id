@@ -18,6 +18,12 @@ star detection, star matching, quality, cull rules and solving are astro-id's ow
 - The reference must be sharp but may have few stars: quality grade B wants 100, which a sparse field does not have.
 - Outliers go in a second pass over the files, each photo against the mean of the others: memory does not grow.
 
+- What stays in place while the stars move (lamps, roofs) is dropped before matching: otherwise lamps can win the match.
+
+**Review** (independent, 2026-12-22): changes needed, all made: crumbs after taking photos out, lamps matched as stars, sparse
+fields taken for cloud, solves that could not help, one error costing the stack, clean pixels clipped in small stacks. Each
+has a test.
+
 **Not done:** RAW input, darks and flats, drizzle, a mosaic larger than the reference photo.
 Where two trails cross in a small stack both can stay.
 

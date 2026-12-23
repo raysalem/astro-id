@@ -114,12 +114,102 @@ def test_sky_level_and_slope_follow_the_reference(save):
     assert np.abs(combine._cells(s.linear()) - ref).max() < 0.15 * ref.mean()
 
 
-def test_the_reference_is_the_first_sound_photo_and_earlier_ones_join(save):
-    s = PhotoStack()
-    s.add(0, save("blurred", sigma=6.0))
+def test_the_reference_is_the_first_sharp_photo_and_earlier_ones_join(save, monkeypatch):
+    s, sharp = PhotoStack(), combine._sharp
+    monkeypatch.setattr(combine, "_sharp", lambda p: p.path.stem != "early" and sharp(p))      # usable, not a reference
+    s.add(0, save("early", dx=-7))
     assert s.reference is None and s.picture() is None and s.linear() is None and not s.verdicts()[0].used
     s.add(1, save(1))
-    assert s.reference == 1 and s.used == 1
+    assert s.reference == 1 and s.used == 2
+
+
+def test_three_photos_with_the_same_wide_stars_are_enough_for_a_live_stack(save):
+    paths = [save(n, seed=n, sigma=5.0, flux=FLUX * 6, stars=STARS[:200], dx=3 * n) for n in range(3)]
+    s = stacked(paths[:2])
+    assert s.reference is None
+    s.add(2, paths[2])
+    assert s.used == 3
+
+
+def test_a_sparse_field_is_not_taken_for_cloud(save):
+    few = np.c_[np.random.default_rng(4).uniform(60, W - 60, 45), np.random.default_rng(5).uniform(60, H - 60, 45)]
+    s = stacked([save(n, seed=n, stars=few, flux=np.full(45, 150.0), dx=2 * n) for n in range(4)])
+    assert s.used == 4, s.verdicts()
+
+
+def test_lamps_that_stand_still_are_not_taken_for_the_stars(save):
+    """110 lamps in the lower third, and the sky moves 25 px a photo."""
+    rng = np.random.default_rng(6)
+    lamps = np.c_[rng.uniform(20, W - 20, 110), rng.uniform(H * 0.68, H - 20, 110)]
+    sky = STARS[STARS[:, 1] < H * 0.66]
+    paths = []
+    for n in range(5):
+        both = np.r_[sky + (25.0 * n, 0), lamps]
+        paths.append(save(n, seed=n, stars=both, flux=np.r_[FLUX[:len(sky)], np.full(110, 200.0)]))
+    s = stacked(paths)
+    for n in range(1, 5):
+        if s.verdicts()[n].used:
+            shift = s._at(s._photos[n].coef, np.array([[W / 2, H / 3]])) - (W / 2, H / 3)
+            np.testing.assert_allclose(shift, [[25.0 * n, 0]], atol=1.0)
+    assert s.used >= 4
+
+
+def test_no_crumbs_where_only_removed_photos_were(save):
+    s = stacked([save(n, seed=n, dx=40 * n, noise=2 + n) for n in range(6)])
+    assert s.used == 6
+    for n in (0, 1, 2):
+        s.choose(n, False)
+    s.finish()
+    light = s.linear()
+    assert light.min() > -0.05 and light.max() < 1.05
+    assert not light[:, :100].any() or np.median(light[:, :100]) < 0.1
+
+
+def test_no_solve_where_it_cannot_help(save):
+    asked = []
+
+    def solve(path, cancel):
+        asked.append(path.stem)
+        return plate() if path.stem == "0" else None
+    cloud = save("cloud", stars=STARS[:12], flux=FLUX[:12])
+    stacked([save(0), save(1, seed=1), cloud], solve=solve)
+    assert asked == ["0"]                                 # the rules leave the cloud out already
+    asked.clear()
+    other = np.random.default_rng(99).uniform((0, 0), (W, H), STARS.shape)
+    stacked([save("unsolved"), save("elsewhere", stars=other)], solve=solve)
+    assert asked == ["unsolved"]                          # nothing to compare a second solution with
+
+
+def test_one_error_costs_one_photo_only(save, monkeypatch, tmp_path):
+    s, line_up = stacked([save(n, seed=n) for n in range(3)]), PhotoStack._line_up
+    monkeypatch.setattr(PhotoStack, "_line_up", lambda *a: 1 / 0)
+    s.add(3, save(3, seed=3))
+    monkeypatch.setattr(PhotoStack, "_line_up", line_up)
+    s.add(4, save(4, seed=4))
+    assert not s.verdicts()[3].used and not s.verdicts()[3].usable and s.used == 4
+    assert len(s.save(tmp_path, "x")) == 2
+
+
+def test_a_photo_that_cannot_be_used_says_so(save):
+    other = np.random.default_rng(99).uniform((0, 0), (W, H), STARS.shape)
+    s = stacked([save(0), save("elsewhere", stars=other)])
+    assert s.verdicts()[1].usable                         # not tried with a solver yet
+    s.choose(1, True)
+    assert not s.verdicts()[1].used and not s.verdicts()[1].usable
+
+
+def test_a_reference_that_was_not_solved_in_time_is_asked_for_again(save):
+    answers = [None, plate()]
+    s = stacked([save(0), save(1, seed=1)], solve=lambda *a: answers.pop(0))
+    assert s.reference_solution is None
+    s.finish()
+    assert s.reference_solution is not None
+
+
+def test_the_last_pass_keeps_clean_photos_whole(save):
+    s = stacked([save(n, seed=n) for n in range(4)])
+    s.finish()
+    assert s._clean[1].sum() > 0.985 * s._weight.sum()
 
 
 def test_without_a_sound_photo_finish_still_makes_a_picture(save):
