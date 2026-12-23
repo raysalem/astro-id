@@ -243,7 +243,7 @@
  "cull.apply_tip_facet": "Save to Facet first (step 3)",
  "local.typed_placeholder": "e.g. D:\\photos\\night one",
  "album.prefix_placeholder": "paste the folder path, e.g. \\\\nas\\photos\\2026\\trip\\astro",
- "step1.loc_placeholder": "a place name (Grand Palisades) · lat, lon[, elev] · a Google Maps URL",
+ "step1.loc_placeholder": "a place · lat, lon[, elev] · a Maps URL",
  "hdr.language": "Language",
  "local.typed_label": "Folder path",
  "album.label": "Album",
@@ -412,6 +412,7 @@
  "setup.no_photos_local": "No photos in that folder.",
  "setup.no_photos_facet": "Facet has no photos there. A new folder must be imported (scanned) in Facet first, then loaded here.",
  "photos.raw_n": "{k} of {n} have a RAW",
+ "photos.raw_only": "only RAW files here: they are solved from RAW",
  "photos.title_n": "Photos ({n})",
  "solve.ready": "ready",
  "setup.saved_dot": "· setup saved",
@@ -515,6 +516,7 @@
   "other": "Solve the {n} photos left"
  },
  "solve.solving": "Solving...",
+ "solve.waiting": "Waiting...",
  "skip.marked": "you marked it skip",
  "skip.daytime": "not a night-sky photo ({exposure} exposure)",
  "skip.all": {
@@ -540,6 +542,9 @@
  "solve.n_saved": "{n} saved",
  "solve.still_solving": "{label} is still solving.",
  "solve.running": "A plate solve is running.",
+ "solve.waiting_server": "Waiting for astro-id to answer: it may have been stopped. Photos finished so far are saved.",
+ "solve.down_badge": "astro-id not answering",
+ "solve.not_started": "astro-id did not answer, so the plate solve did not start. Start astro-id if it was stopped, then press Plate solve again.",
  "solve.lost": "The plate solve was lost: astro-id was restarted while it ran. Photos finished before that are saved; the button below solves the rest.",
  "solve.stopped_line": "Stopped: {k} of {n} solved in {s} s",
  "solve.done_line": "Done: {k} of {n} solved in {s} s",
@@ -715,6 +720,8 @@
  "undo.checking": "Checking what Astro saved...",
  "undo.none_ticked_saved": "Nothing Astro saved is recorded for the ticked photos.",
  "undo.removing": "Removing what Astro saved...",
+ "undo.removing_n": "Removing what Astro saved: {k} of {n} photos done...",
+ "undo.stopped_at": "Stopped after {k} of {n} photos:",
  "sky.shown": {
   "one": "shown · {n} name",
   "other": "shown · {n} names"
