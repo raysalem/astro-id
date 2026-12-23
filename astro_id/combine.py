@@ -139,20 +139,20 @@ class PhotoStack:
             p.problem, p.coef, p.usable = "Something went wrong with this photo.", None, False
         self._update(cancel, {key: rgb})
 
-    def choose(self, key: int, use: bool | None) -> None:
+    def choose(self, key: int, use: bool | None, cancel=None) -> None:
         """A person's choice for one photo; None: the rules decide again. Slow when the photo was not lined up yet."""
         p = self._photos[key]
         p.choice = use
         if use and p.usable and p.xy is not None and p.coef is None and self.reference is not None:
             ref = self._photos[self.reference]
             try:
-                ref.solution = ref.solution or self._ask(ref, None)
-                self._line_up(key, self._read(p)[0], None)
+                ref.solution = ref.solution or self._ask(ref, cancel)
+                self._line_up(key, self._read(p)[0], cancel)
             except Exception as exc:  # noqa: BLE001
                 log.warning("%s: not added", p.path.name, exc_info=exc)
-            p.usable = p.coef is not None
+            p.usable = p.coef is not None or _stopped(cancel)
         self._clean = None
-        self._update(None, {})
+        self._update(cancel, {})
 
     def verdicts(self) -> dict[int, Verdict]:
         rules = self._rules()

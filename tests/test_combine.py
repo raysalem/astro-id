@@ -280,3 +280,12 @@ def test_command_line(save, tmp_path, capsys):
     assert combine.main([*paths, "--out", str(tmp_path / "o"), "--name", "x", "--no-solve"]) == 0
     assert (tmp_path / "o" / "x.jpg").exists() and "2 of 2 photos used" in capsys.readouterr().out
     assert combine.main([str(tmp_path / "missing.jpg"), "--out", str(tmp_path), "--no-solve"]) == 1
+
+
+def test_a_slow_choice_can_be_stopped(save):
+    stop = Event()
+    other = np.random.default_rng(99).uniform((0, 0), (W, H), STARS.shape)
+    s = stacked([save(0), save(1, seed=1), save("elsewhere", stars=other)])
+    s._solve = lambda path, cancel: stop.set()
+    s.choose(2, True, stop)
+    assert s.used == 2 and s.verdicts()[2].usable         # not proven useless, only stopped
