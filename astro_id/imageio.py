@@ -293,7 +293,8 @@ def load_linear(path: Path, max_edge: int | None = None) -> tuple[np.ndarray, tu
             w, h = s.iwidth, s.iheight
         left, top = (s.iwidth - w) // 2, (s.iheight - h) // 2          # centred, see raw_crop_for
         rows = raw.raw_image_visible
-        if np.array_equal(rows[-1], rows[-2]):                         # LibRaw fills a cut file up and says nothing
+        # LibRaw fills a cut file up with its last row and says nothing; rows that are all white are just white
+        if np.array_equal(rows[-1], rows[-2]) and rows[-1].min() < raw.white_level:
             raise ValueError("the end of the file is missing")
         reduce = max(1, math.ceil(max(w, h) / max_edge)) if max_edge else 1
         k = 1 if reduce % 2 or left % 2 or top % 2 else 2              # half size only where it hits the same pixels
