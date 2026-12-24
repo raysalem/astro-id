@@ -652,7 +652,9 @@ def fetch_astrometry(entry: dict, client, cache_dir: Path, refresh: bool = False
 
 def wsl_path(p: Path) -> str:
     """C:\\x\\y -> /mnt/c/x/y (``wslpath`` mangles backslashes when called from Windows)."""
-    s = str(Path(p).resolve()).replace("\\", "/")
+    s = str(p).replace("\\", "/")
+    if not re.match(r"^[A-Za-z]:/", s):  # resolve only a relative path; a drive path stays as given on every OS
+        s = str(Path(p).resolve()).replace("\\", "/")
     m = re.match(r"^([A-Za-z]):/(.*)$", s)
     return f"/mnt/{m.group(1).lower()}/{m.group(2)}" if m else s
 

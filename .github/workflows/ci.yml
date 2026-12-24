@@ -65,7 +65,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ~/astap-dl
-          key: astap-2026.11.01-w08-v1
+          key: astap-2026.12.16-w08-v1
       - name: Install ASTAP CLI and W08 database
         if: steps.has.outputs.present == 'true'
         run: |
@@ -74,7 +74,7 @@ jobs:
           base=https://sourceforge.net/projects/astap-program/files
           [ -f cli.zip ] || curl -fsSL --retry 3 -o cli.zip "$base/linux_installer/astap_command-line_version_Linux_amd64.zip/download"
           [ -f w08.deb ] || curl -fsSL --retry 3 -o w08.deb "$base/star_databases/w08_star_database_mag08_astap.deb/download"
-          echo "3f19121d39d1855e6e01c1419658ec6a5e0610c554ca32dc6bf903f1146ba1b3  cli.zip" | sha256sum -c -
+          echo "55d319df0ae60248af8f4e0cbc41fee20b6cb9247ec9f7ed5f07cbc7aa7a5f86  cli.zip" | sha256sum -c -
           echo "523131fbf448c547d42051df5d23aea7e92b0ca75484043abb35cd128da7beed  w08.deb" | sha256sum -c -
           sudo mkdir -p /opt/astap
           sudo unzip -oq cli.zip -d /opt/astap
