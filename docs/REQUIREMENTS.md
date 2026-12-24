@@ -4,6 +4,7 @@ The minimums live in one place in the code: `astro_id/requirements.py`. This pag
 
 | What | Minimum | Why / how it is detected |
 |---|---|---|
+| Computer | Windows, macOS or Linux | 1.0.0 is a desktop release: the command line, the page in a desktop browser and the Facet add-on. Phones and tablets are not supported; the Android app (`android-app/`) and its bridge (`bridge/`) are experimental and not part of 1.0.0. Not checked by `astro-id check` |
 | Python | 3.12 | `requires-python` in `pyproject.toml` |
 | uv | any recent | starts the Facet add-on (`uv run --project ... astro-id facet serve --addon`); found on PATH |
 | ASTAP command-line solver | **2026.10.30** | The release astro-id was built and tested with. ASTAP versions are dates (`YYYY.MM.DD`). Read from `astap_cli -h`, which prints `ASTAP astrometric solver version CLI-2026.10.30`. The flags astro-id uses (`-f -fov -r -d -D -z`) are long-standing, but no older release has been run, so the oldest known-good one is the floor. Download: https://www.hnsky.org/astap.htm |

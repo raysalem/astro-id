@@ -1462,3 +1462,38 @@ test("#35: the viewer offers Solve this photo on a photo never solved, Solve aga
   assert.match(dl, /vTried = d\.labels \|\| d\.calibration \? p\.path : null;/);
   assert.match(html, /const first = resolveWord\(photos\[vIdx\]\) === "first";/);
 });
+
+test("1.0.0 gui-tester: a label redraw while the photo loads does not leave the old photo under the new labels", async () => {
+  const src = between("async function showViewerPhoto() {", "async function drawLabels(seq) {");
+  const el = {};
+  const $ = (id) => (el[id] = el[id] || {textContent: "", innerHTML: "", title: "", disabled: false, hidden: false,
+    _src: "old.jpg", getAttribute(k) { return k === "src" ? this._src : null; },
+    set src(u) { this._src = u; this._pending = u; }, get src() { return this._src; }});
+  const drawn = [];
+  const k = new Function("$", "photos", "vImage", "drawLabelsReal", "esc", "plain",
+    "let vIdx = 1, vSeq = 0, vPhotoSeq = 0, vImgBusy = false, resolving = null, resolveSaid = null;\n" +
+    "const viewerOn = () => true, zoomReset = () => {}, setHash = () => {}, base = (p) => p, t = (k) => k,\n" +
+    "  shotHm = () => '', drawResolve = () => {}, drawPhotoInfo = () => {};\n" +
+    "async function drawLabels(seq) { if (vImgBusy) return; drawLabelsReal(seq, vSeq, $('vImg').src); }\n" +
+    src + "\nreturn {showViewerPhoto, drawLabels, redraw: () => drawLabels(++vSeq), get vSeq() { return vSeq; }};")(
+    $, [{path: "D:/n/a.jpg"}, {path: "D:/n/b.jpg"}], async (p) => p + ".view", (seq, cur, src) => drawn.push([seq, cur, src]),
+    esc, (e) => String(e));
+  const shown = k.showViewerPhoto();
+  await tick();
+  const img = el.vImg;
+  assert.equal(img._pending, "D:/n/b.jpg.view", "the new photo is asked for");
+  k.redraw();   // P, the confidence slider or a resize while the image loads (they call drawLabels(++vSeq))
+  assert.equal(drawn.length, 0, "no labels are drawn over the old photo while the new one loads");
+  img.onload();
+  await shown;
+  assert.equal(img.src, "D:/n/b.jpg.view", "the new photo is on screen");
+  assert.equal(drawn.length, 1, "its labels are drawn once it is in");
+  assert.equal(drawn[0][0], drawn[0][1], "with the current label number, so drawLabels does not drop them");
+  assert.equal(drawn[0][2], "D:/n/b.jpg.view");
+});
+
+test("1.0.0 gui-tester: a refused Solve again (restarted server) is said under the photo, not only in the Plate tab", () => {
+  const body = between("async function resolveOne() {", "function resolveEnded(d) {");
+  assert.match(body, /resolveSaid = path; drawResolve\(msg\); if \(viewerOn\(\) && vPath\(\) === path\) \$\("vNote"\)\.innerHTML = msg;/);
+  assert.match(html, /\+\+vPhotoSeq; vImgBusy = false;/, "closing the viewer drops a photo still loading");
+});

@@ -48,6 +48,9 @@ More: [the Milky Way through Cepheus](examples/annotated/02-milky-way-cepheus_as
 
 ## Quick start
 
+Runs on a desktop or laptop with Windows, macOS or Linux. Phones and tablets are not supported in 1.0.0; the
+Android app in `android-app/` is experimental and not part of the release ([what is new](CHANGELOG.md)).
+
 Needs Python 3.12+, [uv](https://docs.astral.sh/uv/getting-started/installation/) and the
 [ASTAP](https://www.hnsky.org/astap.htm) plate solver with its W08 star database
 ([install steps](docs/GUIDE.md#2-requirements-and-one-time-setup)). Then:
@@ -90,8 +93,9 @@ photo); each name's 0-100 confidence says how visible that object is in this pho
   confidence really means.
 - [Reference](docs/REFERENCE.md): every option, `astro-id.toml`, how it solves, the confidence scale, tags, culling,
   sessions, RAW, stacking, the Facet sidecar and add-on, the astrometry.net fallback.
-- [Requirements](docs/REQUIREMENTS.md): minimum versions and `astro-id check`.
+- [Requirements](docs/REQUIREMENTS.md): supported platforms, minimum versions and `astro-id check`.
   [Debug a photo with an AI assistant](docs/DEBUG-WITH-AI.md).
+- [Changelog](CHANGELOG.md): what 1.0.0 does, what changed and its known limits.
 - Formats: [CONTRACT.md](CONTRACT.md) (JSON output, session events, add-on wiring), [ANNOTATIONS.md](ANNOTATIONS.md)
   (sky-label payload).
 - Development: [SETUP.md](docs/SETUP.md) and [TESTING.md](docs/TESTING.md) (suites, CI, the example check, the
