@@ -1,21 +1,21 @@
 # AGENTS.md
 
-<!-- dev-notes:begin v1.7.0 -->
+<!-- dev-notes:begin v1.8.0 -->
 ## Dev notes (plan, read, finalize, execute, review)
-This repo follows dev-notes v1.7.0: https://github.com/raysalem/dev-notes/blob/v1.7.0/STANDARD.md. Nothing of the standard is copied here; read it there or in a local clone of that repo. The seven steps:
+This repo follows dev-notes v1.8.0: https://github.com/raysalem/dev-notes/blob/v1.8.0/STANDARD.md. Nothing of the standard is copied here; read it there or in a local clone of that repo. The seven steps:
 1. Plan (draft). Read this file, the open pull requests, and the Decisions and Gotchas in docs/DETAILS.md. Before you open any code, push a work branch and open a DRAFT pull request from .github/pull_request_template.md: its description is the draft plan (one PR per task).
 2. Read the code the draft names, through the language server (text search where none runs). Code is the truth: where a doc disagrees with it, note it in the plan and fix the doc in step 5.
 3. Finalize the plan in the PR description: real files and symbols, subtasks, and the agent that owns each. A design change waits for the owner's OK. No code edits before the plan is final.
 4. Execute, on the PR's branch or in a worktree.
 5. Update the docs in the same change: decisions and gotchas in docs/DETAILS.md; bugs and their debug record in GitHub Issues (template .github/ISSUE_TEMPLATE/bug.md); the plan's status in the PR description.
 6. Review. A reviewer that did not write the change reviews each subtask before it is marked done, and the whole change before the PR is marked ready. Verdicts go in the PR description.
-7. Iterate. Update the plan first, then the code; repeat 4 to 6 until the review passes. Then run the check from a dev-notes clone: `python path/to/dev-notes/tools/check.py --repo . --base origin/main`.
+7. Iterate. Update the plan first, then the code; repeat 4 to 6 until the review passes. Then run the check from a clone of dev-notes beside this repo (no CI job runs it): `python ../dev-notes/tools/check.py --repo . --base origin/main`.
 
 No GitHub remote: plans go in docs/plans/ and bugs in docs/ISSUES.md instead.
 
 Handing work to a person: bump the version id (name-X.Y.Z-sha), read it off the running build and quote it first; run every test a machine can run, GUI included; the person gets at most three judgment calls. Review reports and PR texts open with a flow diagram.
 
-Lessons paid for in real sessions, https://github.com/raysalem/dev-notes/blob/v1.7.0/guides/LESSONS.md: read part 1 before planning a feature, part 2 before any hand-off.
+Lessons paid for in real sessions, https://github.com/raysalem/dev-notes/blob/v1.8.0/guides/LESSONS.md: read part 1 before planning a feature, part 2 before any hand-off.
 
 A draft PR on a work branch is allowed from step 1. Marking it ready, merging, and pushing to shared branches wait until the owner has tested and says so.
 <!-- dev-notes:end -->
