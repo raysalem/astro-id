@@ -26,8 +26,9 @@ You can use it three ways:
 - **Supported:** Windows, macOS and Linux on a desktop or laptop computer, with Python 3.12 or newer, uv and
   ASTAP 2026.10.30 or newer with its W08 star database ([requirements](docs/REQUIREMENTS.md)). The page is for a
   desktop browser window.
-- **Facet add-on:** tested against Facet `facet-1.33.1` with the add-on contract PLUGIN_BOUNDARY v0.6.12. It needs
-  a Facet build with add-ons, which upstream Facet does not ship yet ([guide, section 7](docs/GUIDE.md#7-bigger-libraries-facet-experimental)).
+- **Facet:** `astro-id facet sync` with a login works with released Facet 1.34.0 (checked 2026-12-24). The add-on
+  (`facet install`, the Astro panel) was tested against Facet `facet-1.33.1` with the add-on contract PLUGIN_BOUNDARY
+  v0.6.12; it needs a Facet build with add-ons, which upstream Facet does not ship yet ([guide, section 7](docs/GUIDE.md#7-bigger-libraries-facet-experimental)).
 - **Not supported in 1.0.0:** phones and tablets. The Android app (`android-app/`) and its bridge (`bridge/`) are
   experimental, are not built or tested with this release, and their build runs only when started by hand.
 

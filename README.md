@@ -7,7 +7,7 @@ own photos, automatically.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/) [![CI](https://github.com/raysalem/astro-id/actions/workflows/ci.yml/badge.svg)](https://github.com/raysalem/astro-id/actions/workflows/ci.yml)
 
-Works standalone from the command line, or as an add-on inside the [Facet](https://github.com/ncoevoet/facet) photo library.
+Works standalone from the command line, or with the [Facet](https://github.com/ncoevoet/facet) photo library: `astro-id facet sync` works with released Facet 1.34.0; the in-Facet Astro panel needs a Facet build with add-ons ([guide, section 7](docs/GUIDE.md#7-bigger-libraries-facet-experimental)).
 
 **No Facet needed for the panel either:** `uv run astro-id serve <folder>` opens the session panel (plate solve with nothing to fill in, optional folder info for the Moon and planets,
 a photo viewer with the labels, export) on one folder of photos at a time on your own computer, at `http://127.0.0.1:<port>/`

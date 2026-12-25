@@ -548,11 +548,21 @@ with the maria, large craters, mountain ranges and Apollo sites named on the lit
 
 ## 7. Bigger libraries: Facet (experimental)
 
+**Which Facet works how (checked 2026-12-24):**
+
+| Facet | `astro-id facet sync` with a login | `astro-id facet install` and the Astro panel |
+|---|---|---|
+| Released Facet 1.34.0 | works: solve, tags, sky labels on Facet's photo page, Undo | does not work yet: no add-on panel, and its add-on tokens do not grant the tag and annotation rights astro-id needs |
+| A Facet build with add-ons (below) | works | works |
+
+With a released Facet, run `uv run astro-id facet sync` and sign in with your Facet password; the add-on panel waits
+for a Facet release that has it (Facet issue #505).
+
 **Experimental.** Add-on support is not in upstream Facet yet. It lives on the
 [`wip/photo-page-layout`](https://github.com/raysalem/facet/tree/wip/photo-page-layout) branch of
 [raysalem/facet](https://github.com/raysalem/facet). Some details depend on the Facet version; the panel falls back
 to older behaviour by itself. astro-id 1.0.0 was tested against Facet `facet-1.33.1` (add-on contract
-PLUGIN_BOUNDARY v0.6.12).
+PLUGIN_BOUNDARY v0.6.12) and, through `facet sync`, against released Facet 1.34.0.
 
 If you keep a large library, [Facet](https://github.com/ncoevoet/facet) is the organizer and astro-id runs inside it
 as the **Astro** panel. You can then search your library by what is in the sky (type `orion` or `jupiter`).
