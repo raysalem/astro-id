@@ -1,12 +1,5 @@
 # Changelog
 
-## 1.0.1 (2026-12-23)
-
-Fixes for the release checks only; astro-id itself works the same as 1.0.0.
-
-- The golden tool's Windows-to-WSL path conversion kept a drive path such as `C:/a b/c` as given on Linux too (it was made relative to the working folder there, so its test failed on Linux).
-- The examples check pins the current ASTAP command-line build (2026-12-16); the earlier download no longer matched its checksum.
-
 ## 1.0.0 (2026-12-23)
 
 The first stable release, for desktop and laptop computers.
