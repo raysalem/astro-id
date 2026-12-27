@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0 (not released)
+
+- Photo stack, a better picture: no blue and red edges on stars (measured on the stars of each photo and corrected), sharper
+  stars, an even neutral gray sky with house and trees left out of the measurement, and a gentler brightening that keeps
+  star cores and has no colour blotches. The FITS file stays linear and keeps the sky glow; a comment in it says so.
+
 ## 1.1.4 (not released)
 
 - Photo stack: photos with a lit tree or house in them are no longer refused when the sky lines up. The check looked at

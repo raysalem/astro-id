@@ -524,6 +524,19 @@ the RAW files instead (they are also used when there is nothing else). The two k
 coordinates are solved from the JPEG next to the RAW file when there is one of the same size, else from the RAW file. The
 `.fits` file says in a comment which kind it was made from. A RAW file that is not completely written is left out.
 
+What is done to the light:
+
+| Step | `.jpg` picture | `.fits` file |
+|---|---|---|
+| Red and blue moved onto green, as measured on the stars of each photo (at least 12 clear stars; 40 to also follow the lens outward) | yes | yes |
+| Level and slope of each photo's sky matched to the first photo | yes | yes |
+| Smooth sky glow (city light, lens shading) taken off per colour | yes | no: it is still in the file |
+| Brightening; colour taken over a few pixels; faint noise drawn gray; no green stars | yes | no |
+
+The picture's glow is measured on open sky only; house and trees are found by their uneven surface. They are brightened like
+the rest and look smeared, because the stars are held still. Light that fills most of the picture evenly is taken for glow:
+use the `.fits` file for such a nebula. Shadows of dust on the sensor stay visible as soft dark spots (no flat photos are used).
+
 ## Looking for dust on the sensor
 `python -m astro_id.dust FOLDER_OR_PHOTOS` lists dark round spots that stay at the same place in photos of different parts
 of the sky. It needs at least 3 different views, for example the photos of a telescope alignment; photos of one view count

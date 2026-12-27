@@ -13,7 +13,7 @@ from astropy.wcs import WCS
 from PIL import Image
 from scipy import ndimage as ndi
 
-from astro_id import combine
+from astro_id import combine, imageio
 from astro_id.combine import PhotoStack
 from astro_id.core.solve import Solution
 
@@ -441,7 +441,10 @@ def linear16(srgb):
 
 
 class FakeRaw:
-    """rawpy as LibRaw behaves: the decoded area is larger than the JPEG frame, half size is the mean of 2 x 2."""
+    """rawpy as LibRaw behaves: the decoded area is larger than the JPEG frame, half size is the mean of 2 x 2. The file
+    holds the camera's colours; ``to_srgb`` makes sRGB of them."""
+    to_srgb = np.eye(3)
+
     def __init__(self, path):
         with open(path, "rb") as f:
             self.rgb = np.load(f)
@@ -449,6 +452,8 @@ class FakeRaw:
         self.sizes = SimpleNamespace(iwidth=w, iheight=h, crop_width=w - 2 * EDGE_X, crop_height=h - 2 * EDGE_Y, flip=6)
         self.raw_image_visible, self.white_level = self.rgb[..., 1], 65535
         self.other = SimpleNamespace(focal_length=20.0)
+        self.color_matrix = np.zeros((3, 4))              # as for a Sony: the file has none, LibRaw's table has it
+        self.rgb_xyz_matrix = np.r_[2.0 * np.linalg.inv(self.to_srgb) @ np.linalg.inv(imageio._XYZ_OF_SRGB), np.zeros((1, 3))]
 
     def __enter__(self):
         return self
@@ -456,11 +461,14 @@ class FakeRaw:
     def __exit__(self, *a):
         return False
 
-    def postprocess(self, half_size, **kw):
+    def postprocess(self, half_size, output_color=None, **kw):
         assert kw == dict(use_camera_wb=True, no_auto_bright=True, output_bps=16, gamma=(1, 1), user_flip=0,
                           adjust_maximum_thr=0.0)
         h, w = self.rgb.shape[:2]
-        return self.rgb.reshape(h // 2, 2, w // 2, 2, 3).mean(axis=(1, 3)).astype(np.uint16) if half_size else self.rgb
+        rgb = self.rgb.reshape(h // 2, 2, w // 2, 2, 3).mean(axis=(1, 3)).astype(np.uint16) if half_size else self.rgb
+        if output_color is None and not np.array_equal(self.to_srgb, np.eye(3)):
+            rgb = np.clip(np.round(rgb @ self.to_srgb.T), 0, 65535).astype(np.uint16)
+        return rgb
 
 
 @pytest.fixture
@@ -732,3 +740,181 @@ def test_a_last_pass_that_fails_later_keeps_the_picture_that_was_cleaned(save, m
     s.finish()
     assert s.note == ""
     np.testing.assert_array_equal(s.linear(), clean)
+
+
+# ---- the look of the picture -------------------------------------------------------------------------------------------
+
+SONY = np.array([[1.54, -0.36, -0.18], [-0.13, 1.55, -0.42], [0.0, -0.40, 1.40]])       # camera colours -> sRGB
+RED, BLUE = np.array([0.25, 0.25, 0.30, 0.16, 9]), np.array([-0.25, -0.25, 0.04, 0.0, 9])     # as measured on a real lens
+
+
+def coloured(seed, dx=0.0, turn=0.0):
+    """A photo whose red and blue lie beside green, by the sensor's layout and by the lens."""
+    flat = moved(STARS, dx=dx, turn=turn)
+    planes = [picture(seed=seed + 100 * c, noise=1.0, eight_bit=False, stars=flat + (0 if k is None else combine._shift_at(k, flat, W, H)))
+              [..., 0] for c, k in enumerate((RED, None, BLUE))]
+    return linear16(np.stack(planes, axis=2))
+
+
+def beside_green(light):
+    """(red, blue): how far the stars lie from green, median px."""
+    xy, _ = PhotoStack._stars(combine._ENCODED[(np.clip(light, 0, 1) * 65535).astype(np.uint16)].mean(axis=2))
+    at = np.round(xy).astype(int)
+    at = at[((at > 40) & (at < (W - 40, H - 40))).all(axis=1)]
+    at = at[combine.cKDTree(at).query(at, k=2)[0][:, 1] > 14][:200]
+    dy, dx = np.mgrid[-5:6, -5:6]
+    cut = light[at[:, 1, None, None] + dy, at[:, 0, None, None] + dx]
+    cut = cut - np.median(cut, axis=(1, 2), keepdims=True)
+    x, y = ((cut * d[..., None]).sum(axis=(1, 2)) / cut.sum(axis=(1, 2)) for d in (dx, dy))
+    return [float(np.median(np.hypot(x[:, c] - x[:, 1], y[:, c] - y[:, 1]))) for c in (0, 2)]
+
+
+def test_red_and_blue_are_put_back_on_green(raw, monkeypatch):
+    monkeypatch.setattr(FakeRaw, "to_srgb", SONY)
+    paths = [raw(n, coloured(n, dx=3.3 * n, turn=0.1 * n)) for n in range(4)]
+    assert min(beside_green(imageio.load_linear(paths[0])[0] / 65535)) > 0.4          # what LibRaw's sRGB shows
+    s = stacked(paths)
+    assert s.used == 4
+    for k, truth in zip(s._photos[1].colour, (RED, BLUE)):
+        np.testing.assert_allclose(k[:2], truth[:2], atol=0.05)
+        corner = np.array([[W * 0.95, H * 0.95]])
+        np.testing.assert_allclose(combine._shift_at(k, corner, W, H), combine._shift_at(truth, corner, W, H), atol=0.12)
+    assert max(beside_green(s.linear())) < 0.12
+
+
+def test_camera_colours_become_the_srgb_of_libraw(raw, monkeypatch):
+    monkeypatch.setattr(FakeRaw, "to_srgb", SONY)
+    path = raw(0)
+    rgb, size, reduce, matrix = imageio.load_camera(path)
+    want, *rest = imageio.load_linear(path)
+    assert rest == [size, reduce]
+    np.testing.assert_allclose(np.clip(rgb @ matrix.T, 0, 65535), want, atol=1.5)
+
+
+def test_a_camera_without_a_matrix_is_read_as_srgb(raw, monkeypatch):
+    path, init = raw(0), FakeRaw.__init__
+
+    def unknown(self, p):
+        init(self, p)
+        self.rgb_xyz_matrix = np.zeros((4, 3))
+    monkeypatch.setattr(FakeRaw, "__init__", unknown)
+    rgb, *_, matrix = imageio.load_camera(path)
+    assert matrix is None
+    np.testing.assert_array_equal(rgb, imageio.load_linear(path)[0])
+
+
+def test_colours_that_lie_right_are_not_touched_and_few_stars_say_nothing(save):
+    s = PhotoStack()
+    s.add(0, save(0))
+    assert not s._photos[0].colour.any()
+    np.testing.assert_array_equal(s.linear(), combine._LINEAR[picture()])
+    assert combine._colour_shift(picture(), STARS[:5] % (W, H), 2.0) is None
+
+
+def test_lining_up_does_not_blur_the_stars(save):
+    truth = combine._LINEAR[picture(noise=0.0)][..., 0]
+    s = stacked([save(0, noise=0.5)] + [save(n, seed=n, noise=0.5, dx=n + 0.5, dy=0.5) for n in (1, 2, 3)])
+    s.choose(0, False)
+    light = s.linear()[..., 0]
+    peaks = (truth == ndi.maximum_filter(truth, 9)) & (truth > 0.15) & (truth < 0.6)
+    peaks[:20], peaks[-20:], peaks[:, :20], peaks[:, -20:] = False, False, False, False
+    assert peaks.sum() > 20 and np.median(light[peaks] / truth[peaks]) > 0.95          # 0.85 when read linearly
+
+
+def night(house=True, noise=4e-4, extra=0.0):
+    """Linear light: a coloured, uneven sky with stars, and a lit house and a tree in front of it."""
+    rng = np.random.default_rng(5)
+    v, u = np.mgrid[-1:1:H * 1j, -1:1:W * 1j]
+    sky = 0.03 * np.exp(-0.8 * u + 0.2 * v - 0.4 * (u * u + v * v))
+    light = np.stack([sky * np.exp(k * u) * f for k, f in ((-0.3, 0.8), (0.0, 1.0), (0.3, 1.5))], axis=2)
+    stars = combine._LINEAR[picture(sky=0.0, noise=0.0, stars=STARS[:300], flux=FLUX[:300])]
+    light = light + stars * (1.0, 0.8, 0.6) + np.asarray(extra)
+    light += rng.normal(0, noise, light.shape)
+    front = np.zeros((H, W), bool)
+    if house:
+        front[:300, :500] = front[650:, 700:1200] = True
+        light[:300, :500] = (0.6, 0.3, 0.1)
+        light[:300, :500] *= rng.uniform(0.6, 1.0, (300, 500, 1))
+        light[650:, 700:1200] = rng.uniform(0, 1, (350, 500, 1)) * (0.2, 0.05, 0.01)
+    return light.astype(np.float32), front
+
+
+@pytest.mark.parametrize("house", [False, True])
+def test_the_sky_of_the_picture_is_an_even_neutral_gray(house):
+    light, front = night(house)
+    before, shown = light.copy(), combine.stretch(light)
+    np.testing.assert_array_equal(light, before)                       # the measurements stay as they are
+    front = ndi.binary_dilation(front, iterations=30)
+    seen = [np.median(shown[y:y + 100, x:x + 100], axis=(0, 1)) for y in range(0, H, 100) for x in range(0, W, 100)
+            if not front[y:y + 100, x:x + 100].any()]
+    assert len(seen) > 60
+    assert np.ptp(seen, axis=1).max() <= 2                             # no colour
+    assert np.ptp(np.mean(seen, axis=1)) <= 10 and 25 <= np.min(seen) and np.max(seen) <= 45
+    assert (shown[~front] == 0).mean() < 1e-3                          # not cut off at black
+
+
+def test_noise_has_no_colour_and_stars_keep_theirs():
+    light, front = night(False)
+    shown = combine.stretch(light).astype(float)
+    dark = ndi.maximum_filter(combine._LINEAR[picture(sky=0.0, noise=0.0, stars=STARS[:300], flux=FLUX[:300])][..., 0], 25) < 1e-4
+    chroma = np.ptp(shown, axis=2)[dark]
+    assert np.percentile(chroma, 99) <= 6
+    star = combine._LINEAR[picture(sky=0.0, noise=0.0, stars=STARS[:300], flux=FLUX[:300])][..., 0]
+    mid = (star > 0.03) & (star < 0.15)
+    red, green, blue = np.median(shown[mid], axis=0)
+    assert red > green + 5 > blue + 10
+
+
+def test_a_star_seen_by_green_pixels_only_is_not_green_but_a_comet_is():
+    v, u = np.mgrid[:H, :W]
+    light, _ = night(False)
+    light += (0.1 * np.exp(-((u - 300) ** 2 + (v - 700) ** 2) / 2 / 0.7 ** 2))[..., None].astype(np.float32) * np.float32([0.1, 1, 0.1])
+    light += (0.02 * np.exp(-((u - 900) ** 2 + (v - 500) ** 2) / 2 / 20.0 ** 2))[..., None].astype(np.float32) * np.float32([0.3, 1, 0.3])
+    shown = combine.stretch(light).astype(int)
+    star, comet = shown[700, 300], shown[500, 915]
+    assert star.min() > 120 and star[1] <= star[[0, 2]].mean() + 4
+    assert comet[1] > comet[[0, 2]].max() + 40
+
+
+def test_no_dark_ring_around_a_bright_star(raw):
+    v, u = np.mgrid[:H, :W]
+    light = linear16(picture(noise=0.0, eight_bit=False)) / 65535
+    light[480:521, 730:771] = light[480, 730]
+    light += 0.8 * ((abs(u - 750) <= 1) & (abs(v - 500) <= 1))[..., None]                    # as sharp as pixels allow
+    s = stacked([raw(n, (np.clip(ndi.shift(light, (0, n, 0), order=0), 0, 1) * 65535).astype(np.uint16)) for n in range(2)])
+    s._photos[1].coef = s._photos[1].coef + np.eye(len(s._photos[1].coef), 2) * 0.5          # read between the pixels
+    warped, _ = s._warp(s._photos[1], s._read(s._photos[1])[0])
+    around = warped[490:511, 740:761, 1]
+    assert around.max() > 0.7 and around.min() > 0.9 * light[480, 730, 1]
+
+
+def test_star_cores_and_faint_light_are_both_in_the_picture():
+    v, u = np.mgrid[:H, :W]
+    faint = 0.0016 * np.exp(-((u - 1000) ** 2 + (v - 500) ** 2) / 2 / 60.0 ** 2)              # 4 x the noise of a pixel
+    light, _ = night(False, extra=faint[..., None] * (1.0, 0.7, 0.8))
+    for x, top in ((300, 0.2), (400, 0.4), (500, 0.8)):                                    # three cores of other brightness
+        light += top * np.exp(-((u - x) ** 2 + (v - 700) ** 2) / 2 / 3.0 ** 2)[..., None].astype(np.float32)
+    gray = combine.stretch(light).mean(axis=2)
+    cores = [gray[700, x] for x in (300, 400, 500)]
+    assert cores[0] + 5 < cores[1] and cores[1] + 5 < cores[2]
+    around = np.median(gray[450:550, 950:1050]) - np.median(gray[150:250, 950:1050])
+    assert around >= 8
+
+
+def test_a_band_as_wide_as_the_milky_way_stays():
+    v, u = np.mgrid[-1:1:H * 1j, -1:1:W * 1j]
+    band = 0.004 * np.exp(-((u + v * 0.5) / 0.15) ** 2 / 2)
+    glows, _ = combine._sky_glow(night(False, extra=band[..., None])[0], np.zeros((H, W), bool))
+    without, _ = combine._sky_glow(night(False)[0], np.zeros((H, W), bool))
+    taken = glows[1](slice(0, H)) - without[1](slice(0, H))
+    middle = band > 0.0038
+    assert taken[middle].mean() < 0.4 * band[middle].mean()
+
+
+def test_the_file_with_linear_light_keeps_the_glow_and_says_so(save, tmp_path):
+    s = stacked([save(n, seed=n, slope=15) for n in range(2)])
+    path = s.save(tmp_path, "x")[1]
+    data = fits.getdata(path)[1]
+    np.testing.assert_allclose(data, s.linear()[..., 1])
+    assert np.median(data[:, -200:]) > 1.5 * np.median(data[:, :200])
+    assert "glow" in str(fits.getheader(path)["COMMENT"])

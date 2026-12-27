@@ -304,9 +304,36 @@ def load_linear(path: Path, max_edge: int | None = None) -> tuple[np.ndarray, tu
     """A RAW file as (uint16 RGB in linear light, (width, height) of the photo, how much smaller the pixels are): the
     frame of the camera's JPEG, averaged down until the long edge fits ``max_edge``. Raises for a file it cannot read,
     also one that is not completely written."""
+    return _decode(path, max_edge, False)[:3]
+
+
+def load_camera(path: Path, max_edge: int | None = None) -> tuple[np.ndarray, tuple[int, int], int, np.ndarray | None]:
+    """As :func:`load_linear`, but in the camera's own colours, white balanced, and the 3 x 3 matrix that makes linear
+    sRGB of them. Red and blue sit beside green (sensor layout, lens): they must be moved into place before the matrix
+    mixes them. None for the matrix: LibRaw does not know this camera's, the pixels are sRGB already."""
+    return _decode(path, max_edge, True)
+
+
+_XYZ_OF_SRGB = np.array([[0.412453, 0.357580, 0.180423], [0.212671, 0.715160, 0.072169], [0.019334, 0.119193, 0.950227]])
+
+
+def _srgb_matrix(raw) -> np.ndarray | None:
+    """The matrix LibRaw itself would use (its order: the file's own, else its table)."""
+    own = np.asarray(raw.color_matrix, float)[:3, :3]
+    if own[0, 0] > 0.125:
+        return own
+    camera = np.asarray(raw.rgb_xyz_matrix, float)[:3] @ _XYZ_OF_SRGB
+    white = camera.sum(axis=1, keepdims=True)
+    if not (white > 1e-6).all() or abs(np.linalg.det(camera / white)) < 1e-6:
+        return None
+    return np.linalg.inv(camera / white)
+
+
+def _decode(path: Path, max_edge: int | None, camera: bool) -> tuple[np.ndarray, tuple[int, int], int, np.ndarray | None]:
     import rawpy
 
     with rawpy.imread(str(path)) as raw:
+        matrix = _srgb_matrix(raw) if camera else None
         s = raw.sizes
         w, h = _raw_frame(s)
         left, top = (s.iwidth - w) // 2, (s.iheight - h) // 2          # centred, see raw_crop_for
@@ -319,14 +346,15 @@ def load_linear(path: Path, max_edge: int | None = None) -> tuple[np.ndarray, tu
         k = 1 if reduce % 2 or left % 2 or top % 2 else 2              # half size only where it hits the same pixels
         # adjust_maximum_thr=0: LibRaw else scales each photo by its own brightest pixel, up to a third more
         rgb = raw.postprocess(use_camera_wb=True, no_auto_bright=True, output_bps=16, gamma=(1, 1), user_flip=0,
-                              half_size=k == 2, adjust_maximum_thr=0.0)
+                              half_size=k == 2, adjust_maximum_thr=0.0,
+                              **({} if matrix is None else {"output_color": rawpy.ColorSpace.raw}))
     step, nh, nw = reduce // k, h // reduce, w // reduce
     rgb = rgb[top // k:, left // k:][:nh * step, :nw * step]
     if rgb.shape != (nh * step, nw * step, 3):
         raise ValueError(f"unexpected RAW pixels {rgb.shape} for a {w} x {h} photo")
     if step > 1:
         rgb = (rgb.reshape(nh, step, nw, step, 3).mean(axis=(1, 3), dtype=np.float32) + 0.5).astype(np.uint16)
-    return rgb, (w, h), reduce
+    return rgb, (w, h), reduce, matrix
 
 
 def load_rgb_preview(path: Path, width: int = 3000) -> Image.Image:
