@@ -689,3 +689,26 @@ def test_without_memory_for_the_last_pass_the_plain_mean_stays(save, monkeypatch
     switch["on"] = False
     s.finish()
     assert s.note == "" and s._clean is not None
+
+
+def test_a_photo_added_by_a_second_finish_is_in_the_picture_even_when_the_last_pass_fails(save, monkeypatch):
+    paths = [save(n, seed=n) for n in range(6)]
+    reading = failing(monkeypatch, "_read", lambda p: p.path == paths[5])
+    s = stacked(paths)
+    s.finish()
+    assert s.used == 5 and s._clean is not None
+    reading["on"] = False
+    failing(monkeypatch, "_clip", lambda *a: True)
+    s.finish()
+    assert s.used == 6 and "memory" in s.note
+    np.testing.assert_array_equal(s.linear(), stacked(paths).linear())
+
+
+def test_a_last_pass_that_fails_later_keeps_the_picture_that_was_cleaned(save, monkeypatch):
+    s = stacked([save(n, seed=n) for n in range(5)])
+    s.finish()
+    clean = s.linear()
+    failing(monkeypatch, "_clip", lambda *a: True)
+    s.finish()
+    assert s.note == ""
+    np.testing.assert_array_equal(s.linear(), clean)

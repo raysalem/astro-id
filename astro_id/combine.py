@@ -182,8 +182,8 @@ class PhotoStack:
     @staticmethod
     def _failed(p: _Photo, exc: Exception, text: str) -> None:
         """The photo is out. Not for good when only memory was missing: ``choose()`` and ``finish()`` try it again."""
-        log.warning("%s: %s (%s: %s)", p.path.name, text, type(exc).__name__, exc)
         p.short = _no_memory(exc)
+        log.warning("%s: %s (%s: %s)", p.path.name, text, type(exc).__name__, exc, exc_info=None if p.short else exc)
         p.problem, p.usable = (NO_MEMORY, True) if p.short else (text, False)
         p.coef = None
 
@@ -537,6 +537,7 @@ class PhotoStack:
                 np.copyto(self._square, 0, where=none)
                 np.copyto(self._weight, 0, where=none)
             p.added = want
+            self._clean = None                             # it was made from the sum before
             del pixels, square, weight, none               # before the next photo is read
 
     def _share(self, p: _Photo, w: float, rgb: np.ndarray | None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -585,8 +586,9 @@ class PhotoStack:
             self._clip(photos, cancel)
         except Exception as exc:  # noqa: BLE001 - the plain mean is whole
             log.warning("trails are not taken out (%s: %s)", type(exc).__name__, exc)
-            self.note = ("Satellites and planes were not taken out: " +
-                         ("there was not enough memory." if _no_memory(exc) else "a photo could not be read again."))
+            if self._clean is None:                        # else the picture of an earlier pass still holds
+                self.note = ("Satellites and planes were not taken out: " +
+                             ("there was not enough memory." if _no_memory(exc) else "a photo could not be read again."))
 
     def _clip(self, photos: list[_Photo], cancel) -> None:
         total, weight = np.zeros_like(self._sum), np.zeros_like(self._weight)

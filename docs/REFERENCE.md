@@ -517,7 +517,7 @@ Asterisms are defined in `astro_id/core/tagpolicy.py` as lists of Hipparcos ids,
 a camera that does not follow the sky. It writes a `.jpg` to look at and a `.fits` with linear light and sky coordinates,
 never over an existing file, and prints which photos it left out and why (out of focus, blurred by movement, few stars).
 Programs use `astro_id.combine.PhotoStack`: photos go in one at a time, the picture can be shown after each, and a person can
-overrule each verdict. The result is at most 4800 px long; larger photos are halved. Photos are read, never changed.
+overrule each verdict. After `finish()`, `note` says when satellites and planes could not be taken out. The result is at most 4800 px long; larger photos are halved. Photos are read, never changed.
 
 RAW files work too and give real linear light with more depth. In a folder that has both, the JPEGs are used; `--raw` takes
 the RAW files instead (they are also used when there is nothing else). The two kinds are never mixed in one picture. The sky

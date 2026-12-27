@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.3 (not released)
+
+- Photo stack: a photo that is added when the stack is finished a second time is in the picture, also when the last pass
+  fails.
+
 ## 1.1.2 (not released)
 
 - Photo stack: a photo that there was not enough memory for is no longer refused for good. It says so and is tried again
