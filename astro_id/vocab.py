@@ -35,7 +35,7 @@ EXIT_CODES: dict[str, dict[int, str]] = {
     "facet undo": {0: "done (or dry run)", 2: "usage, login or connection error"},
     "facet adopt": {0: "done (or dry run)", 2: "usage, login or connection error"},
     "facet serve": {0: "stopped normally (Ctrl+C, or Facet ended)", 2: "missing or bad environment / connection error"},
-    "facet install": {0: "manifest written", 2: "Facet data folder not found, uv not found, or a bad --project"},
+    "facet install": {0: "manifest written", 2: "Facet data folder not found; with --supervisor also uv not found or a bad --project"},
     "facet uninstall": {0: "manifest removed (or there was none)", 2: "Facet data folder not found"},
 }
 ARGPARSE_EXIT = "Every subcommand also exits 2 when the command line itself cannot be parsed."

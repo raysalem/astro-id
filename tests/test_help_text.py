@@ -126,11 +126,18 @@ def test_install_prints_older_facet_hint(tmp_path, capsys):
     uv.write_bytes(b"")
     data = tmp_path / "data"
     data.mkdir()
+    # 1.0.1: the default stock manifest has no network key, so no hint; it says how to run with a token instead
     assert cli.main(["facet", "install", "--facet-data", str(data), "--uv", str(uv)]) == 0
+    err = capsys.readouterr().err
+    assert "If Facet refuses" not in err and "add-on token" in err
+    assert sorted(json.loads((data / "addons" / "astro-id" / "addon.json").read_text())) == [
+        "facet_api", "id", "name", "permissions", "version"]
+    assert cli.main(["facet", "install", "--facet-data", str(data), "--uv", str(uv), "--supervisor"]) == 0
     err = capsys.readouterr().err
     assert "If Facet refuses the add-on, run again with --older-facet" in err
     assert "network" in json.loads((data / "addons" / "astro-id" / "addon.json").read_text())
-    assert cli.main(["facet", "install", "--facet-data", str(data), "--uv", str(uv), "--older-facet"]) == 0
+    assert cli.main(["facet", "install", "--facet-data", str(data), "--uv", str(uv), "--supervisor",
+                     "--older-facet"]) == 0
     assert "If Facet refuses" not in capsys.readouterr().err
     assert "network" not in json.loads((data / "addons" / "astro-id" / "addon.json").read_text())
 

@@ -544,10 +544,13 @@ def apply_results(ctx: SyncContext, results: dict[str, dict], extra_tags: dict[s
                   emit: Callable[[dict], None] | None = None, tags: bool = True) -> list[dict]:
     """Write tags + annotations for ``{facet path: frame result}``. Returns one report per photo.
 
-    One MCP session for the whole call. Phase 1 plans every photo against a fresh ``get_photo``; phase 2 removes
-    stale astro-id tags and adds new ones (one call per tag, all its photos); phase 3 stores the annotation payloads
-    (model D: one ``set_annotations_batch`` per 200 photos); phase 4 re-reads each photo and records in the ledger
-    the planned tags that are actually present (a cap race or a refusal never ends up in the ledger)."""
+    One MCP session for the whole call. Phase 1 plans every photo against a fresh ``get_photo`` (and takes back what
+    an interrupted earlier run left as an intent, :meth:`Ledger.pending`); phase 2 removes stale astro-id tags and adds
+    new ones: one call per photo with all its tags (photos with the same tag set share it; 1.0.1, was one call per
+    tag), each add preceded by its intent in the ledger; phase 3 stores the annotation payloads (model D: one
+    ``set_annotations_batch`` per 200 photos), each preceded by its intent; phase 4 re-reads each photo, records in
+    the ledger the planned tags that are actually present (a cap race or a refusal never ends up in the ledger) and
+    settles its intent."""
     ctx.refresh()
     with _job(ctx.client):
         return _apply_results(ctx, results, extra_tags or {}, emit or (lambda ev: None), tags)
@@ -583,6 +586,49 @@ def candidate_tags(result: dict, extra: list[str] | tuple = ()) -> set[str]:
         if n:
             out.add(n)
     return out
+
+
+def _add_tags(client, tags: list[str], paths: list[str], plugin: bool = False) -> None:
+    """Every tag of ``tags`` on every photo of ``paths``: the MCP client's ``add_tags`` (several tags per call),
+    else one ``batch_add_tag`` per tag (the ``/api`` and local sources)."""
+    extra = {"plugin": True} if plugin else {}
+    many = getattr(client, "add_tags", None)
+    if callable(many):
+        many(list(tags), list(paths), **extra)
+        return
+    for t in tags:
+        client.batch_add_tag(t, list(paths), **extra)
+
+
+def _remove_tags(client, tags: list[str], paths: list[str]) -> dict:
+    """Every tag of ``tags`` off every photo of ``paths`` (as :func:`_add_tags`): ``{affected, skipped_foreign}``."""
+    many = getattr(client, "remove_tags", None)
+    if callable(many):
+        return many(list(tags), list(paths)) or {}
+    out = {"affected": 0, "skipped_foreign": 0}
+    for t in tags:
+        d = client.batch_remove_tag(t, list(paths)) or {}
+        out["affected"] += int(d.get("affected") or 0)
+        out["skipped_foreign"] += int(d.get("skipped_foreign") or 0)
+    return out
+
+
+def _by_tag_set(plans: dict[str, dict], key) -> list[tuple[list[str], list[str]]]:
+    """``[(tags, paths)]``: the photos grouped by the exact tag set ``key(plan)`` gives (empty sets left out), so
+    each group is one write. Sorted, so the calls come in a stable order."""
+    groups: dict[tuple, list[str]] = {}
+    for path, p in plans.items():
+        ts = tuple(sorted(set(key(p))))
+        if ts:
+            groups.setdefault(ts, []).append(path)
+    return [(list(ts), paths) for ts, paths in sorted(groups.items())]
+
+
+def _pending_tags(ctx, path: str, present: set[str]) -> set[str]:
+    """Tags an interrupted run meant to add to this photo that Facet now holds: astro-id's (a tag was planned only
+    when the photo did not have it). A pending tag Facet does not hold never landed and is dropped."""
+    pend = ctx.ledger.pending(ctx.library, path) if hasattr(ctx.ledger, "pending") else None
+    return set((pend or {}).get("tags") or []) & present
 
 
 def _ledger_behind(prev: dict | None) -> bool:
@@ -648,8 +694,11 @@ def _apply_results(ctx, results, extra_tags, emit, tags) -> list[dict]:
         probed = _probe_own_rows(ctx, looked)
     for path, it in looked.items():
         photo, prev, fr = it["photo"], it["prev"], it["result"]
-        ledger_tags = set(prev["tags"]) if prev else set()
         present = manual_tags(photo)
+        recovered = _pending_tags(ctx, path, present) - (set(prev["tags"]) if prev else set())
+        if recovered:
+            log.info("%s: took back tags an interrupted save wrote: %s", path, sorted(recovered))
+        ledger_tags = (set(prev["tags"]) if prev else set()) | recovered
         mine = set(ledger_tags)
         # B-P11: rows Facet itself says astro-id wrote are astro-id's even when the ledger lost them (an earlier
         # save that took them for the user's recorded tags=[], a ledger from another machine or version).
@@ -676,6 +725,8 @@ def _apply_results(ctx, results, extra_tags, emit, tags) -> list[dict]:
                 plan["unknown_owner"] = sorted((present - mine) & it["candidates"])
         if adopted:
             plan["adopted"] = adopted
+        if recovered:
+            plan["recovered"] = sorted(recovered)
         if probed.get(path):
             plan["probed"] = probed[path]
             plan["migrated"] = sorted(set(plan.get("migrated") or []) | set(probed[path]))
@@ -708,29 +759,26 @@ def _write_all(ctx, plans, ann, info) -> None:
         for path, p in plans.items():
             ann[path] = write_annotation(ctx, path, p["result"], p["prev"], None, info[path])
         return
-    by_tag: dict[str, list[str]] = {}
-    for path, p in plans.items():
-        for t in p["plan"]["remove"]:
-            by_tag.setdefault(t, []).append(path)
-    for t, paths in sorted(by_tag.items()):
-        done = ctx.client.batch_remove_tag(t, paths) or {}
+    # 1.0.1: one call per photo with all its tags (photos with the same set share one), not one call per tag: a
+    # stock Facet allows 30 writes a minute per add-on token, and per tag 5 photos took 149 s.
+    for tags, paths in _by_tag_set(plans, lambda p: p["plan"]["remove"]):
+        done = _remove_tags(ctx.client, tags, paths)
         if done.get("skipped_foreign"):
-            log.warning("%r: Facet left %d row(s) another writer owns", t, done["skipped_foreign"])
-    by_tag = {}
-    for path, p in plans.items():
-        for t in p["plan"]["add"]:
-            by_tag.setdefault(t, []).append(path)
-    for t, paths in sorted(by_tag.items()):
-        if ctx.model_d:
-            ctx.client.batch_add_tag(t, paths, plugin=True)
-        else:
-            ctx.client.batch_add_tag(t, paths)
+            log.warning("%s: Facet left %d row(s) another writer owns", tags, done["skipped_foreign"])
+    for tags, paths in _by_tag_set(plans, lambda p: p["plan"]["add"]):
+        # the intent is on disk before Facet can hold a tag the ledger does not know about (an interrupted run)
+        if hasattr(ctx.ledger, "intend"):
+            ctx.ledger.intend(ctx.library, paths, tags)
+        _add_tags(ctx.client, tags, paths, plugin=ctx.model_d)
     # Annotations: single writes now; on model D the stores are collected for set_annotations_batch.
     batch: dict | None = {} if ctx.annotations_batch else None
     pending: dict[str, tuple] = {}
     for path, p in plans.items():
         try:
-            what, h, via = write_annotation(ctx, path, p["result"], p["prev"], batch, info[path])
+            if ctx.mode == "api" and hasattr(ctx.ledger, "intend"):
+                ctx.ledger.intend(ctx.library, [path], annotation=True)
+            what, h, via = write_annotation(ctx, path, p["result"], _ann_prev(ctx, path, p["prev"]), batch,
+                                            info[path])
             if what == "pending":
                 pending[path] = (h, via)      # becomes "stored" only when its chunk is stored
             else:
@@ -759,12 +807,22 @@ def _write_all(ctx, plans, ann, info) -> None:
                 log.error("%s: annotation not stored: %s", path, ann[path][0])
 
 
+def _ann_prev(ctx, path: str, prev: dict | None) -> dict | None:
+    """The ledger row the annotation step compares with. An interrupted run may have stored sky labels it never
+    recorded (its intent says so): the step then treats them as there, so a frame that no longer solves deletes
+    them and a solved one writes its labels again."""
+    pend = ctx.ledger.pending(ctx.library, path) if hasattr(ctx.ledger, "pending") else None
+    if not (pend or {}).get("annotation") or (prev or {}).get("payload_hash"):
+        return prev
+    return {**(prev or {}), "payload_hash": "interrupted", "annotation_via": ctx.mode}
+
+
 def _record_photo(ctx, tags, path, p, annotation, info) -> dict:
     plan, prev, fr = p["plan"], p["prev"], p["result"]
     rep = {"path": path, "status": "solved" if fr.get("solved") else "failed", "add": plan["add"],
            "remove": plan["remove"], "kept": plan["keep"], "skipped": plan["skipped"],
            "dropped": plan["dropped"], "dry_run": ctx.dry_run}
-    for k in ("migrated", "adopted", "unknown_owner"):
+    for k in ("migrated", "adopted", "unknown_owner", "recovered"):
         if plan.get(k):
             rep[k] = plan[k]
     if ctx.model_d:
@@ -806,6 +864,10 @@ def _record_photo(ctx, tags, path, p, annotation, info) -> dict:
     kind = (prev or {}).get("tag_kind") if not tags else (TAG_KIND_PLUGIN if ctx.model_d else None)
     ctx.ledger.record(ctx.library, path, tags=owned, payload_hash=h, annotation_via=via,
                       status=rep["status"], facet_version=ctx.version, tag_kind=kind, legacy_tags=legacy)
+    # the labels' intent stays while their write did not finish (an error): the next save or undo checks them
+    ann_done = not str(rep["annotation"]).startswith(("error", "not written"))
+    if hasattr(ctx.ledger, "settle"):
+        ctx.ledger.settle(ctx.library, path, keep_annotation=not ann_done)
     return rep
 
 
@@ -878,12 +940,18 @@ def _undo_plan(ctx: SyncContext, row: dict) -> dict:
         return {"path": path, "error": "not in Facet (or not visible)"}
     present = manual_tags(photo)
     legacy = set(row.get("legacy_tags") or []) & present
-    mine = set(row["tags"]) & present
+    # 1.0.1: plus what an interrupted save wrote before it could record it (its intent); never a tag the photo
+    # had before that save (it was planned only when absent), so a tag the user typed stays
+    pend = ctx.ledger.pending(ctx.library, path) if hasattr(ctx.ledger, "pending") else None
+    mine = (set(row["tags"]) | set((pend or {}).get("tags") or [])) & present
     if ctx.model_d:
         mine |= _adopt(photo) & present
     mine -= legacy
     names = 0
     labels = recorded = bool(row.get("payload_hash") and row.get("annotation_via"))
+    if not labels and (pend or {}).get("annotation") and ctx.mode == "api":
+        held = labels_held(ctx, path)      # an interrupted save may have stored them: astro-id's own source
+        labels = True if held is None else held
     if _own_store(ctx):
         # GitHub #32: a local folder's sidecar is astro-id's own file (ANNOTATIONS.md "Local sidecar"): every tag
         # and label in it is astro-id's, whichever run (another ledger, computer or version) wrote it. The ledger
@@ -902,7 +970,7 @@ def _undo_plan(ctx: SyncContext, row: dict) -> dict:
             if exc.status != 404:
                 log.warning("%s: could not read its sky labels: %s", path, exc)
     route = ctx.mode in ("api", "legacy-db")
-    return {"path": path, "row": row,
+    return {"path": path, "row": row, "pending": sorted(set((pend or {}).get("tags") or [])),
             "status_tags": sorted(t for t in mine if t in STATUS_TAGS),
             "object_tags": sorted(t for t in mine if t not in STATUS_TAGS),
             "names": names if (labels and route) else 0,
@@ -927,6 +995,11 @@ def _undo(ctx: SyncContext, paths, dry_run: bool) -> dict:
         known = {r["path"] for r in rows}
         rows += [{"path": p, "tags": [], "payload_hash": None, "annotation_via": None, "unrecorded": True}
                  for p in dict.fromkeys(paths) if p not in known]
+    if hasattr(ctx.ledger, "pending_paths"):
+        # 1.0.1: a photo an interrupted save wrote to before its first record: only its intent knows
+        known = {r["path"] for r in rows}
+        rows += [{"path": p, "tags": [], "payload_hash": None, "annotation_via": None, "intent_only": True}
+                 for p in ctx.ledger.pending_paths(ctx.library) if p not in known and (want is None or p in want)]
     plans: dict[str, dict] = {}
     errors: list[dict] = []
     for row in rows:
@@ -935,7 +1008,11 @@ def _undo(ctx: SyncContext, paths, dry_run: bool) -> dict:
         except FacetError as exc:
             p = {"path": row["path"], "error": f"could not read the photo: {exc}"}
         if p.get("error"):
-            if not row.get("unrecorded"):      # a photo never recorded that cannot be read: nothing to undo there
+            if row.get("intent_only") and p["error"].startswith("not in Facet"):
+                # an intent for a photo Facet no longer holds: nothing of astro-id's is left there to remove
+                if not dry_run:
+                    ctx.ledger.forget(ctx.library, row["path"])
+            elif not row.get("unrecorded"):    # a photo never recorded that cannot be read: nothing to undo there
                 errors.append(p)
         else:
             plans[row["path"]] = p
@@ -983,19 +1060,16 @@ def _undo(ctx: SyncContext, paths, dry_run: bool) -> dict:
 
 
 def _undo_write(ctx, plans, failed_tags, labels_ok) -> None:
-    by_tag: dict[str, list[str]] = {}
-    for path, p in plans.items():
-        for t in p["status_tags"] + p["object_tags"]:
-            by_tag.setdefault(t, []).append(path)
-    for t, ps in sorted(by_tag.items()):
+    # 1.0.1: one remove_tags per photo with all its tags (photos with the same set share one), not one per tag
+    for tags, ps in _by_tag_set(plans, lambda p: p["status_tags"] + p["object_tags"]):
         try:
-            done = ctx.client.batch_remove_tag(t, ps) or {}
+            done = _remove_tags(ctx.client, tags, ps)
             if done.get("skipped_foreign"):
-                log.warning("undo %r: Facet left %d row(s) another writer owns", t, done["skipped_foreign"])
-        except Exception as exc:       # the next tag still goes; the ledger keeps this one listed
-            log.error("undo %r: not removed: %s", t, exc)
+                log.warning("undo %s: Facet left %d row(s) another writer owns", tags, done["skipped_foreign"])
+        except Exception as exc:       # the next group still goes; the ledger keeps these listed
+            log.error("undo %s: not removed: %s", tags, exc)
             for pp in ps:
-                failed_tags.setdefault(pp, set()).add(t)
+                failed_tags.setdefault(pp, set()).update(tags)
     for path, p in plans.items():
         if not p["sky_labels"]:
             continue
@@ -1014,6 +1088,7 @@ def _undo_record(ctx, p: dict, failed: set, labels_ok: dict) -> None:
     """Re-read one photo and make its ledger row say exactly what of astro-id's is still there."""
     row, path = p["row"], p["path"]
     tried = set(p["status_tags"]) | set(p["object_tags"])
+    known = sorted(set(row["tags"]) | set(p.get("pending") or []))
     gone_labels = (p["sky_labels"] and labels_ok.get(path, False)) or p.get("labels_gone")
     h, via = (None, None) if gone_labels else (row.get("payload_hash"), row.get("annotation_via"))
     try:
@@ -1023,9 +1098,10 @@ def _undo_record(ctx, p: dict, failed: set, labels_ok: dict) -> None:
         after = None
     if after is None:
         # unknown: keep listing every tag (the next undo intersects with what Facet holds), drop removed labels
-        ctx.ledger.record(ctx.library, path, tags=row["tags"], payload_hash=h, annotation_via=via,
+        ctx.ledger.record(ctx.library, path, tags=known, payload_hash=h, annotation_via=via,
                           status=row.get("status"), facet_version=row.get("facet_version"),
                           tag_kind=row.get("tag_kind"))
+        _settle(ctx, path, p, labels_ok)
         return
     present = manual_tags(after)
     left = {t for t in tried if t in present}
@@ -1036,10 +1112,20 @@ def _undo_record(ctx, p: dict, failed: set, labels_ok: dict) -> None:
         # nothing of astro-id's is left. Rows the user owns (legacy, foreign) are theirs now: reported by this undo,
         # not tracked any more (the photo is "not saved by Astro" again, as before its first save).
         ctx.ledger.forget(ctx.library, path)
+        if p["sky_labels"] and not labels_ok.get(path) and hasattr(ctx.ledger, "intend"):
+            ctx.ledger.intend(ctx.library, [path], annotation=True)   # labels an interrupted save stored: try again
         return
     legacy = sorted((set(row.get("legacy_tags") or []) & present) | (foreign if ctx.model_d else set()))
     ctx.ledger.record(ctx.library, path, tags=still, payload_hash=h, annotation_via=via, status=row.get("status"),
                       facet_version=row.get("facet_version"), tag_kind=row.get("tag_kind"), legacy_tags=legacy)
+    _settle(ctx, path, p, labels_ok)
+
+
+def _settle(ctx, path: str, p: dict, labels_ok: dict) -> None:
+    """The undo recorded the photo: its intent's tags are in the row now; a sky-labels intent stays only when their
+    removal failed (the next undo tries again)."""
+    if hasattr(ctx.ledger, "settle"):
+        ctx.ledger.settle(ctx.library, path, keep_annotation=bool(p["sky_labels"] and not labels_ok.get(path)))
 
 
 # ------------------------------------------------------------- selection ---

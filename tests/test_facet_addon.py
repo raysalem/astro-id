@@ -114,7 +114,13 @@ def test_install_writes_only_the_manifest(tmp_path, monkeypatch):
     uv = _fake_uv(tmp_path)
     monkeypatch.setenv("UV", str(uv))
     before = _tree(data)
-    target, doc = I.install(str(data))
+    # 1.0.1: the default is a stock Facet's manifest (master with #714): exactly these five keys
+    target, stock = I.install(str(data))
+    assert list(stock) == ["id", "name", "version", "facet_api", "permissions"] == list(I.STOCK_KEYS)
+    assert stock["permissions"] == ["photos.read", "tags.write", "annotations.write", "gps.write"]
+    assert json.loads(target.read_text(encoding="utf-8")) == stock
+    # --supervisor (a Facet build with the add-on supervisor, Facet #505): what it needs to start the panel
+    target, doc = I.install(str(data), supervisor=True)
     assert target == data.resolve() / "addons" / "astro-id" / "addon.json"
     assert _tree(data) - before == {"addons", "addons/astro-id", "addons/astro-id/addon.json"}
     assert (data / "scoring_config.json").read_text() == "{}"        # Facet's config is never touched
@@ -134,7 +140,7 @@ def test_install_writes_only_the_manifest(tmp_path, monkeypatch):
     # model D: the hosts the backend calls; no `features` (astro-id adapts to what `status` reports)
     assert "epqs.nationalmap.gov" not in doc["network"] and "nova.astrometry.net" in doc["network"]  # B-P24
     assert "features" not in doc
-    assert "network" not in I.manifest(uv, REPO, older_facet=True)        # an older Facet refuses unknown keys
+    assert "network" not in I.manifest(uv, REPO, older_facet=True, supervisor=True)   # an older Facet refuses unknown keys
     # idempotent re-install, then uninstall removes the manifest and its folder only
     I.install(str(data))
     assert _tree(data) - before == {"addons", "addons/astro-id", "addons/astro-id/addon.json"}
@@ -150,8 +156,9 @@ def test_install_refuses_missing_data_dir_and_uv(tmp_path, monkeypatch):
     (tmp_path / "d").mkdir()
     monkeypatch.setenv("UV", str(tmp_path / "missing-uv.exe"))
     with pytest.raises(ValueError, match="uv not found"):
-        I.install(str(tmp_path / "d"))
+        I.install(str(tmp_path / "d"), supervisor=True)       # only the supervisor manifest names uv
     assert not (tmp_path / "d" / "addons").exists()
+    assert "start" not in I.install(str(tmp_path / "d"))[1]   # the stock one needs no uv
 
 
 def test_install_cli(tmp_path, monkeypatch, capsys):

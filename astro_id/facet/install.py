@@ -5,8 +5,12 @@ Spec: PLUGIN_BOUNDARY.md v0.2 §4. ``install`` writes ``<facet data>/addons/astr
 file and the then-empty ``astro-id`` folder. Neither touches Facet's ``scoring_config.json``: the operator switch
 ``addons.enabled`` stays the operator's.
 
-The manifest's ``start.argv`` is absolute: ``argv[0]`` is uv, resolved here (``$UV``, else ``uv`` on PATH, else
-``~/.local/bin/uv``) because Facet does no PATH lookup; ``--project`` is this checkout.
+1.0.1: by default the manifest is a stock Facet's (master with #714): only ``id``, ``name``, ``version``,
+``facet_api`` and ``permissions``. Stock Facet starts nothing (an add-on runs by itself: ``astro-id facet sync`` with
+an add-on token) and lists every other key under ``ignored_keys``. ``--supervisor`` (a Facet build with the add-on
+supervisor, Facet #505, not merged) adds what that supervisor needs to start the Astro panel: ``icon``, ``start``,
+``ui``, ``slots`` and ``network``. Its ``start.argv`` is absolute: ``argv[0]`` is uv, resolved here (``$UV``, else
+``uv`` on PATH, else ``~/.local/bin/uv``) because Facet does no PATH lookup; ``--project`` is this checkout.
 
 ``network`` (model D Facet): the hosts astro-id's backend contacts, shown on Facet's Add-ons page. An older Facet
 (local/addons-annot) refuses a manifest with any key it does not know, so ``--older-facet`` leaves it out.
@@ -75,15 +79,22 @@ def package_version() -> str:
         return "0.0.0"
 
 
-def manifest(uv: Path, project: Path, older_facet: bool = False, capture_write: bool = False) -> dict:
-    doc = {
-        "id": ADDON_ID, "name": "Astro", "version": package_version(), "icon": "star", "facet_api": FACET_API,
-        "start": {"argv": [str(uv), "run", "--project", str(project), "astro-id", "facet", "serve", "--addon"],
-                  "port": "auto", "health": "/health"},
-        "ui": {"path": "/ui/"},
-        "slots": list(SLOTS),
-        "permissions": list(PERMISSIONS) + ([CAPTURE_PERMISSION] if capture_write and not older_facet else []),
-    }
+STOCK_KEYS = ("id", "name", "version", "facet_api", "permissions")   # all a stock Facet manifest takes
+
+
+def manifest(uv: Path | None, project: Path | None, older_facet: bool = False, capture_write: bool = False,
+             supervisor: bool = False) -> dict:
+    """The add-on manifest. Stock (default): :data:`STOCK_KEYS` only. ``supervisor``: plus ``icon``, ``start``,
+    ``ui``, ``slots`` and (unless ``older_facet``) ``network``."""
+    doc = {"id": ADDON_ID, "name": "Astro", "version": package_version(), "facet_api": FACET_API,
+           "permissions": list(PERMISSIONS) + ([CAPTURE_PERMISSION] if capture_write and not older_facet else [])}
+    if not supervisor:
+        return doc
+    doc["icon"] = "star"
+    doc["start"] = {"argv": [str(uv), "run", "--project", str(project), "astro-id", "facet", "serve", "--addon"],
+                    "port": "auto", "health": "/health"}
+    doc["ui"] = {"path": "/ui/"}
+    doc["slots"] = list(SLOTS)
     if not older_facet:
         doc["network"] = list(NETWORK)
     return doc
@@ -97,12 +108,15 @@ def _data_dir(facet_data: str) -> Path:
 
 
 def install(facet_data: str, uv: str | None = None, project: str | None = None,
-            older_facet: bool = False, capture_write: bool = False) -> tuple[Path, dict]:
+            older_facet: bool = False, capture_write: bool = False, supervisor: bool = False) -> tuple[Path, dict]:
     data = _data_dir(facet_data)
-    proj = Path(project).expanduser().resolve() if project else project_dir()
-    if not (proj / "pyproject.toml").is_file():
-        raise ValueError(f"not an astro-id checkout (no pyproject.toml): {proj}")
-    doc = manifest(resolve_uv(uv), proj, older_facet, capture_write)
+    if supervisor:
+        proj = Path(project).expanduser().resolve() if project else project_dir()
+        if not (proj / "pyproject.toml").is_file():
+            raise ValueError(f"not an astro-id checkout (no pyproject.toml): {proj}")
+        doc = manifest(resolve_uv(uv), proj, older_facet, capture_write, supervisor=True)
+    else:
+        doc = manifest(None, None, older_facet, capture_write)
     folder = data / "addons" / ADDON_ID
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / MANIFEST
@@ -129,11 +143,15 @@ def uninstall(facet_data: str) -> tuple[Path, bool]:
 def run(args) -> int:
     if args.facet_cmd == "install":
         target, doc = install(args.facet_data, getattr(args, "uv", None), getattr(args, "project", None),
-                              bool(getattr(args, "older_facet", False)), bool(getattr(args, "capture_write", False)))
+                              bool(getattr(args, "older_facet", False)), bool(getattr(args, "capture_write", False)),
+                              bool(getattr(args, "supervisor", False)))
         print(f"wrote {target}")
         print(json.dumps(doc, indent=2))
         print("Facet lists the add-on after a restart or a config reload, once addons.enabled is true in its "
               "scoring_config.json.", file=sys.stderr)
+        if "start" not in doc:
+            print("Then mint an add-on token for astro-id on Facet's Add-ons page and run astro-id facet sync with "
+                  "FACET_TOKEN set to it.", file=sys.stderr)
         if "network" in doc:   # the Facet version is not knowable offline: say what to do if it refuses the key
             print(OLDER_FACET_HINT, file=sys.stderr)
         return 0

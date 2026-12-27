@@ -321,7 +321,11 @@ uv run astro-id facet undo --path-prefix "D:\Photos\2026\trip\astro"            
 - **Ledger:** `%LOCALAPPDATA%\astro-id\facet-ledger.sqlite` (Windows) or `$XDG_DATA_HOME/astro-id/` records per
   Facet URL and photo the tags astro-id added, the annotation hash and the Facet version. A re-run removes only
   those tags; a tag someone else put on the photo is never claimed or removed. Re-running on unchanged results
-  writes nothing.
+  writes nothing. Before each tag and sky-label write the ledger notes what is about to be written (1.0.1), so a
+  save stopped half way is taken back by the next save or `facet undo`; a tag you typed is never in that note.
+- **With an add-on token on stock Facet (master with #714, 1.0.1):** tags go one call per photo (at most 10 tags
+  per call), a folder's location through `set_location` (a dry run, then the real run), and Facet's limit of 30
+  writes a minute per token is waited out, so a long save slows down and loses nothing.
 - **When the ledger is behind** (no record, a record from an older version or another machine): a save first takes
   back the rows astro-id wrote, so a save at a new confidence converges to exactly the object tags at that cut. A
   Facet whose `get_photo` says who wrote each tag (`manual_tag_sources`) has those rows adopted; on model D the plain
@@ -369,11 +373,14 @@ cd <path to astro-id>
 uv run astro-id facet install --facet-data /path/to/facet/data
 ```
 
-`--older-facet` leaves the manifest's `network` key out, for an older Facet that refuses keys it does not know.
-This writes `<facet data>\addons\astro-id\addon.json` and nothing else. The manifest holds the absolute path of
-`uv` (from `$env:UV`, else `uv` on PATH; `--uv` overrides) and of this checkout (`--project` overrides), so Facet
-can start `uv run --project <checkout> astro-id facet serve --addon` without a PATH lookup. Re-run it after moving
-the checkout or uv. Then, in Facet's `scoring_config.json`, the operator switch `"addons": {"enabled": true}` must
+This writes `<facet data>\addons\astro-id\addon.json` and nothing else. By default (1.0.1) it is the stock Facet
+manifest: `id`, `name`, `version`, `facet_api` and `permissions` only (stock Facet master with #714 starts nothing:
+mint an add-on token for astro-id on its Add-ons page and run `astro-id facet sync` with `FACET_URL` and
+`FACET_TOKEN`). `--supervisor` is for a Facet build with the add-on supervisor (Facet #505): the manifest then also
+holds the absolute path of `uv` (from `$env:UV`, else `uv` on PATH; `--uv` overrides) and of this checkout
+(`--project` overrides), so Facet can start `uv run --project <checkout> astro-id facet serve --addon` without a
+PATH lookup (re-run it after moving the checkout or uv), plus `icon`, `ui`, `slots` and `network`;
+`--older-facet` then leaves `network` out, for an older Facet that refuses keys it does not know. Then, in Facet's `scoring_config.json`, the operator switch `"addons": {"enabled": true}` must
 be on (Facet's setting, off by default; astro-id never edits Facet's config). Facet lists "Astro" on its Add-ons
 page after a restart or a config reload.
 

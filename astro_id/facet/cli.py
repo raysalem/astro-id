@@ -78,13 +78,18 @@ def add_parser(sub) -> None:
 
     i = fs.add_parser("install", help="write <facet data>/addons/astro-id/addon.json (the Facet add-on manifest) "
                                       "and nothing else", formatter_class=argparse.RawDescriptionHelpFormatter,
-                      epilog="If Facet refuses the add-on, run again with --older-facet.\n\n" + exit_epilog("facet install"))
+                      epilog="With --supervisor: if Facet refuses the add-on, run again with --older-facet.\n\n"
+                             + exit_epilog("facet install"))
     i.add_argument("--facet-data", required=True, help="Facet's data folder (holds scoring_config.json)")
     i.add_argument("--uv", help="uv executable for the manifest (default $UV, else uv on PATH)")
     i.add_argument("--project", help="astro-id checkout for `uv run --project` (default: this one)")
+    i.add_argument("--supervisor", action="store_true",
+                   help="for a Facet build with the add-on supervisor (Facet #505): also write icon, start, ui, slots and "
+                        "network, so Facet starts the Astro panel. Default: the stock manifest (id, name, version, "
+                        "facet_api, permissions)")
     i.add_argument("--older-facet", action="store_true",
-                   help="leave out the manifest's `network` key (a Facet before the model D add-on contract refuses "
-                        "keys it does not know)")
+                   help="with --supervisor: leave out the manifest's `network` key (a Facet before the model D add-on "
+                        "contract refuses keys it does not know)")
     i.add_argument("--capture-write", action="store_true",
                    help="also ask for capture.write (Facet PLUGIN_BOUNDARY v0.6.12): \"Set for this photo\" then writes the "
                         "photo's time and position to Facet; an older Facet refuses a permission it does not know")
@@ -164,17 +169,26 @@ def run(args) -> int:
                                                    client.server_version(), args.dry_run)))
                 return 0
             if args.facet_cmd == "undo":
-                from .sync import remove_all
+                # 1.0.1: the panel's undo (sync.undo): one remove_tags per photo, the ledger's intents reconciled
+                # (an interrupted save), sky labels removed; was remove_all (one call per tag per photo)
+                from .sync import undo
 
                 ctx = _ctx(args, client, ledger, args.dry_run)
                 paths = None
                 if args.path_prefix:
                     pre = args.path_prefix.replace("\\", "/").rstrip("/").lower() + "/"
-                    paths = [r["path"] for r in ledger.rows(ctx.library) if r["path"].replace("\\", "/").lower().startswith(pre)]
-                for r in remove_all(ctx, paths):
-                    print(json.dumps(r))
-                ctx.close()
-                return 0
+                    known = [r["path"] for r in ledger.rows(ctx.library)] + ledger.pending_paths(ctx.library)
+                    paths = [p for p in dict.fromkeys(known) if p.replace("\\", "/").lower().startswith(pre)]
+                try:
+                    done = undo(ctx, paths, dry_run=args.dry_run)
+                finally:
+                    ctx.close()
+                for r in done["reports"]:
+                    # "remove": the tags removed (as before 1.0.1), "annotation": the sky labels
+                    print(json.dumps({**r, "remove": r.get("status_tags", []) + r.get("object_tags", []),
+                                      "annotation": "deleted" if r.get("sky_labels") else "none"}))
+                print(json.dumps({k: v for k, v in done.items() if k != "reports"}))
+                return 0           # per-photo errors are in the reports and the last line ("errors")
             return cmd_sync(args, client, ledger)
     except (FacetError, ValueError) as exc:
         log.error("%s", exc)

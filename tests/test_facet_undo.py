@@ -148,26 +148,31 @@ def test_model_d_row_another_writer_owns_is_reported(new_fake, tmp_path):
 def test_partial_failure_leaves_the_ledger_consistent(fake, tmp_path):
     ctx = ctx_for(fake, tmp_path)
     S.apply_results(ctx, {P1: frame(), P2: frame(solved=False)})
-    real = ctx.client.batch_remove_tag
+    # 1.0.1: the MCP client removes a photo's tags in one remove_tags call; the /api client one tag at a time
+    name = "remove_tags" if hasattr(ctx.client, "remove_tags") else "batch_remove_tag"
+    real = getattr(ctx.client, name)
 
-    def flaky(tag, paths):
-        if tag == "plate-solved":
+    def flaky(tags, paths):
+        if "plate-solved" in ([tags] if isinstance(tags, str) else tags):
             raise ConnectionError("Facet restarted")
-        return real(tag, paths)
-    ctx.client.batch_remove_tag = flaky
+        return real(tags, paths)
+    setattr(ctx.client, name, flaky)
     out = S.undo(ctx, [P1, P2])
     # P2's status tag went; P1's did not (the call failed) but its sky labels did
     assert "plate-solve failed" not in fake.photos[P2]["manual_tags"]
     assert "plate-solved" in fake.photos[P1]["manual_tags"] and (P1, "astro-id") not in fake.annotations
-    assert out["not_removed"]["failed"] == 1 and "failed" in out["why"]
+    # every tag of P1's failed call stays listed (one call per photo: on the old contract its object tag too)
+    p1_tags = sorted(t for t in fake.photos[P1]["manual_tags"])
+    assert "plate-solved" in p1_tags
+    assert out["not_removed"]["failed"] == len(p1_tags) and "failed" in out["why"]
     row = ctx.ledger.get(ctx.library, P1)
-    assert row["tags"] == ["plate-solved"] and row["payload_hash"] is None
+    assert row["tags"] == p1_tags and row["payload_hash"] is None
     assert ctx.ledger.get(ctx.library, P2) is None
     # Facet is back: Undo again finishes it, and only it
-    ctx.client.batch_remove_tag = real
+    setattr(ctx.client, name, real)
     again = S.undo(ctx, [P1, P2])
     assert again["status_tags"] == 1 and again["sky_labels"] == 0 and again["photos"] == 1
-    assert "plate-solved" not in fake.photos[P1]["manual_tags"] and ctx.ledger.rows(ctx.library) == []
+    assert fake.photos[P1]["manual_tags"] == [] and ctx.ledger.rows(ctx.library) == []
 
 
 def test_failed_sky_label_removal_stays_recorded(fake, tmp_path):

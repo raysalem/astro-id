@@ -9,6 +9,11 @@ the Facet side says astro-id wrote them. The ledger is that record, kept on the 
   per-object tags of an older Facet, which the next model D save removes) and ``legacy_tags``: plain rows that a
   model D Facet would not let the add-on remove (written through the user/password path, so the user owns them).
 - ``meta``: per Facet URL key/value pairs (the ``--since last`` watermark).
+- ``intents`` (schema 4, 1.0.1): what astro-id is about to write to a photo, committed BEFORE the write: the tags of
+  the next ``add_tags`` call and whether its sky labels are being stored. A run that stops between the write and its
+  ``photos`` record (killed, crashed, Facet gone) leaves the intent behind; the next save or undo reconciles it
+  (:meth:`Ledger.pending`): a pending tag that Facet now holds was written by astro-id (it was planned only because
+  the photo did not have it), one Facet does not hold never landed. Settled (deleted) once the photo is recorded.
 
 Location: ``--ledger`` > ``$ASTRO_ID_LEDGER`` > ``%LOCALAPPDATA%\\astro-id\\facet-ledger.sqlite`` (Windows) or
 ``$XDG_DATA_HOME/astro-id/facet-ledger.sqlite`` (default ``~/.local/share``).
@@ -24,7 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 LEDGER_NAME = "facet-ledger.sqlite"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def data_dir() -> Path:
@@ -86,6 +91,14 @@ class Ledger:
                 value TEXT,
                 PRIMARY KEY (library, key)
             );
+            CREATE TABLE IF NOT EXISTS intents (
+                library TEXT NOT NULL,
+                path TEXT NOT NULL,
+                tags TEXT NOT NULL DEFAULT '[]',
+                annotation INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (library, path)
+            );
             """)
         cols = {r[1] for r in self.conn.execute("PRAGMA table_info(photos)")}
         if "tag_kind" not in cols:            # schema 1 -> 2: every earlier row holds plain manual tags
@@ -144,7 +157,51 @@ class Ledger:
 
     @_locked
     def forget(self, library: str, path: str) -> None:
+        """Drop the photo's record and any intent left for it."""
         self.conn.execute("DELETE FROM photos WHERE library = ? AND path = ?", (library, path))
+        self.conn.execute("DELETE FROM intents WHERE library = ? AND path = ?", (library, path))
+        self.conn.commit()
+
+    # ------------------------------------------------------------- intents ---
+    @_locked
+    def intend(self, library: str, paths: list[str], tags: list[str] | tuple = (), annotation: bool = False) -> None:
+        """Before a write: add ``tags`` (and the sky-labels flag) to the intent of every photo of ``paths``, in one
+        transaction, so the intent is on disk before Facet can hold anything the ledger does not know about."""
+        now = _now()
+        with self.conn:
+            for path in dict.fromkeys(paths):
+                row = self.conn.execute("SELECT tags, annotation FROM intents WHERE library = ? AND path = ?",
+                                        (library, path)).fetchone()
+                old = set(json.loads(row[0] or "[]")) if row else set()
+                ann = bool(row[1]) if row else False
+                self.conn.execute(
+                    "INSERT INTO intents (library, path, tags, annotation, updated_at) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(library, path) DO UPDATE SET tags = excluded.tags, annotation = excluded.annotation, "
+                    "updated_at = excluded.updated_at",
+                    (library, path, json.dumps(sorted(old | set(tags))), int(ann or annotation), now))
+
+    @_locked
+    def pending(self, library: str, path: str) -> dict | None:
+        """The intent a run left for one photo: ``{tags, annotation}``, or None."""
+        row = self.conn.execute("SELECT tags, annotation FROM intents WHERE library = ? AND path = ?",
+                                (library, path)).fetchone()
+        if row is None:
+            return None
+        return {"tags": json.loads(row[0] or "[]"), "annotation": bool(row[1])}
+
+    @_locked
+    def pending_paths(self, library: str) -> list[str]:
+        return [p for (p,) in self.conn.execute("SELECT path FROM intents WHERE library = ? ORDER BY path", (library,))]
+
+    @_locked
+    def settle(self, library: str, path: str, keep_annotation: bool = False) -> None:
+        """The photo's record now says what Facet holds: its intent is done. ``keep_annotation``: the tags are
+        settled but a sky-labels intent stays (their write did not finish)."""
+        if keep_annotation:
+            self.conn.execute("UPDATE intents SET tags = '[]' WHERE library = ? AND path = ?", (library, path))
+            self.conn.execute("DELETE FROM intents WHERE library = ? AND path = ? AND annotation = 0", (library, path))
+        else:
+            self.conn.execute("DELETE FROM intents WHERE library = ? AND path = ?", (library, path))
         self.conn.commit()
 
     @_locked

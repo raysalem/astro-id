@@ -5,8 +5,11 @@ on ``/api`` except for the image bytes (``GET /thumbnail``). The tools it sees a
 
 - ``photos.read``: ``status``, ``search_photos`` (with the ``scan_run`` filter), ``get_photo``, ``filter_options``,
   ``list_albums``;
-- ``tags.write``: ``add_tags``, ``remove_tags`` (Facet records the add-on as ``created_by``);
-- ``gps.write``: ``set_gps``, for a whole folder or album, never one photo (R-LOC);
+- ``tags.write``: ``add_tags``, ``remove_tags``, each with several tags and photos per call (stock Facet: at most
+  :data:`TAGS_PER_CALL` tags; Facet records the add-on as ``created_by``);
+- ``gps.write``: ``set_location`` (stock Facet, #714: filters + ``expected_count``, ``only_missing``, a dry run that
+  hands back a single-use ``confirm``), or ``set_gps`` on an older add-on build; for a whole folder or album, never
+  one photo (R-LOC);
 - ``annotations.write``: ``get_annotations``, ``set_annotations``, ``clear_annotations`` (Facet PR-1; the
   source is always the add-on id), plus ``set_annotations_batch`` on a "model D" Facet.
 
@@ -22,7 +25,9 @@ says which one is on the other end (``model_d``).
 sync and session code does not care which one it holds. Outside a job each call opens one short MCP connection
 (``asyncio.run``). Inside ``with client.job():`` the calling thread keeps ONE session open (on its own event-loop
 thread) for every call it makes, so saving 200 photos is one ``initialize``, not hundreds. A ``rate_limited``
-answer is retried after Facet's ``retry_after_s`` (add-on tokens: 600 reads / 300 writes per minute).
+answer is waited out (Facet's ``retry_after_s``) and retried for up to :data:`RATE_WAIT_BUDGET_S` per call, so a
+long save slows down to Facet's pace and loses nothing (stock Facet: ``write_rate_per_min`` 30, ``rate_per_min``
+120 per token).
 """
 from __future__ import annotations
 
@@ -47,11 +52,13 @@ for _noisy in ("httpx2", "httpx", "mcp", "mcp.client", "mcp.client.streamable_ht
 
 MCP_PATH = "/mcp"
 PAGE_SIZE = 100          # search_photos per_page maximum
-TAG_BATCH = 1000         # add_tags / remove_tags paths per call
+TAG_BATCH = 1000         # add_tags / remove_tags paths per call (Facet BATCH_CAP)
+TAGS_PER_CALL = 10       # add_tags / remove_tags tags per call (stock Facet TAGS_CAP)
 ANN_BATCH = 200          # set_annotations_batch photos per call
 ANN_BATCH_BYTES = 9 * 1024 * 1024   # under Facet's 10 MB per set_annotations_batch call
-RATE_RETRIES = 3
-MAX_RETRY_WAIT_S = 60.0
+RATE_RETRIES = 3          # without a retry_after_s: back off 2, 4, 8 s, then give up
+MAX_RETRY_WAIT_S = 60.0   # one wait at most (Facet's window is one minute)
+RATE_WAIT_BUDGET_S = 600.0   # total waiting per call while Facet keeps answering rate_limited with retry_after_s
 # Every frame of a set (the viewer hides bursts, duplicates ... by default; a solver wants all of them).
 ALL_FRAMES = {"hide_blinks": False, "hide_bursts": False, "hide_duplicates": False, "hide_brackets": False,
               "hide_panoramas": False, "hide_rejected": False}
@@ -201,10 +208,14 @@ class McpFacetClient:
 
     def call(self, tool: str, args: dict | None = None) -> Any:
         """One tool call; its ``data`` on success, :class:`FacetError` on a refusal (status from the error code).
-        ``rate_limited`` is retried after Facet's ``retry_after_s`` (at most :data:`RATE_RETRIES` times)."""
+        ``rate_limited`` is retried after Facet's ``retry_after_s`` until :data:`RATE_WAIT_BUDGET_S` of waiting is
+        spent (a refused call writes nothing on Facet's side, so retrying it is safe); without ``retry_after_s`` it backs
+        off 2, 4, 8 s (:data:`RATE_RETRIES` times)."""
         async def op(c):
             return await c.call_tool(tool, args or {})
-        for attempt in range(RATE_RETRIES + 1):
+        waited = 0.0
+        attempt = 0
+        while True:
             result = self._session(op)
             text = next((b.text for b in reversed(result.content or []) if getattr(b, "type", "") == "text"), "")
             try:
@@ -214,15 +225,18 @@ class McpFacetClient:
             if env.get("ok"):
                 return env.get("data")
             code = env.get("error") or "error"
-            if code == "rate_limited" and attempt < RATE_RETRIES:
-                wait = env.get("retry_after_s")
-                wait = float(wait) if isinstance(wait, (int, float)) and wait > 0 else 2.0 ** (attempt + 1)
-                log.info("%s: rate limited by Facet, retrying in %.0f s", tool, min(wait, MAX_RETRY_WAIT_S))
-                self._sleep(min(wait, MAX_RETRY_WAIT_S))
-                continue
+            if code == "rate_limited":
+                hint = env.get("retry_after_s")
+                told = isinstance(hint, (int, float)) and not isinstance(hint, bool) and hint > 0
+                wait = min(float(hint) if told else 2.0 ** (attempt + 1), MAX_RETRY_WAIT_S)
+                if (told and waited + wait <= RATE_WAIT_BUDGET_S) or (not told and attempt < RATE_RETRIES):
+                    log.info("%s: rate limited by Facet, retrying in %.0f s", tool, wait)
+                    self._sleep(wait)
+                    waited += wait
+                    attempt += 1
+                    continue
             raise FacetError(f"{tool}: {code}: {env.get('message', '')}"[:400], _STATUS.get(code, 502), code=code,
                              issues=env.get("issues"))
-        raise AssertionError("unreachable")
 
     def tools(self) -> set[str]:
         """The tools this token may call (``tools/list``), cached."""
@@ -283,13 +297,25 @@ class McpFacetClient:
         return self._status
 
     def server_version(self) -> str | None:
-        """Facet's version, from the ``status`` tool (``photos.read``)."""
+        """Facet's version: the ``status`` tool's ``server_version``; when that is empty (a stock Facet run from a
+        clone answers ``""``: its MCP status reads only installed package metadata), ``GET /api/config``'s
+        ``version``, which Facet serves without a login (an add-on token is refused on ``/api``, so none is sent).
+        "unknown" (not remembered) when neither answers."""
         if self.version is None:
-            v = self.status().get("server_version")
+            v = self.status().get("server_version") or self._config_version()
             if not v:
-                return "unknown"             # status not answered (yet): not remembered
+                return "unknown"             # not answered (yet): not remembered
             self.version = str(v)
         return self.version
+
+    def _config_version(self) -> str | None:
+        try:
+            r = self.http.get(self.url + "/api/config", timeout=min(self.timeout, 10.0),
+                              headers={"Accept": "application/json"})
+            v = r.json().get("version") if r.status_code == 200 else None
+        except (requests.RequestException, ValueError, AttributeError):
+            return None
+        return str(v) if v and str(v) != "0.0.0" else None
 
     def features(self) -> dict:
         """What this token can do: the tools off ``tools/list``, and whether Facet speaks the model D contract
@@ -301,7 +327,7 @@ class McpFacetClient:
             model_d = (isinstance(facet_feats, list) and "annotations" in facet_feats) or self._tools_say_model_d()
             tags = {"add_tags", "remove_tags"} <= t
             self._features = {"annotations_put": "set_annotations" in t, "annotations_read": "get_annotations" in t,
-                              "plugin_tags": model_d and tags, "tags": tags, "gps": "set_gps" in t,
+                              "plugin_tags": model_d and tags, "tags": tags, "gps": bool({"set_location", "set_gps"} & t),
                               "albums": "list_albums" in t, "model_d": model_d,
                               "annotations_batch": model_d and "set_annotations_batch" in t,
                               "annotation_summary": model_d and "get_annotations" in t,
@@ -403,12 +429,28 @@ class McpFacetClient:
     # --------------------------------------------------------------- writes ---
     def batch_add_tag(self, tag: str, paths: list[str], plugin: bool = False) -> int:
         """Add one tag to ``paths``; ``plugin=True`` (model D) writes it as this add-on's summary tag."""
+        return self.add_tags([tag], paths, plugin=plugin)
+
+    def add_tags(self, tags: list[str], paths: list[str], plugin: bool = False) -> int:
+        """Add every tag of ``tags`` to every photo of ``paths``: one ``add_tags`` call per :data:`TAGS_PER_CALL`
+        tags and :data:`TAG_BATCH` photos (a photo's whole tag set is usually one call). Returns Facet's ``affected``."""
         n = 0
         extra = {"plugin": True} if plugin else {}
-        for i in range(0, len(paths), TAG_BATCH):
-            n += int((self.call("add_tags", {"tags": [tag], "paths": paths[i:i + TAG_BATCH], **extra}) or {})
-                     .get("affected") or 0)
+        for ts in _chunks(list(dict.fromkeys(tags)), TAGS_PER_CALL):
+            for ps in _chunks(paths, TAG_BATCH):
+                n += int((self.call("add_tags", {"tags": ts, "paths": ps, **extra}) or {}).get("affected") or 0)
         return n
+
+    def remove_tags(self, tags: list[str], paths: list[str]) -> dict:
+        """Remove every tag of ``tags`` from every photo of ``paths``, chunked as :meth:`add_tags`:
+        ``{affected, skipped_foreign}``. A stock Facet removes the row whoever wrote it: name only astro-id's own."""
+        out = {"affected": 0, "skipped_foreign": 0}
+        for ts in _chunks(list(dict.fromkeys(tags)), TAGS_PER_CALL):
+            for ps in _chunks(paths, TAG_BATCH):
+                d = self.call("remove_tags", {"tags": ts, "paths": ps}) or {}
+                out["affected"] += int(d.get("affected") or 0)
+                out["skipped_foreign"] += int(d.get("skipped_foreign") or 0)
+        return out
 
     def delete_tag(self, path: str, tag: str) -> bool:
         return bool((self.call("remove_tags", {"tags": [tag], "paths": [path]}) or {}).get("affected"))
@@ -416,24 +458,49 @@ class McpFacetClient:
     def batch_remove_tag(self, tag: str, paths: list[str]) -> dict:
         """Remove one tag from ``paths`` (a model D Facet removes only this add-on's rows):
         ``{affected, skipped_foreign}``."""
-        out = {"affected": 0, "skipped_foreign": 0}
-        for i in range(0, len(paths), TAG_BATCH):
-            d = self.call("remove_tags", {"tags": [tag], "paths": paths[i:i + TAG_BATCH]}) or {}
-            out["affected"] += int(d.get("affected") or 0)
-            out["skipped_foreign"] += int(d.get("skipped_foreign") or 0)
-        return out
+        return self.remove_tags([tag], paths)
 
     def set_location(self, lat: float, lon: float, *, path_prefix: str | None = None, album_id: int | None = None,
                      overwrite: bool = False, dry_run: bool = False) -> dict:
-        """One location for a whole folder or album (R-LOC): ``{changed, skipped, ...}``. Never per photo."""
+        """One location for a whole folder or album (R-LOC): ``{changed, skipped, ...}``. Never per photo.
+
+        Stock Facet (#714) offers ``set_location``: the folder or album goes as ``filters`` (every frame) with
+        ``expected_count`` (the same filters' ``search_photos`` total), ``only_missing`` = not ``overwrite``; its
+        dry run answers ``would_change`` and a single-use ``confirm``, which the real run sends back. Both runs count
+        as writes. An older add-on build offers ``set_gps`` (one call, ``overwrite`` / ``dry_run``) instead."""
         if (path_prefix is None) == (album_id is None):
             raise ValueError("a location is set for a folder or an album, exactly one")
-        args: dict = {"latitude": lat, "longitude": lon, "overwrite": bool(overwrite), "dry_run": bool(dry_run)}
-        if path_prefix is not None:
-            args["path_prefix"] = path_prefix
-        else:
-            args["album_id"] = int(album_id)
-        return self.call("set_gps", args) or {}
+        if "set_location" not in self.tools():     # an older add-on build (or no gps.write: Facet refuses it)
+            args: dict = {"latitude": lat, "longitude": lon, "overwrite": bool(overwrite), "dry_run": bool(dry_run)}
+            if path_prefix is not None:
+                args["path_prefix"] = path_prefix
+            else:
+                args["album_id"] = int(album_id)
+            return self.call("set_gps", args) or {}
+        filters: dict = dict(ALL_FRAMES)
+        filters.update({"path_prefix": path_prefix} if path_prefix is not None else {"album_id": str(int(album_id))})
+        out = {"scope": {"path_prefix": path_prefix} if path_prefix is not None else {"album_id": int(album_id)},
+               "latitude": lat, "longitude": lon, "overwrite": bool(overwrite), "dry_run": bool(dry_run),
+               "changed": 0, "skipped": 0}
+        found = self.call("search_photos", {"filters": filters, "page": 1, "per_page": 1, "fields": [],
+                                            "show": False}) or {}
+        count = found.get("photo_total", found.get("total"))
+        if not isinstance(count, int) or isinstance(count, bool):
+            raise FacetError("search_photos did not say how many photos the folder holds (photo_total)", 502)
+        if count == 0:
+            return out
+        args = {"latitude": lat, "longitude": lon, "filters": filters, "expected_count": count,
+                "only_missing": not overwrite}
+        preview = self.call("set_location", {**args, "dry_run": True}) or {}
+        out["changed"] = int(preview.get("would_change") or 0)
+        out["skipped"] = int(preview.get("skipped") or 0)
+        if dry_run or not out["changed"]:
+            return out
+        if not preview.get("confirm"):
+            raise FacetError("set_location: the dry run gave no confirm value", 502)
+        done = self.call("set_location", {**args, "dry_run": False, "confirm": preview["confirm"]}) or {}
+        out.update(changed=int(done.get("affected") or 0), skipped=int(done.get("skipped") or 0))
+        return out
 
     def put_annotation(self, path: str, source: str, payload: dict) -> dict:
         """Store this add-on's overlay (``set_annotations``); Facet forces the source to the add-on id."""
@@ -483,6 +550,10 @@ class McpFacetClient:
 
     def photo_page_url(self, path: str) -> str:
         return f"{self.url}/photo?path={quote(path, safe='')}"
+
+
+def _chunks(items: list, size: int) -> list[list]:
+    return [items[i:i + size] for i in range(0, len(items), size)]
 
 
 def _refuses_time_fields(exc: FacetError) -> bool:

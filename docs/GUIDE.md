@@ -548,21 +548,26 @@ with the maria, large craters, mountain ranges and Apollo sites named on the lit
 
 ## 7. Bigger libraries: Facet (experimental)
 
-**Which Facet works how (checked 2026-12-24):**
+**Which Facet works how (checked 2026-12-26):**
 
-| Facet | `astro-id facet sync` with a login | `astro-id facet install` and the Astro panel |
-|---|---|---|
-| Released Facet 1.34.0 | works: solve, tags, sky labels on Facet's photo page, Undo | does not work yet: no add-on panel, and its add-on tokens do not grant the tag and annotation rights astro-id needs |
-| A Facet build with add-ons (below) | works | works |
+| Facet | `astro-id facet sync` with a login | `astro-id facet sync` with an add-on token | `astro-id facet install` and the Astro panel |
+|---|---|---|---|
+| Released Facet 1.34.0 / 1.35.0 | works: solve, tags, sky labels on Facet's photo page, Undo | does not work: its add-on tokens grant only reading photos and setting GPS | does not work: no add-on panel |
+| Facet master with #714 (not released yet) | works | works (astro-id 1.0.1): tags, sky labels, GPS and Undo with a token that holds only astro-id's rights | the manifest installs; the panel still needs the add-on supervisor (Facet #505) |
+| A Facet build with the supervisor (below) | works | works | works, with `facet install --supervisor` |
 
-With a released Facet, run `uv run astro-id facet sync` and sign in with your Facet password; the add-on panel waits
-for a Facet release that has it (Facet issue #505).
+With a released Facet, run `uv run astro-id facet sync` and sign in with your Facet password. With Facet master
+(#714): run `uv run astro-id facet install --facet-data ...`, turn add-ons on, mint an add-on token for astro-id on
+Facet's Add-ons page, then run `uv run astro-id facet sync` with `FACET_URL` and `FACET_TOKEN` set to it. A stock
+Facet allows an add-on token 30 writes a minute: a big save slows down to that pace and loses nothing. The Astro
+panel waits for a Facet release with the supervisor (Facet issue #505).
 
 **Experimental.** Add-on support is not in upstream Facet yet. It lives on the
 [`wip/photo-page-layout`](https://github.com/raysalem/facet/tree/wip/photo-page-layout) branch of
 [raysalem/facet](https://github.com/raysalem/facet). Some details depend on the Facet version; the panel falls back
 to older behaviour by itself. astro-id 1.0.0 was tested against Facet `facet-1.33.1` (add-on contract
-PLUGIN_BOUNDARY v0.6.12) and, through `facet sync`, against released Facet 1.34.0.
+PLUGIN_BOUNDARY v0.6.12) and, through `facet sync`, against released Facet 1.34.0; astro-id 1.0.1 through
+`facet sync` with an add-on token against Facet master `ed267a298` (#714).
 
 If you keep a large library, [Facet](https://github.com/ncoevoet/facet) is the organizer and astro-id runs inside it
 as the **Astro** panel. You can then search your library by what is in the sky (type `orion` or `jupiter`).
@@ -570,17 +575,20 @@ as the **Astro** panel. You can then search your library by what is in the sky (
 ### Install the add-on (once)
 
 ```sh
-uv run astro-id facet install --facet-data "<Facet data folder>"   # the folder holding scoring_config.json
+uv run astro-id facet install --facet-data "<Facet data folder>"                # stock Facet (master with #714)
+uv run astro-id facet install --facet-data "<Facet data folder>" --supervisor   # a Facet build with the panel
 ```
 
 On Windows the data folder is usually `$env:LOCALAPPDATA\Facet\data`. This writes one file,
-`<facet data>/addons/astro-id/addon.json`. Then turn on `"addons": {"enabled": true}` in that folder's
-`scoring_config.json` (astro-id never edits it) and restart Facet. "Astro" appears on Facet's Add-ons page. If
-Facet refuses the add-on, install again with `--older-facet`. Remove it with `uv run astro-id facet uninstall
---facet-data ...`.
+`<facet data>/addons/astro-id/addon.json`. By default it holds only what a stock Facet reads: the id, name,
+version, `facet_api` and the permissions (reading photos, tags, sky labels, GPS). `--supervisor` adds what a Facet
+build with the add-on supervisor needs to start the panel. Then turn on `"addons": {"enabled": true}` in that
+folder's `scoring_config.json` (astro-id never edits it) and restart Facet. "Astro" appears on Facet's Add-ons page.
+With `--supervisor`, if Facet refuses the add-on, install again with `--older-facet` too. Remove it with
+`uv run astro-id facet uninstall --facet-data ...`.
 
-Facet starts and stops astro-id itself; you run no command and type no password after the install. `uv run
-astro-id check --facet URL` also checks the Facet side.
+With the supervisor, Facet starts and stops astro-id itself; you run no command and type no password after the
+install. `uv run astro-id check --facet URL` also checks the Facet side.
 
 ### What it writes in Facet
 
@@ -604,7 +612,9 @@ Facet** does. Saving again writes only what changed.
 
 **Undo what Astro saved...** under the save line removes Astro's object tags, status tags and sky labels from the
 ticked photos or everything loaded, after one confirmation. Your own tags stay. From the command line,
-`uv run astro-id facet undo` removes everything astro-id wrote, from its own ledger.
+`uv run astro-id facet undo` does the same for everything astro-id wrote, from its own ledger. A save that was
+stopped half way (closed, crashed) is finished or undone cleanly: astro-id notes what it is about to write before
+it writes it.
 
 The add-on updates itself when its files change: the panel shows "Updating Astro…" and carries on. If it asks for
 one restart, click **Stop**, then **Open** on Facet's Add-ons page.

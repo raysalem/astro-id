@@ -322,12 +322,13 @@ def test_f1_model_d_token_without_annotation_write_keeps_per_object_tags(tmp_pat
 
 def test_f2_a_failure_mid_save_still_records_the_ledger(new_fake, tmp_path):
     ctx = ctx_for(new_fake, tmp_path)
-    real = ctx.client.batch_add_tag
+    name = "add_tags" if hasattr(ctx.client, "add_tags") else "batch_add_tag"   # 1.0.1: MCP adds a tag set per call
+    real = getattr(ctx.client, name)
 
-    def add_then_die(tag, paths, plugin=False):
-        real(tag, paths, plugin=plugin)
+    def add_then_die(tags, paths, plugin=False):
+        real(tags, paths, plugin=plugin)
         raise ConnectionError("Facet restarted")
-    ctx.client.batch_add_tag = add_then_die
+    setattr(ctx.client, name, add_then_die)
     with pytest.raises(ConnectionError):
         S.apply_results(ctx, {P1: frame()})
     assert new_fake.photos[P1]["manual_tags"] == ["plate-solved"]

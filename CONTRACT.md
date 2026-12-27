@@ -442,13 +442,20 @@ astro-id facet adopt  --legacy-db PATH [--path-prefix P] [--dry-run]     # TEMPO
   `$ASTRO_ID_LEDGER`): per Facet URL and photo path the tags astro-id added, the annotation payload hash and how it
   was stored, the last status and the Facet version; plus the `--since last` watermark (newest Facet capture date
   seen). A re-run removes only ledger tags; a tag someone else put on the photo is never claimed or removed.
+  1.0.1 (GitHub #42, non-breaking): `intents` (schema 4) holds what a save is about to write, committed before each
+  `add_tags` and each sky-label write; the next save or undo takes back a pending tag only if Facet now holds it,
+  so a save stopped half way is finished or undone cleanly.
+- `facet undo` (1.0.1, GitHub #41): runs the panel's undo (`sync.undo`): one JSON line per photo (its report plus
+  `remove`, the tags removed, and `annotation`, `deleted` or `none`), then one summary line (`photos`,
+  `object_tags`, `status_tags`, `sky_labels`, `not_removed`, `errors`, `recorded`). Exit 0; per-photo errors are in
+  the lines.
 
 ## Facet add-on (2026-11-11, PLUGIN_BOUNDARY.md v0.2; the engine contract above is unchanged)
 
 astro-id is the first Facet add-on. The boundary spec is the contract; this section records astro-id's side of it.
 
 ```
-astro-id facet install   --facet-data DIR [--uv PATH] [--project DIR]   # writes DIR/addons/astro-id/addon.json only
+astro-id facet install   --facet-data DIR [--supervisor [--uv PATH] [--project DIR] [--older-facet]] [--capture-write]   # writes DIR/addons/astro-id/addon.json only
 astro-id facet uninstall --facet-data DIR                               # deletes it (and the empty folder)
 astro-id facet serve --addon [--ledger FILE] [--no-annotations] [--path-map FACET=LOCAL]   # started by Facet
 ```
@@ -599,13 +606,15 @@ Every subcommand also exits 2 when the command line itself cannot be parsed. The
 | `astro-id facet serve` | 0 | stopped normally (Ctrl+C, or Facet ended) |
 | `astro-id facet serve` | 2 | missing or bad environment / connection error |
 | `astro-id facet install` | 0 | manifest written |
-| `astro-id facet install` | 2 | Facet data folder not found, uv not found, or a bad --project |
+| `astro-id facet install` | 2 | Facet data folder not found; with --supervisor also uv not found or a bad --project |
 | `astro-id facet uninstall` | 0 | manifest removed (or there was none) |
 | `astro-id facet uninstall` | 2 | Facet data folder not found |
 
 ### `facet install`
 
-The manifest carries the `network` key unless `--older-facet` is given. Whether a Facet accepts it cannot be known offline, so after a normal install the command prints one line on stderr: `If Facet refuses the add-on, run again with --older-facet`.
+1.0.1 (GitHub #44): by default the manifest is a stock Facet's (master with #714): `id`, `name`, `version`, `facet_api` and `permissions` (`photos.read`, `tags.write`, `annotations.write`, `gps.write`; `capture.write` too with `--capture-write`), and stderr says to mint an add-on token and run `facet sync` with it. `--supervisor` (a Facet build with the add-on supervisor, Facet #505) adds `icon`, `start` (absolute uv and checkout), `ui`, `slots` and `network`; with it, `network` is left out under `--older-facet`, and since whether a Facet accepts it cannot be known offline the command prints one line on stderr: `If Facet refuses the add-on, run again with --older-facet`.
+
+Stock Facet master with #714 (1.0.1, GitHub #40, #41, #43): `gps.write` is the tool `set_location` (folder or album as `filters` with every frame, `expected_count` from `search_photos` `photo_total`, `only_missing` = not overwrite, a dry run then the real run with its `confirm`); `set_gps` is still used when Facet does not list `set_location`. `add_tags` / `remove_tags` go one call per photo with all its tags (at most 10 tags per call; photos with the same set share one). Facet allows an add-on token 30 writes a minute: `rate_limited` is waited out (Facet's `retry_after_s`, at most 60 s each, 600 s per call). The Facet version comes from `status`, else from `GET /api/config` sent without the token.
 
 ## Standalone serve (2026-11-18, non-breaking; the contract number stays 1)
 

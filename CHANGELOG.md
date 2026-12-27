@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.1 (2026-12-26)
+
+astro-id works as an add-on of Facet master with #714 (not released yet) through `astro-id facet sync` with an
+add-on token that holds only astro-id's rights. The Astro panel still needs Facet's add-on supervisor (Facet #505).
+
+### Fixed
+
+- **Location for a folder or album** goes through Facet's `set_location` (a dry run, then the real run); older
+  add-on builds still get `set_gps`. Before, a stock Facet answered "Unknown tool: set_gps" (#40).
+- **Faster saves and undo:** one tag call per photo with all its tags, not one per tag, and Facet's limit of 30
+  writes a minute is waited out instead of giving up. 5 example photos: save 166 s to 31 s, undo 184 s to 56 s
+  (50 s of it one wait for Facet's limit) (#41).
+- **`astro-id facet undo`** runs the same undo as the panel (#41).
+- **A save stopped half way** (closed, crashed) is finished or undone cleanly: astro-id notes what it is about to
+  write before it writes it. A tag you typed yourself is never removed (#42).
+- **Facet's version** shows with an add-on token instead of "unknown" (#43).
+- **`astro-id facet install`** writes the manifest a stock Facet reads (id, name, version, facet_api, permissions);
+  `--supervisor` writes the panel's full manifest for a Facet build with the supervisor (#44).
+- **A photo that failed after its plate solved** (for example out of memory) is reported failed, not solved with
+  no objects (#45).
+
 ## 1.0.0 (2026-12-23)
 
 The first stable release, for desktop and laptop computers.

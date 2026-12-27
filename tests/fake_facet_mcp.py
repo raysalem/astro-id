@@ -15,6 +15,13 @@ normalized like tags, comma or > 64 chars skipped, at most 200, highest score ke
 Without ``model_d`` it is the older Facet (local/addons-annot): ``status`` carries none of that, ``add_tags`` has no
 ``plugin`` parameter in ``tools/list`` and silently IGNORES a ``plugin`` argument (writes a plain row), as the real
 MCP SDK does.
+
+Stock Facet master with #714 (1.0.1): ``set_location`` (``STOCK_GPS_TOOLS``) takes ``filters`` + ``expected_count``
+(or ``paths``), ``only_missing`` (default true) and ``dry_run`` (default true); the dry run answers ``would_change``
+and a single-use ``confirm`` that the real run must send back. ``add_tags`` / ``remove_tags`` refuse more than
+``TAGS_CAP`` tags per call (``too_large``). ``fake.rate_limit`` (a list of ``retry_after_s`` values) answers the next
+write calls ``rate_limited``, one value each, before they do anything. ``fake.status_version`` (when not None) is
+the ``server_version`` the ``status`` tool answers (a stock Facet run from a clone answers ``""``).
 """
 from __future__ import annotations
 
@@ -29,7 +36,13 @@ ASTRO_TOOLS = frozenset({"status", "search_photos", "get_photo", "filter_options
 ANNOTATION_TOOLS = frozenset({"get_annotations", "set_annotations", "clear_annotations"})
 # Model D adds these for annotations.write.
 MODEL_D_TOOLS = frozenset({"set_annotations_batch", "get_detections"})
-KNOWN = ASTRO_TOOLS | ANNOTATION_TOOLS | MODEL_D_TOOLS | {"delete_photos", "set_rating"}
+# Stock Facet master with #714: gps.write maps to set_location (set_gps was the add-on branch's name).
+STOCK_GPS_TOOLS = frozenset({"set_location"})
+STOCK_TOOLS = (ASTRO_TOOLS - {"set_gps"}) | STOCK_GPS_TOOLS | ANNOTATION_TOOLS
+KNOWN = ASTRO_TOOLS | ANNOTATION_TOOLS | MODEL_D_TOOLS | STOCK_GPS_TOOLS | {"delete_photos", "set_rating"}
+TAGS_CAP = 10
+WRITES = {"add_tags", "remove_tags", "set_gps", "set_location", "set_annotations", "set_annotations_batch",
+          "clear_annotations"}
 MODEL_D_STATUS = {"facet_api": 1, "annotation_payload": [1], "annotation_shapes": ["point", "circle", "lines",
                   "rect", "polygon"], "features": ["annotations", "annotation_view", "import_hook", "sidebar",
                                                    "context_locale", "proxy_secret", "rate_profile"]}
@@ -97,6 +110,8 @@ def build_server(fake):
         fake.mcp_calls.append((name, args))
         if name not in fake.mcp_tools:
             return _env(error="forbidden_level", message=f"This add-on's permissions do not include {name}")
+        if name in WRITES and getattr(fake, "rate_limit", None):
+            return _env(error="rate_limited", message="Too many calls; slow down", retry_after_s=fake.rate_limit.pop(0))
         return None
 
     def view(r):
@@ -119,7 +134,8 @@ def build_server(fake):
         return rows
 
     async def status() -> str:
-        doc = {"owner": "_legacy", "level": "edition", "server_version": fake.version}
+        sv = getattr(fake, "status_version", None)
+        doc = {"owner": "_legacy", "level": "edition", "server_version": fake.version if sv is None else sv}
         if fake.model_d:
             doc.update(MODEL_D_STATUS)
         return guard("status", {}) or _env(doc)
@@ -146,7 +162,7 @@ def build_server(fake):
             for f in fields or ():
                 row.setdefault(f, r.get(f))
             out.append(row)
-        return _env({"rows": out, "total": len(rows), "page": page, "per_page": per_page,
+        return _env({"rows": out, "total": len(rows), "photo_total": len(rows), "page": page, "per_page": per_page,
                      "has_more": page * per_page < len(rows)})
 
     async def get_photo(path: str) -> str:
@@ -181,6 +197,8 @@ def build_server(fake):
         if plugin and not fake.model_d:
             plugin = False       # the old Facet ignores the unknown argument (pydantic extra="ignore") and writes a
                                  # plain row; the call is still recorded above with plugin: true
+        if not plugin and len(tags) > TAGS_CAP:
+            return _env(error="too_large", message=f"at most {TAGS_CAP} tags per call")
         if plugin and len(tags) > PLUGIN_CAP:
             return _env(error="too_large", message=f"at most {PLUGIN_CAP} plugin tags per call")
         n = 0
@@ -243,6 +261,48 @@ def build_server(fake):
         scope = {"path_prefix": path_prefix} if path_prefix is not None else {"album_id": album_id}
         return _env({"scope": scope, "latitude": latitude, "longitude": longitude, "overwrite": overwrite,
                      "changed": len(changed), "skipped": len(rows) - len(changed), "dry_run": dry_run})
+
+    confirms: dict = {}
+
+    async def set_location(latitude: float | None = None, longitude: float | None = None,
+                           paths: list[str] | None = None, filters: dict | None = None,
+                           expected_count: int | None = None, only_missing: bool = True, dry_run: bool = True,
+                           confirm: str | None = None) -> str:
+        args = {"latitude": latitude, "longitude": longitude, "paths": paths, "filters": filters,
+                "expected_count": expected_count, "only_missing": only_missing, "dry_run": dry_run, "confirm": confirm}
+        if (refused := guard("set_location", args)) is not None:
+            return refused
+        if (paths is None) == (filters is None):
+            return _env(error="invalid_input", message="Give exactly one of `paths`, `filters` or `target`")
+        if filters is not None:
+            bad = sorted(k for k in filters if k not in FILTER_KEYS)
+            if bad:
+                return _env(error="invalid_input", message="Invalid arguments",
+                            issues=[{"field": f"filters.{k}"} for k in bad])
+            rows = select(filters)
+            if expected_count is None:
+                return _env(error="invalid_input", message="A filter-scoped write requires `expected_count`")
+            if expected_count != len(rows):
+                return _env(error="invalid_input", message=f"expected_count {expected_count} does not match "
+                                                           f"the {len(rows)} photos")
+        else:
+            rows = [fake.photos[p] for p in paths if p in fake.photos]
+        changed = [r for r in rows if (r.get("gps_latitude"), r.get("gps_longitude")) != (latitude, longitude)
+                   and (not only_missing or r.get("gps_latitude") is None)]
+        key = json.dumps([latitude, longitude, sorted(r["path"] for r in changed), only_missing])
+        if not changed:
+            return _env({"dry_run": dry_run, "affected": 0, "would_change": 0, "skipped": len(rows),
+                         "note": "nothing to change"})
+        if dry_run:
+            token = f"c{len(confirms) + 1}"
+            confirms[token] = key
+            return _env({"dry_run": True, "affected": 0, "would_change": len(changed),
+                         "skipped": len(rows) - len(changed), "confirm": token, "confirm_expires_in_s": 300})
+        if confirms.pop(confirm or "", None) != key:
+            return _env(error="confirmation_required", message="set_location needs the `confirm` value from a dry run")
+        for r in changed:
+            r.update(gps_latitude=latitude, gps_longitude=longitude, gps_manually_set=1)
+        return _env({"affected": len(changed), "skipped": len(rows) - len(changed)})
 
     # PR-1: the source is always the add-on id (Facet forces it), here "astro-id".
     def summary(source, pl):
@@ -316,7 +376,7 @@ def build_server(fake):
     async def set_rating(paths: list[str], rating: int) -> str:
         return guard("set_rating", {"paths": paths}) or _env({"affected": 0})
 
-    for fn in (status, search_photos, get_photo, filter_options, list_albums, add_tags, remove_tags, set_gps,
+    for fn in (status, search_photos, get_photo, filter_options, list_albums, add_tags, remove_tags, set_gps, set_location,
                get_annotations, set_annotations, set_annotations_batch, get_detections, clear_annotations,
                delete_photos, set_rating):
         server.add_tool(fn, name=fn.__name__, structured_output=False)

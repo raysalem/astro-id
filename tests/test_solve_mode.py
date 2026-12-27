@@ -121,3 +121,25 @@ def test_coarse_fine_falls_back_on_small_images():
     ex = ExifInfo(None, None, None, 2400, 1600, None)
     assert solve.solve_coarse_fine(np.zeros((1600, 2400), np.float32), ex, 1, 2026.0, att) is None
     assert "full resolution" in att[-1]
+
+
+def test_an_error_after_the_plate_solved_is_a_failed_frame(tmp_path, monkeypatch):
+    """1.0.1: a MemoryError in identify (after the plate solved) left the frame "solved" with no objects, so Facet
+    got plate-solved and no labels. A frame that did not finish is a failed one."""
+    from types import SimpleNamespace
+
+    from astro_id import glow, stack
+    jpg = tmp_path / "a.jpg"
+    jpg.write_bytes(b"j")
+    monkeypatch.setattr(pipeline, "read_exif", lambda p: ExifInfo(None, None, None, 6000, 4000, None))
+    sol = SimpleNamespace(solved=True, matched=900, attempts=[], det=None, center=(83.0, -5.0), solver="astap",
+                          grade="A", rms_px=0.2, width=6000, psf_px=2.0, notes=[], fov_deg=lambda: (80.0, 60.0))
+    monkeypatch.setattr(pipeline, "solve_image", lambda *a, **k: sol)
+    monkeypatch.setattr(stack, "_center_scale_deg", lambda s: 0.01)
+    monkeypatch.setattr(glow, "measure", lambda *a, **k: None)
+
+    def out_of_memory(*a, **k):
+        raise MemoryError("Unable to allocate 29.3 MiB")
+    monkeypatch.setattr(pipeline, "_date_fit", out_of_memory)
+    fr, _ = pipeline.process(jpg, None, None, None, None, False, False, quality=False)
+    assert fr["solved"] is False and fr["objects"] == [] and fr["error"].startswith("MemoryError")

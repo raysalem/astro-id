@@ -245,6 +245,11 @@ def process(path: Path, offset_flag, tol_flag, site_flag, overlay_dir: Path | No
         log.error("%s: %s", path.name, exc)
         log.debug(traceback.format_exc())
         fr["error"] = f"{type(exc).__name__}: {exc}"[:200]
+        # 1.0.1: an error after the plate solved (identify, the labels: seen as a MemoryError) left the frame
+        # "solved" with no objects and no labels, so Facet got plate-solved and nothing else. It did not finish:
+        # it is a failed frame (solve it again), never a solved one.
+        fr["solved"] = False
+        fr["objects"] = []
         _explain(fr)
         rows.append(_row(fr, None, None))
     return fr, rows
