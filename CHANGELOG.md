@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.2 (not released)
+
+- Photo stack: a photo that there was not enough memory for is no longer refused for good. It says so and is tried again
+  at the end, or when a person asks for it. A solver that fails no longer costs a photo or ends the stack.
+- A RAW file whose JPEG is cut off, or has another size than the stack, is solved from the RAW.
+- A RAW file with a bottom just under full white is no longer taken for an incomplete file.
+
 ## 1.1.1 (not released)
 
 - Sony RAW files without a JPEG beside them are solved: their focal length was not read, so the solver ran out of time.

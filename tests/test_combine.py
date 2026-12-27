@@ -427,7 +427,7 @@ class FakeRaw:
             self.rgb = np.load(f)
         h, w = self.rgb.shape[:2]
         self.sizes = SimpleNamespace(iwidth=w, iheight=h, crop_width=w - 2 * EDGE_X, crop_height=h - 2 * EDGE_Y, flip=6)
-        self.raw_image_visible = self.rgb[..., 1]
+        self.raw_image_visible, self.white_level = self.rgb[..., 1], 65535
         self.other = SimpleNamespace(focal_length=20.0)
 
     def __enter__(self):
@@ -529,9 +529,23 @@ def test_a_damaged_or_half_written_raw_is_left_out(raw, tmp_path):
     area[700:] = area[699]                                # LibRaw repeats the last row it got
     with open(half, "wb") as f:
         np.save(f, area)
+    with pytest.raises(ValueError, match="end of the file"):
+        combine.load_linear(half)
     v = stacked([raw(0), broken, half]).verdicts()
     assert [v[n].used for n in range(3)] == [True, False, False]
     assert all("could not be read" in v[n].reason and not v[n].usable for n in (1, 2))
+
+
+@pytest.mark.parametrize("level", [1.0, 0.96])          # a sensor can fill up below what LibRaw calls white
+def test_a_raw_that_is_white_at_the_bottom_is_whole(raw, monkeypatch, level):
+    path = raw(0)
+    with open(path, "rb") as f:
+        area = np.load(f)
+    area[-60:] = int(65535 * level)
+    with open(path, "wb") as f:
+        np.save(f, area)
+    rgb, size, _ = combine.load_linear(path)
+    assert size == (W, H) and rgb[-1].min() == int(65535 * level)
 
 
 def test_a_solution_of_another_picture_size_is_not_used(raw):
@@ -564,3 +578,114 @@ def test_command_line_takes_each_photo_once(raw, tmp_path, monkeypatch, capsys):
     for n in range(2):
         (folder / f"{n}.jpg").unlink()
     assert "2 of 2 photos used" in run() and asked[0].shape == (H, W)     # RAW files only: solved from the RAW itself
+
+
+@pytest.mark.parametrize("twin", ["cut off", "all pixels"])
+def test_a_raw_whose_jpeg_does_not_serve_is_solved_itself(raw, tmp_path, monkeypatch, twin):
+    from astro_id import core
+
+    asked = []
+
+    def plate_solve(image, **kw):
+        if not isinstance(image, np.ndarray):
+            Image.open(image).load()                      # as the real one: raises for a file that is cut off
+        asked.append(image)
+        return Solution(False)
+    monkeypatch.setattr(core, "plate_solve", plate_solve)
+    photo, jpeg = raw("x"), tmp_path / "x.jpg"
+    size = (W, H) if twin == "cut off" else (W + 2 * EDGE_X, H + 2 * EDGE_Y)      # the second is not the stack's frame
+    Image.fromarray(picture()).resize(size).save(jpeg, quality=95)
+    if twin == "cut off":
+        jpeg.write_bytes(jpeg.read_bytes()[:60000])
+    assert combine.main([str(photo), "--raw", "--out", str(tmp_path / "o")]) == 0
+    assert asked and all(isinstance(a, np.ndarray) and a.shape == (H, W) for a in asked)
+
+
+# ---- too little memory ------------------------------------------------------------------------------------------------
+
+def failing(monkeypatch, name, when, error=MemoryError):
+    """PhotoStack.``name`` raises while ``when(*args)`` is true; the switch turns it off."""
+    real, switch = getattr(PhotoStack, name), {"on": True}
+
+    def wrapped(self, *args):
+        if switch["on"] and when(*args):
+            raise error()
+        return real(self, *args)
+    monkeypatch.setattr(PhotoStack, name, wrapped)
+    return switch
+
+
+@pytest.mark.parametrize("again", ["finish", "choose"])
+@pytest.mark.parametrize("name", ["_read", "_warp"])
+def test_a_photo_that_memory_was_missing_for_is_tried_again(save, monkeypatch, caplog, name, again):
+    paths = [save(n, seed=n, dx=5 * n) for n in range(3)]
+    want = stacked(paths).linear()
+    switch = failing(monkeypatch, name, lambda p, *a: p.path == paths[1])
+    s = stacked(paths)
+    v = s.verdicts()
+    assert [v[n].used for n in range(3)] == [True, False, True]
+    assert "memory" in v[1].reason and v[1].usable and "MemoryError" in caplog.text
+    s.choose(1, True)
+    assert "memory" in s.verdicts()[1].reason and s.verdicts()[1].usable        # still missing
+    s.choose(1, None)
+    switch["on"] = False
+    s.finish() if again == "finish" else s.choose(1, True)
+    assert s.used == 3 and s.verdicts()[1].used
+    np.testing.assert_allclose(s.linear(), want, atol=2e-5)
+
+
+def test_the_first_photo_can_be_the_one_that_memory_was_missing_for(save, monkeypatch):
+    paths = [save(0)]
+    switch = failing(monkeypatch, "_read", lambda p: True)
+    s = stacked(paths)
+    s.finish()
+    assert not s.used and s.verdicts()[0].usable
+    switch["on"] = False
+    s.finish()
+    assert s.used == 1
+
+
+@pytest.mark.parametrize("error", [MemoryError, OSError])
+def test_a_solver_that_fails_costs_no_photo(save, error):
+    def solve(path, cancel):
+        raise error()
+    s = stacked([save(n, seed=n, dx=5 * n) for n in range(3)], solve=solve)
+    s.finish()
+    assert s.used == 3 and s.reference_solution is None
+
+
+def test_a_photo_is_in_the_sum_whole_or_not_at_all(save, monkeypatch):
+    s = stacked([save(n, seed=n, dx=5 * n) for n in range(3)])
+    before = [a.copy() for a in (s._sum, s._square, s._weight)]
+    real, short = PhotoStack._parts, {"on": True}
+
+    def parts(self, work):
+        def some(rows):
+            if short["on"] and rows.start and ("_update" in work.__qualname__ or "_share" in work.__qualname__):
+                raise MemoryError
+            work(rows)
+        real(self, some)
+    monkeypatch.setattr(PhotoStack, "_parts", parts)
+    s.add(3, save(3, seed=3, dx=15))
+    assert "memory" in s.verdicts()[3].reason and s.verdicts()[3].usable and s.used == 3
+    s.choose(1, False)                                    # taking out is all or nothing too, and it says so
+    assert s.verdicts()[1].used and "memory" in s.verdicts()[1].reason
+    for a, b in zip(before, (s._sum, s._square, s._weight)):
+        np.testing.assert_array_equal(a, b)
+    short["on"] = False
+    s.choose(1, False)
+    assert not s.verdicts()[1].used and s.used == 2
+    s.choose(3, None)
+    assert s.used == 3
+
+
+def test_without_memory_for_the_last_pass_the_plain_mean_stays(save, monkeypatch):
+    s = stacked([save(n, seed=n) for n in range(5)])
+    before = s.linear()
+    switch = failing(monkeypatch, "_pixels", lambda *a: True)
+    s.finish()
+    assert "memory" in s.note
+    np.testing.assert_array_equal(s.linear(), before)
+    switch["on"] = False
+    s.finish()
+    assert s.note == "" and s._clean is not None

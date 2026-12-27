@@ -74,6 +74,7 @@ _LINEAR = np.where((_v := np.arange(256) / 255.0) <= 0.04045, _v / 12.92, ((_v +
 _ENCODED = (255 * np.where((_v := np.arange(65536) / 65535.0) <= 0.0031308, 12.92 * _v,
                            1.055 * _v ** (1 / 2.4) - 0.055)).astype(np.float32)      # linear 16-bit -> sRGB 0-255
 _WORKERS = min(8, os.cpu_count() or 1)
+NO_MEMORY = "There was not enough memory for this photo."
 
 
 @dataclass(frozen=True)
@@ -101,6 +102,7 @@ class _Photo:
     usable: bool = True
     stuck: bool = False                  # in the sum, and its file is gone
     solves: int = 0
+    short: bool = False                  # only memory was missing: it is tried again
 
     @property
     def raw(self) -> bool:
@@ -136,6 +138,7 @@ class PhotoStack:
         self._sum = self._weight = self._square = None
         self._clean: tuple[np.ndarray, np.ndarray] | None = None     # finish(): sum and weight without outliers
         self._hopeless = False                   # finish() found no photo to start from
+        self.note = ""                           # what finish() could not do, in plain words
 
     # ---- photos in, verdicts out ------------------------------------------------------------------------------
 
@@ -143,41 +146,68 @@ class PhotoStack:
         """Measure the photo and use it if it is good. A bad or unreadable photo gets a verdict, never an error."""
         p = self._photos[key] = _Photo(Path(path))
         self._clean, self._hopeless = None, False
+        rgb = self._measure(p)
+        if rgb is None:
+            return
+        self._place(key, rgb, cancel)
+        self._update(cancel, {key: rgb})
+
+    def _measure(self, p: _Photo) -> np.ndarray | None:
+        """Its pixels, after its quality and stars were measured; None: it has a problem now."""
         try:
             rgb, gray, reduce = self._read(p)
             with ThreadPoolExecutor(2) as pool:                    # the slow half: 1.5 and 5 s on a laptop
                 quality = pool.submit(self._quality, gray, reduce)
                 stars = pool.submit(self._stars, gray)
-                p.quality, (p.xy, p.psf) = quality.result(), stars.result()
-            p.quality["detected"] = len(p.xy)                      # the rules count the stars of a whole photo
+                measured, (xy, psf) = quality.result(), stars.result()
         except Exception as exc:  # noqa: BLE001 - any broken file
-            log.warning("%s: not readable (%s)", p.path.name, exc)
-            p.problem, p.usable = "The photo could not be read.", False
-            return
+            self._failed(p, exc, "The photo could not be read.")
+            return None
+        measured["detected"] = len(xy)                             # the rules count the stars of a whole photo
+        p.quality, p.xy, p.psf = measured, xy, psf
+        return rgb
+
+    def _place(self, key: int, rgb: np.ndarray | None, cancel) -> None:
+        """Line the photo up, or start the stack with it. ``rgb``: its pixels if they are at hand."""
         try:
             if self.reference is not None:
-                self._line_up(key, rgb, cancel)
+                self._line_up(key, self._read(self._photos[key])[0] if rgb is None else rgb, cancel)
             elif not _stopped(cancel):
-                first = key if _sharp(p) else self._soft_reference()
+                first = key if _sharp(self._photos[key]) else self._soft_reference()
                 if first is not None:
                     self._start(first, rgb if first == key else None, cancel)
         except Exception as exc:  # noqa: BLE001 - one photo must not cost the others
-            log.warning("%s: not added", p.path.name, exc_info=exc)
-            p.problem, p.coef, p.usable = "Something went wrong with this photo.", None, False
-        self._update(cancel, {key: rgb})
+            self._failed(self._photos[key], exc, "Something went wrong with this photo.")
+
+    @staticmethod
+    def _failed(p: _Photo, exc: Exception, text: str) -> None:
+        """The photo is out. Not for good when only memory was missing: ``choose()`` and ``finish()`` try it again."""
+        log.warning("%s: %s (%s: %s)", p.path.name, text, type(exc).__name__, exc)
+        p.short = _no_memory(exc)
+        p.problem, p.usable = (NO_MEMORY, True) if p.short else (text, False)
+        p.coef = None
+
+    def _again(self, p: _Photo) -> np.ndarray | None:
+        """Forget that memory was missing; the pixels if the photo had to be measured."""
+        p.short, p.stuck, p.problem = False, False, ""
+        return self._measure(p) if p.xy is None else None
 
     def choose(self, key: int, use: bool | None, cancel=None) -> None:
         """A person's choice for one photo; None: the rules decide again. Slow when the photo was not lined up yet."""
         p = self._photos[key]
         p.choice = use
-        if use and p.usable and p.xy is not None and p.coef is None and self.reference is not None:
+        if p.short and (use is not False or p.stuck):
+            rgb = self._again(p)
+            if p.xy is not None and p.coef is None:
+                self._place(key, rgb, cancel)
+        elif use and p.usable and p.xy is not None and p.coef is None and self.reference is not None:
             ref = self._photos[self.reference]
+            ref.solution = ref.solution or self._ask(ref, cancel)
             try:
-                ref.solution = ref.solution or self._ask(ref, cancel)
                 self._line_up(key, self._read(p)[0], cancel)
             except Exception as exc:  # noqa: BLE001
-                log.warning("%s: not added", p.path.name, exc_info=exc)
-            p.usable = p.coef is not None or _stopped(cancel) or self._solve_may_help(p)
+                self._failed(p, exc, "Something went wrong with this photo.")
+            p.usable = p.short or p.coef is not None or _stopped(cancel) or self._solve_may_help(p)
         self._clean = None
         self._update(cancel, {})
 
@@ -204,7 +234,8 @@ class PhotoStack:
         checks = rules[key]["checks"] if key in rules else []
         bad = _plain(checks[0]) if checks else ""          # the first says it: a blurred photo also shows fewer stars
         if p.stuck:
-            return Verdict(True, "It could not be taken out: its file cannot be read any more.", p.quality)
+            return Verdict(True, "It could not be taken out: " + ("there was not enough memory." if p.short else
+                                                                  "its file cannot be read any more."), p.quality)
         if p.problem:                                              # "out of focus" says more than "no stars matched"
             return Verdict(False, bad or p.problem, p.quality, p.usable)
         if p.coef is None:
@@ -261,15 +292,15 @@ class PhotoStack:
         if rgb is None:
             rgb = self._read(p)[0]
         self._reduce, self._shape = max(1, math.ceil(max(p.size) / MAX_EDGE)), rgb.shape[:2]
-        p.coef = self._last = _identity(self._norm(np.zeros((1, 2))).shape[1])
-        p.solution = self._ask(p, cancel)
+        linear = _light(rgb)                       # what needs memory comes first: the stack starts whole or not at all
+        self._ref_sky, self._ref_noise = _cells(linear), _noise(linear)
+        del linear
         self._sum = np.zeros((*self._shape, 3), np.float32)
         self._weight = np.zeros(self._shape, np.float32)
         self._square = np.zeros(self._shape, np.float32)
-        linear = _light(rgb)
-        self._ref_sky = _cells(linear)
+        p.solution = p.solution or self._ask(p, cancel)
+        p.coef = self._last = _identity(self._norm(np.zeros((1, 2))).shape[1])
         p.sky, p.weight = np.zeros((3, 3), np.float32), 1.0
-        self._ref_noise = _noise(linear)
         self.reference = key
         self._join(cancel)
 
@@ -280,13 +311,16 @@ class PhotoStack:
                 try:
                     self._line_up(k, self._read(p)[0], cancel)
                 except Exception as exc:  # noqa: BLE001
-                    log.warning("%s: not added", p.path.name, exc_info=exc)
-                    p.problem, p.coef, p.usable = "Something went wrong with this photo.", None, False
+                    self._failed(p, exc, "Something went wrong with this photo.")
 
     def _ask(self, p: _Photo, cancel):
         if self._solve is None or p.solves >= SOLVES or _stopped(cancel):
             return None
-        sol = self._solve(p.path, cancel)
+        try:
+            sol = self._solve(p.path, cancel)
+        except Exception as exc:  # noqa: BLE001 - the stars alone line most photos up; a plate is not worth a photo
+            log.warning("%s: the solver failed (%s: %s)", p.path.name, type(exc).__name__, exc)
+            sol = None
         p.solves += not _stopped(cancel)
         if sol is None or not sol.solved:
             return None
@@ -483,38 +517,62 @@ class PhotoStack:
             if _stopped(cancel):
                 return
             try:
-                pixels, inside = self._pixels(p, have.get(key))
-            except Exception as exc:  # noqa: BLE001 - the file is gone; the sum is untouched so far
-                log.warning("%s: not readable again (%s)", p.path.name, exc)
+                pixels, square, weight = self._share(p, p.weight if want else -p.weight, have.get(key))
+                none = None if want else np.empty(self._shape, bool)
+            except Exception as exc:  # noqa: BLE001 - the file is gone or memory is short; the sum is untouched
+                log.warning("%s: not readable again (%s: %s)", p.path.name, type(exc).__name__, exc)
+                p.short = _no_memory(exc)
                 if want:
-                    p.problem, p.usable = "The photo could not be read again.", False
+                    p.problem, p.usable = (NO_MEMORY, True) if p.short else ("The photo could not be read again.", False)
                 else:
                     p.stuck = True
                 continue
-            w = p.weight if want else -p.weight
-
-            def part(rows: range) -> None:
-                s = slice(rows.start, rows.stop)
-                gray = pixels[s].mean(axis=2)
-                self._sum[s] += w * pixels[s]
-                self._square[s] += w * gray * gray
-                self._weight[s] += w * inside[s]
-                if not want:                               # rounding leaves crumbs where only this photo was
-                    none = self._weight[s] < EMPTY
-                    self._sum[s][none] = self._square[s][none] = self._weight[s][none] = 0
-            self._parts(part)
+            # nothing here asks for memory or a thread, so a photo is in the sum whole or not at all
+            self._sum += pixels
+            self._square += square
+            self._weight += weight
+            if not want:                                   # rounding leaves crumbs where only this photo was
+                np.less(self._weight, EMPTY, out=none)
+                np.copyto(self._sum, 0, where=none[..., None])
+                np.copyto(self._square, 0, where=none)
+                np.copyto(self._weight, 0, where=none)
             p.added = want
+            del pixels, square, weight, none               # before the next photo is read
+
+    def _share(self, p: _Photo, w: float, rgb: np.ndarray | None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """What the photo with weight ``w`` adds to the sum, the sum of squares and the weights."""
+        pixels, inside = self._pixels(p, rgb)
+        square, weight = np.empty(self._shape, np.float32), np.empty(self._shape, np.float32)
+
+        def part(rows: range) -> None:
+            s = slice(rows.start, rows.stop)
+            gray = pixels[s].mean(axis=2)
+            square[s] = w * gray * gray
+            weight[s] = w * inside[s]
+            pixels[s] *= w
+        self._parts(part)
+        return pixels, square, weight
 
     def finish(self, cancel=None) -> None:
-        """Leave out what only one photo shows. Without a sound photo the least blurred one becomes the reference."""
+        """Leave out what only one photo shows. Without a sound photo the least blurred one becomes the reference.
+        Photos that memory was missing for are tried again. When it is missing here, the plain mean stays (``note``)."""
+        self.note = ""
+        for p in self._photos.values():
+            if p.short and not _stopped(cancel):
+                self._again(p)
         if self.reference is None:
             ready = self._ready()
             starry = {k: p for k, p in self._photos.items() if p.xy is not None and len(p.xy) >= MIN_PAIRS}
             if not starry:
                 self._hopeless = True
                 return
-            self._start(min(ready, key=lambda k: ready[k].quality["fwhm_px"]) if ready else      # else: no width to go by
-                        max(starry, key=lambda k: len(starry[k].xy)), None, cancel)
+            first = (min(ready, key=lambda k: ready[k].quality["fwhm_px"]) if ready else         # else: no width to go by
+                     max(starry, key=lambda k: len(starry[k].xy)))
+            try:
+                self._start(first, None, cancel)
+            except Exception as exc:  # noqa: BLE001
+                self._failed(self._photos[first], exc, "The photo could not be read again.")
+                return
         else:
             self._join(cancel)
         ref = self._photos[self.reference]
@@ -523,6 +581,14 @@ class PhotoStack:
         photos = [p for p in self._photos.values() if p.added]
         if len(photos) < CLIP_MIN_PHOTOS or _stopped(cancel):
             return
+        try:
+            self._clip(photos, cancel)
+        except Exception as exc:  # noqa: BLE001 - the plain mean is whole
+            log.warning("trails are not taken out (%s: %s)", type(exc).__name__, exc)
+            self.note = ("Satellites and planes were not taken out: " +
+                         ("there was not enough memory." if _no_memory(exc) else "a photo could not be read again."))
+
+    def _clip(self, photos: list[_Photo], cancel) -> None:
         total, weight = np.zeros_like(self._sum), np.zeros_like(self._weight)
         for p in photos:
             if _stopped(cancel):
@@ -610,6 +676,11 @@ class PhotoStack:
 
 def _stopped(cancel) -> bool:
     return cancel is not None and cancel.is_set()
+
+
+def _no_memory(exc: BaseException) -> bool:
+    return (isinstance(exc, MemoryError) or type(exc).__name__ == "LibRawUnsufficientMemoryError"
+            or isinstance(exc, RuntimeError) and "start new thread" in str(exc))
 
 
 def _light(rgb: np.ndarray) -> np.ndarray:
@@ -737,7 +808,7 @@ def main(argv=None) -> int:
 
     from . import catalogs  # noqa: F401 - lets this command fetch a missing catalogue; the class itself never downloads
     from .core import plate_solve
-    from .imageio import collect, raw_crop_for, read_exif
+    from .imageio import collect, raw_size, read_exif
 
     ap = argparse.ArgumentParser(prog="python -m astro_id.combine", description="Combine photos of one field into one.")
     ap.add_argument("photos", nargs="+", type=Path, help="photos in the order they were taken, or a folder of them")
@@ -755,16 +826,28 @@ def main(argv=None) -> int:
         print(f"{len(files) - len(paths)} {'other' if args.raw else 'RAW'} files not used"
               + ("" if args.raw else " (--raw uses them instead)"))
 
-    def solve(path, cancel):
-        photo, focal = path, {}
-        if path.suffix.lower() in RAW_EXT:
-            photo = collect(path)[0]                       # the JPEG twin, or the RAW file itself
-            ex = read_exif(photo)
-            if photo == path or raw_crop_for(path, ex.width, ex.height) is None:
-                photo = load_linear(path)[0].mean(axis=2, dtype=np.float32) / 256
-                focal = {"focal_mm": ex.focal_mm, "focal35_mm": ex.focal35_mm}
+    def plate(photo, cancel, **focal):
         s = plate_solve(photo, mode="coarse_fine", time_limit_s=60, cancel=cancel, **focal)
         return s if s.solved and s.grade in ("A", "B") else None
+
+    def solve(path, cancel):
+        if path.suffix.lower() not in RAW_EXT:
+            return plate(path, cancel)
+        twin, ex = collect(path)[0], None                  # its JPEG, or the RAW file itself
+        if twin != path:
+            try:
+                ex = read_exif(twin)
+                if (ex.width, ex.height) == raw_size(path):
+                    return plate(twin, cancel)
+            except MemoryError:                            # the RAW needs more
+                raise
+            except Exception as exc:  # noqa: BLE001 - a JPEG cut off, for example
+                log.warning("%s: not used (%s: %s), solving %s", twin.name, type(exc).__name__, exc, path.name)
+        own = read_exif(path)
+        focal = {"focal_mm": own.focal_mm or ex and ex.focal_mm, "focal35_mm": own.focal35_mm or ex and ex.focal35_mm}
+        gray = load_linear(path)[0].mean(axis=2, dtype=np.float32)
+        gray /= 256
+        return plate(gray, cancel, **focal)
     stack = PhotoStack(None if args.no_solve else solve)
     for n, path in enumerate(paths):
         stack.add(n, path)
@@ -773,7 +856,7 @@ def main(argv=None) -> int:
     for n, v in stack.verdicts().items():
         if not v.used:
             print(f"left out: {paths[n].name}: {v.reason}")
-    print(f"{stack.used} of {len(paths)} photos used")
+    print(f"{stack.used} of {len(paths)} photos used", stack.note, sep="\n" if stack.note else "")
     files = stack.save(args.out, args.name)
     print(*files, sep="\n")
     return 0 if files else 1

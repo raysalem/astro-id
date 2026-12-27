@@ -282,6 +282,24 @@ def load_gray(path: Path, reduce: int = 1, crop: tuple[int, int, int, int] | Non
         return gray_pixels(im, reduce)
 
 
+WHITE = 0.95     # of LibRaw's white level
+
+
+def _raw_frame(s) -> tuple[int, int]:
+    """(width, height) of the camera's JPEG by LibRaw's sizes, or all it decodes when the camera does not say."""
+    if 0 < s.crop_width <= s.iwidth and 0 < s.crop_height <= s.iheight:
+        return s.crop_width, s.crop_height
+    return s.iwidth, s.iheight
+
+
+def raw_size(path: Path) -> tuple[int, int]:
+    """The size :func:`load_linear` gives this RAW file."""
+    import rawpy
+
+    with rawpy.imread(str(path)) as raw:
+        return _raw_frame(raw.sizes)
+
+
 def load_linear(path: Path, max_edge: int | None = None) -> tuple[np.ndarray, tuple[int, int], int]:
     """A RAW file as (uint16 RGB in linear light, (width, height) of the photo, how much smaller the pixels are): the
     frame of the camera's JPEG, averaged down until the long edge fits ``max_edge``. Raises for a file it cannot read,
@@ -290,13 +308,12 @@ def load_linear(path: Path, max_edge: int | None = None) -> tuple[np.ndarray, tu
 
     with rawpy.imread(str(path)) as raw:
         s = raw.sizes
-        w, h = s.crop_width, s.crop_height
-        if not (0 < w <= s.iwidth and 0 < h <= s.iheight):
-            w, h = s.iwidth, s.iheight
+        w, h = _raw_frame(s)
         left, top = (s.iwidth - w) // 2, (s.iheight - h) // 2          # centred, see raw_crop_for
         rows = raw.raw_image_visible
-        # LibRaw fills a cut file up with its last row and says nothing; rows that are all white are just white
-        if np.array_equal(rows[-1], rows[-2]) and rows[-1].min() < raw.white_level:
+        # LibRaw fills a cut file up with its last row and says nothing; rows that are all white are just white,
+        # and a sensor can fill up a little below the level LibRaw calls white
+        if np.array_equal(rows[-1], rows[-2]) and rows[-1].min() < WHITE * raw.white_level:
             raise ValueError("the end of the file is missing")
         reduce = max(1, math.ceil(max(w, h) / max_edge)) if max_edge else 1
         k = 1 if reduce % 2 or left % 2 or top % 2 else 2              # half size only where it hits the same pixels
