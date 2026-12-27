@@ -183,6 +183,8 @@ def _read_exif_raw(path: Path) -> ExifInfo:
     with rawpy.imread(str(path)) as r:
         w, h = r.sizes.iwidth, r.sizes.iheight
         turn = _RAW_FLIP.get(r.sizes.flip, 1)
+        if fl is None and r.other.focal_length > 0:          # Pillow opens no Sony ARW; without it the solver is blind
+            fl = float(r.other.focal_length)
     return ExifInfo(dt, fl, f35, w, h, et, utc_offset=uo, camera=cam, gps=gps, orientation=turn)
 
 

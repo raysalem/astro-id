@@ -428,6 +428,7 @@ class FakeRaw:
         h, w = self.rgb.shape[:2]
         self.sizes = SimpleNamespace(iwidth=w, iheight=h, crop_width=w - 2 * EDGE_X, crop_height=h - 2 * EDGE_Y, flip=6)
         self.raw_image_visible = self.rgb[..., 1]
+        self.other = SimpleNamespace(focal_length=20.0)
 
     def __enter__(self):
         return self

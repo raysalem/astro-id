@@ -209,6 +209,7 @@ def _dng(path, orientation=6):
 class _FakeRaw:
     """rawpy as LibRaw behaves: sizes are the stored ones, postprocess turns by ``flip`` unless told not to."""
     sizes = SimpleNamespace(iwidth=W, iheight=H, flip=6, crop_width=0, crop_height=0)
+    other = SimpleNamespace(focal_length=0.0)
 
     def __enter__(self):
         return self
@@ -253,6 +254,15 @@ def test_a_portrait_raw_has_one_pixel_space(portrait):
     assert prev.shape == (H // 2, W // 2) and np.multiply(_peak(prev), 2) == pytest.approx(STAR, abs=3)
     crop = imageio.load_gray(portrait, 1, crop=(80, 8, 64, 40))
     assert crop.shape == (40, 64) and _peak(crop) == pytest.approx((STAR[0] - 80, STAR[1] - 8), abs=3)
+
+
+@pytest.mark.parametrize("libraw, focal", [(20.0, 20.0), (0.0, None)])
+def test_focal_length_of_a_raw_that_pillow_cannot_open(tmp_path, monkeypatch, libraw, focal):
+    p = tmp_path / "p.arw"
+    p.write_bytes(b"raw")
+    monkeypatch.setattr(_FakeRaw, "other", SimpleNamespace(focal_length=libraw))
+    monkeypatch.setitem(sys.modules, "rawpy", SimpleNamespace(imread=lambda path: _FakeRaw()))
+    assert imageio.read_exif(p).focal_mm == focal
 
 
 def test_solve_gray_refuses_pixels_of_another_shape():

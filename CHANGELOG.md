@@ -1,9 +1,12 @@
 # Changelog
 
+## 1.1.1 (not released)
+
+- Sony RAW files without a JPEG beside them are solved: their focal length was not read, so the solver ran out of time.
+
 ## 1.1.0 (not released)
 
-- The photo stack (`python -m astro_id.combine`) takes RAW files: `--raw`. It has not been tried on a RAW photo of real
-  stars yet.
+- The photo stack (`python -m astro_id.combine`) takes RAW files: `--raw`. Tried on four A7R IV photos of real stars.
 
 ## 1.0.0 (2026-12-23)
 
