@@ -139,6 +139,26 @@ def test_a_sparse_field_is_not_taken_for_cloud(save):
     assert s.used == 4, s.verdicts()
 
 
+def lit_tree(seed):
+    """150 bright points in the left third that are somewhere else in every photo: leaves in a lamp's light and wind."""
+    rng = np.random.default_rng(1000 + seed)
+    return np.r_[STARS, np.c_[rng.uniform(20, W / 3 - 20, 150), rng.uniform(20, H - 20, 150)]], np.r_[FLUX, np.full(150, 700.0)]
+
+
+def test_a_lit_tree_with_most_of_the_brightest_points_does_not_refuse_the_sky(save):
+    def photo(n, **how):
+        stars, flux = lit_tree(n)
+        return save(n, seed=n, stars=stars, flux=flux, turn=0.1 * n, dx=4 * n, **how)
+    assert [v.used for v in stacked([photo(n) for n in range(4)]).verdicts().values()] == [True] * 4
+
+
+def test_a_lit_tree_does_not_bring_in_another_sky(save):
+    (stars, flux), (leaves, _) = lit_tree(0), lit_tree(1)
+    other = np.r_[np.random.default_rng(99).uniform((0, 0), (W, H), STARS.shape), leaves[len(STARS):]]
+    v = stacked([save(0, stars=stars, flux=flux), save(1, seed=1, stars=other, flux=flux, dx=6)]).verdicts()
+    assert not v[1].used and "lined up" in v[1].reason
+
+
 def test_lamps_that_stand_still_are_not_taken_for_the_stars(save):
     """110 lamps in the lower third, and the sky moves 25 px a photo."""
     rng = np.random.default_rng(6)

@@ -59,6 +59,9 @@ MAX_RMS = 1.0            # stack px: a looser fit would blur the stars
 MIN_SHARED = 0.4         # share of the reference's bright stars inside the photo that must be found in it
 MIN_SPREAD = 4           # ... in at least this many ninths of the picture (lamps and roofs fill fewer), or 3 where the
 #                          reference has stars in no more
+SKY_SHARED, SKY_BRIGHT = 0.8, 50         # ... or this share of the 50 brightest in each of MIN_SPREAD ninths: lit leaves and
+#                          a house can be most of the brightest points (real RAW photos: 34-37 % of the 200 brightest
+#                          found, but 94-100 % in the four ninths of open sky; a wrong match gives 6 % at most)
 SOLVES = 2               # tries per photo: a solver that ran out of time may do better once
 STILL = 2.0              # px: matched points that moved less than this may be lamps, not stars
 LAMPS_LEFT = 0.7         # a ninth with stars where this share of the reference's points moved: the sky went, lamps stayed
@@ -450,8 +453,18 @@ class PhotoStack:
         ninth = _ninths(a, self._shape)
         spread = np.unique(ninth[ok])
         log.info("%s: %d stars matched, %.2f px, %.0f%% of the bright ones", name, ok.sum(), rms, 100 * found.mean())
-        good = rms <= MAX_RMS and found.mean() >= MIN_SHARED and len(spread) >= max(3, min(MIN_SPREAD, len(_filled(ninth))))
+        shared = found.mean() >= MIN_SHARED or self._sky_shared(guess, ninth, tree) >= MIN_SPREAD
+        good = rms <= MAX_RMS and shared and len(spread) >= max(3, min(MIN_SPREAD, len(_filled(ninth))))
         return (coef, int(ok.sum())) if good else None
+
+    def _sky_shared(self, there: np.ndarray, ninth: np.ndarray, tree: cKDTree) -> int:
+        """In how many ninths nearly all of the brightest stars are found again. ``there``: where the reference's stars
+        should be on the photo, brightest first."""
+        h, w = self._shape
+        visible = ((there > 8) & (there < (w - 8, h - 8))).all(axis=1)
+        parts = [there[visible & (ninth == n)][:SKY_BRIGHT] for n in range(9)]
+        return sum(len(part) >= MIN_PAIRS and np.isfinite(tree.query(part, distance_upper_bound=3.0)[0]).mean() >= SKY_SHARED
+                   for part in parts)
 
     # ---- pixels -------------------------------------------------------------------------------------------------
 

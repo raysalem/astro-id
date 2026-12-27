@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.4 (not released)
+
+- Photo stack: photos with a lit tree or house in them are no longer refused when the sky lines up. The check looked at
+  the brightest points of the whole picture; now it is also enough that nearly all stars are found in four parts of it.
+
 ## 1.1.3 (not released)
 
 - Photo stack: a photo that is added when the stack is finished a second time is in the picture, also when the last pass
